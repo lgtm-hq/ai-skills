@@ -80,10 +80,15 @@ owner granted it explicitly for the task at hand:
   the owner decides. The one exception is a vulnerability suppression
   reassessed inside a dependency catch-up the owner asked for, and each of
   those carries a reason, an expiry and an issue link.
-- **Issues.** Filing an issue that the owner's instructions or the repo's
-  standing policy already call for (red `main`, a babysit blocker) is fine.
-  Filing one to record your own finding or design proposal is not: say it in a
-  sentence and let the owner decide whether it becomes backlog.
+- **Issues.** Filing an issue is allowed, including one that records your own
+  finding (a bug, a gap, a red `main`, a babysit blocker). Search the open
+  backlog first (`gh issue list --state open --search "<keywords>"`, plus the
+  relevant epics' sub-issues). When a matching issue exists, update or comment
+  on it instead of filing a duplicate. When related issues exist, link them and
+  file the new one under the same parent epic. Follow the `issue` skill for
+  format, labels and the AI implementation prompt, and name each new issue in
+  your next report. Speculative ideas and design proposals are not backlog:
+  say them in a sentence and let the owner decide.
 - **Bot-owned pull requests.** When a bot will open the PR (Renovate digest
   bumps, release version PRs, tap bumps), merge the bot's PR rather than
   hand-rolling a copy. Close stale bot PRs with a pointer to the one that

@@ -5,9 +5,10 @@ description: >-
   update for a repo into one consolidated PR, migrate breaking majors, reassess
   vulnerability suppressions, shepherd it to merge and through release, then
   move to the next repo in the owner's priority order. Strict authority
-  boundaries - no gate or toleration changes, no unrequested issues, bot-owned
-  follow-ups merged from the bot's own PR. Use when asked to catch up
-  dependencies, clear the Renovate backlog, or consolidate dependency PRs.
+  boundaries - no gate or toleration changes, issues only after a backlog
+  check, bot-owned follow-ups merged from the bot's own PR. Use when asked to
+  catch up dependencies, clear the Renovate backlog, or consolidate dependency
+  PRs.
 disable-model-invocation: true
 ---
 
@@ -40,8 +41,10 @@ Invoked outside any repo with no repo argument: ask which repos, don't guess.
    **Authority boundaries** section first. In this workflow they bite as:
    - never add, remove or relax a CI gate, skip allowlist, toleration or lint
      suppression, in either direction, even when an entry looks stale;
-   - never file an issue to record your own finding or proposal; say it in
-     one sentence and let the owner decide;
+   - a finding outside the catch-up (a bug, a gap) may become an issue, but
+     only after searching the open backlog for a matching or related one;
+     update or link that instead of filing a duplicate, and keep the fix out
+     of the catch-up PR;
    - when a bot will open the follow-up (image digest bump, release version
      PR, tap bump), merge **the bot's PR**; close stale bot PRs with a pointer
      to the superseding one instead of merging old ones;

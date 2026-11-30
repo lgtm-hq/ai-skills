@@ -7,7 +7,7 @@
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
     "digest": "sha256:63e3a0c148ae549df61a9bf74a0d9b6ef5b2af5852755f3979e4ecf006c28857",
-    "inputsDigest": "sha256:f669084b52acf1475d678993a9067fc77c0713715c4d7b5eee2b579a5a16aa9a"
+    "inputsDigest": "sha256:c736523b2fab5752e80ee30175e8c608af396e50694ab25af17dcdd02a09f433"
   },
   "packages": [
     {
@@ -5385,7 +5385,7 @@
       "version": "0.31.0"
     },
     {
-      "artifactDigest": "sha256:bd4996c693091e767d57670dc88268f3191917879f2f36191885fbc1b1d44c81",
+      "artifactDigest": "sha256:e8de352f94da199dd1c98d645a2585fedf0bf6b9f66b1d47058967afc4780da2",
       "capabilities": [
         {
           "closure": [
@@ -5429,7 +5429,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:c30b979d07674a5221baec7ca1ee1aa19999f12b03cfdf81201ece821e09b9bc"
+                  "treeDigest": "sha256:dc904a51e3f5f29cd97f6c8a36559a14a376dd0d7d4055cf0b4a08d6ea642459"
                 }
               ]
             }
@@ -5534,11 +5534,11 @@
       ],
       "id": "lgtm-hq/standards",
       "resources": [],
-      "treeDigest": "sha256:e5251d7bd00b277c3fcec6a986ec40f0683b29ba57712c29c14d6a0ae9f26901",
+      "treeDigest": "sha256:b885c024b1bb1207abac8494eb9169de2c3b128e24990ebf5f4852fe24d2baec",
       "version": "0.31.0"
     },
     {
-      "artifactDigest": "sha256:82ba3a87ea7f9529cebedef271fca6f961b43ab4b4cb5962b82b58bed0ae2f67",
+      "artifactDigest": "sha256:41f5292d54ea75203f2b48a390c0f8aca4af6d281e42d1692abf5e2f36640494",
       "capabilities": [
         {
           "closure": [
@@ -5606,7 +5606,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:c6a88846decb4191eff0296efad34b59a2d9496dac383f3d64e68300c8f4896c"
+                  "treeDigest": "sha256:f4fc8c1ea8ee80c1f28ab3f36853b3466fda3e4569ee2c6a35baac40d4ab261f"
                 }
               ]
             }
@@ -5663,7 +5663,7 @@
       ],
       "id": "lgtm-hq/subagents",
       "resources": [],
-      "treeDigest": "sha256:da0f4bd6702e0e4fdc69be898bae4cac735a48f252b54c8efd3717cb0adb45bd",
+      "treeDigest": "sha256:c9e22eef3b5df20bdb8a61a4c0a34b0312c14913968d6e94d10a7db69338f322",
       "version": "0.31.0"
     },
     {
