@@ -64,6 +64,44 @@ When adding a module or significant function:
   locally before merging, not just the parts CI checks.
 - Backlog handling for dependency issues/PRs (closing, repurposing,
   announcing changes): follow the `issue` skill's Backlog Stewardship section.
+- **Prefer the bot's own PR.** Digest and version follow-ups that Renovate or
+  a release bot will open are merged from that PR, not re-created by hand; see
+  **Authority boundaries** below.
+- Clearing a whole backlog of updates: follow the `catch-up-deps` skill.
+
+## Authority boundaries
+
+Some decisions belong to the owner, however obvious the fix looks. Unless the
+owner granted it explicitly for the task at hand:
+
+- **Gate configuration.** Never add, remove or relax a CI gate, skip allowlist,
+  toleration, lint suppression or vulnerability ignore. Removing an entry that
+  looks stale counts too. Report what the gate caught and propose the change;
+  the owner decides. The one exception is a vulnerability suppression
+  reassessed inside a dependency catch-up the owner asked for, and each of
+  those carries a reason, an expiry and an issue link.
+- **Issues.** Filing an issue is allowed, including one that records your own
+  finding (a bug, a gap, a red `main`, a babysit blocker). Search the open
+  backlog first (`gh issue list --state open --search "<keywords>"`, plus the
+  relevant epics' sub-issues). When a matching issue exists, update or comment
+  on it instead of filing a duplicate. When related issues exist, link them and
+  file the new one under the same parent epic. Follow the `issue` skill for
+  format, labels and the AI implementation prompt, and name each new issue in
+  your next report. Speculative ideas and design proposals are not backlog:
+  say them in a sentence and let the owner decide.
+- **Bot-owned pull requests.** When a bot will open the PR (Renovate digest
+  bumps, release version PRs, tap bumps), merge the bot's PR rather than
+  hand-rolling a copy. Close stale bot PRs with a pointer to the one that
+  supersedes them instead of merging old ones.
+- **Publish gates and environments.** Human gates by default. With an explicit
+  grant, approve only what the owner named, one in flight per environment, and
+  stop at the first failure.
+- **Holds.** Work the owner put on hold stays untouched until they lift it,
+  even when it sits next to what you are doing.
+
+When unsure whether a decision is yours, ask before acting. A correct change
+made without authority is still a violation. Consumers: `babysit-pr`,
+`backlog`, `implement-issues`, `catch-up-deps`.
 
 ## Per-repo agent context (`AGENTS.md` / `CLAUDE.md`)
 

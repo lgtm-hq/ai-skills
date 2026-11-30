@@ -6,8 +6,8 @@
   "lockVersion": 1,
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
-    "digest": "sha256:1b5c33204df6a7872551b133c96fa1fdb7527984853c2d81a1d5e0555ee18e84",
-    "inputsDigest": "sha256:60b6d7c8ea077113641e7a3d7e7e1f084bf90eaaae883e4752833d2916bedd01"
+    "digest": "sha256:63e3a0c148ae549df61a9bf74a0d9b6ef5b2af5852755f3979e4ecf006c28857",
+    "inputsDigest": "sha256:c736523b2fab5752e80ee30175e8c608af396e50694ab25af17dcdd02a09f433"
   },
   "packages": [
     {
@@ -5385,7 +5385,7 @@
       "version": "0.31.0"
     },
     {
-      "artifactDigest": "sha256:96f0087b50fb487d25367bc2b89f544e841ef9f47e54dadace08af1c017806fe",
+      "artifactDigest": "sha256:e8de352f94da199dd1c98d645a2585fedf0bf6b9f66b1d47058967afc4780da2",
       "capabilities": [
         {
           "closure": [
@@ -5429,7 +5429,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:4034f769aecbc2037d000c679ec8e48a111c762bc726fbd56a694ba29814eb73"
+                  "treeDigest": "sha256:dc904a51e3f5f29cd97f6c8a36559a14a376dd0d7d4055cf0b4a08d6ea642459"
                 }
               ]
             }
@@ -5534,11 +5534,11 @@
       ],
       "id": "lgtm-hq/standards",
       "resources": [],
-      "treeDigest": "sha256:13ee9d995656465ee5009082d986561d79836dfc6df3e00186a28405f12d3bba",
+      "treeDigest": "sha256:b885c024b1bb1207abac8494eb9169de2c3b128e24990ebf5f4852fe24d2baec",
       "version": "0.31.0"
     },
     {
-      "artifactDigest": "sha256:5fc2e43ee0c37b2151bb96e1484793299ccf7cf703f38b708c4032569c0c3363",
+      "artifactDigest": "sha256:41f5292d54ea75203f2b48a390c0f8aca4af6d281e42d1692abf5e2f36640494",
       "capabilities": [
         {
           "closure": [
@@ -5583,6 +5583,30 @@
                   "rev": null,
                   "transforms": [],
                   "treeDigest": "sha256:856a6b6fbe671ede0721fbf3f3b3ab7cc5063f1c6bac150171ef69260f45d8dc"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "closure": [
+            "lgtm-hq/subagents:skill/catch-up-deps"
+          ],
+          "id": "lgtm-hq/subagents:skill/catch-up-deps",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "lgtm-hq/subagents:skill/catch-up-deps",
+              "lineage": [
+                {
+                  "id": "lgtm-hq/subagents:skill/catch-up-deps",
+                  "origin": "github.com/lgtm-hq/ai-skills",
+                  "path": "skills/catch-up-deps",
+                  "publisher": "lgtm-hq",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:f4fc8c1ea8ee80c1f28ab3f36853b3466fda3e4569ee2c6a35baac40d4ab261f"
                 }
               ]
             }
@@ -5639,7 +5663,7 @@
       ],
       "id": "lgtm-hq/subagents",
       "resources": [],
-      "treeDigest": "sha256:f681fa95a92069d943f0d861491c168742f7c40faca5718981e744eaa4246fc1",
+      "treeDigest": "sha256:c9e22eef3b5df20bdb8a61a4c0a34b0312c14913968d6e94d10a7db69338f322",
       "version": "0.31.0"
     },
     {
