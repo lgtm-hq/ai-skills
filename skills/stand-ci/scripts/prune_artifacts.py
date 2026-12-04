@@ -222,7 +222,10 @@ def bot_context(slug: str, config: dict[str, Any], state: Path) -> Path:
             ]
         )
     remote = command(["git", "remote", "get-url", "origin"], cwd=context).strip()
-    if remote not in (f"https://github.com/{slug}.git", f"git@github.com:{slug}.git"):
+    if remote.removesuffix(".git") not in (
+        f"https://github.com/{slug}",
+        f"git@github.com:{slug}",
+    ):
         raise RuntimeError(f"Canonical origin mismatch for {slug}")
     command(["lgtm-ai", "doctor", "--quiet"], cwd=context)
     return context
