@@ -1,0 +1,225 @@
+"""Safety contracts for artifact-only fleet storage maintenance."""
+
+from __future__ import annotations
+
+import importlib.util
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from assertpy import assert_that
+
+SCRIPT = Path(__file__).parents[1] / "skills/stand-ci/scripts/prune_artifacts.py"
+SPEC = importlib.util.spec_from_file_location("prune_artifacts", SCRIPT)
+if SPEC is None or SPEC.loader is None:
+    raise RuntimeError("Cannot load the artifact retention script")
+policy = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(policy)
+
+
+def artifact(
+    artifact_id: int, name: str, created: str = "2026-01-01T00:00:00Z"
+) -> dict[str, Any]:
+    """Build API-shaped artifact input independent of policy implementation."""
+    return {
+        "id": artifact_id,
+        "name": name,
+        "created_at": created,
+        "expired": False,
+        "workflow_run": {"id": artifact_id},
+    }
+
+
+def test_review_state_evidence_and_pins_survive() -> None:
+    """Remove superseded state while keeping the newest state and pinned builds."""
+    inputs = [
+        artifact(1, "lintro-review-state-pr-10-final"),
+        artifact(2, "lintro-review-state-pr-10-final", "2026-01-02T00:00:00Z"),
+        artifact(3, "native-build"),
+        artifact(4, "experiment-evidence"),
+        artifact(5, "coverage", "2026-01-31T00:00:00Z"),
+        artifact(6, "old-report"),
+    ]
+    selected, _ = policy.candidates(
+        inputs,
+        cutoff=datetime(2026, 1, 25, tzinfo=UTC),
+        preserve_ids={3},
+        preserve_patterns=["*evidence*"],
+    )
+    assert_that([a["id"] for a in selected]).contains_only(1, 6)
+
+
+@pytest.mark.parametrize(
+    "event,branch,path,conclusion,published,recent,protected",
+    [
+        ("push", "main", "ci.yml", "success", set(), set(), False),
+        ("push", "v1.0", "publish.yml", "success", {"v1.0"}, set(), False),
+        ("push", "v1.0", "publish.yml", "failure", {"v1.0"}, set(), True),
+        ("push", "v1.0", "publish.yml", "success", set(), set(), True),
+        ("push", "v1.0", "publish.yml", "success", {"v1.0"}, {"v1.0"}, True),
+        (
+            "workflow_dispatch",
+            "main",
+            "publish-npm.yml",
+            "success",
+            {"v1.0"},
+            set(),
+            True,
+        ),
+    ],
+)
+def test_release_staging_preservation(
+    event: str,
+    branch: str,
+    path: str,
+    conclusion: str,
+    published: set[str],
+    recent: set[str],
+    protected: bool,
+) -> None:
+    """Only verified, completed older releases can lose their staging copies."""
+    run = {
+        "event": event,
+        "head_branch": branch,
+        "path": path,
+        "conclusion": conclusion,
+    }
+    assert_that(
+        policy.release_is_protected(
+            run,
+            tags={"v1.0"},
+            published=published,
+            recent=recent,
+        )
+    ).is_equal_to(protected)
+
+
+def test_incomplete_release_is_not_verified() -> None:
+    """A release with only some of its files must retain recovery artifacts."""
+    release = {
+        "tag_name": "v1.0",
+        "draft": False,
+        "published_at": "2026-01-01T00:00:00Z",
+        "assets": [{"name": "app-1.0.whl", "size": 500}],
+    }
+    assert_that(
+        policy.published_tags([release], ["app-{version}.whl", "SHA256SUMS"])
+    ).is_empty()
+    assert_that(policy.published_tags([release], ["app-{version}.whl"])).contains_only(
+        "v1.0"
+    )
+    assert_that(policy.published_tags([release], [])).is_empty()
+
+
+def test_bot_failure_does_not_fall_back(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An lgtm-ai error must never cause a retry using personal credentials."""
+    calls = []
+
+    def fail(arguments: list[str], cwd: Path | None = None) -> str:
+        """Record the attempted write and simulate unavailable App authentication."""
+        calls.append((arguments, cwd))
+        raise RuntimeError("App unavailable")
+
+    monkeypatch.setattr(policy, "command", fail)
+    with pytest.raises(RuntimeError, match="App unavailable"):
+        policy.delete_artifact("lgtm-hq/example", 42, tmp_path)
+    assert_that(len(calls)).is_equal_to(1)
+    assert_that(calls[0][0][:2]).is_equal_to(["lgtm-ai", "gh"])
+    assert_that(calls[0][0][-1]).is_equal_to(
+        "repos/lgtm-hq/example/actions/artifacts/42"
+    )
+
+
+def test_dry_run_never_validates_or_deletes_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Default operation returns a plan without attempting any write."""
+    repo = {
+        "full_name": "user/example",
+        "owner": {"login": "user"},
+        "private": True,
+        "archived": False,
+    }
+    monkeypatch.setattr(policy, "api", lambda _: {"type": "User"})
+    monkeypatch.setattr(policy, "pages", lambda _: [repo])
+    monkeypatch.setattr(
+        policy,
+        "inventory",
+        lambda *_: {
+            "repo": repo,
+            "artifacts": [artifact(1, "build") | {"size_in_bytes": 100}],
+            "selected": [artifact(1, "build") | {"size_in_bytes": 100}],
+            "retained": {},
+        },
+    )
+
+    def unexpected(*_args: Any, **_kwargs: Any) -> None:
+        """Fail if the audit attempts a mutation."""
+        raise AssertionError("Unexpected mutation")
+
+    monkeypatch.setattr(policy, "delete_artifact", unexpected)
+    report = policy.sweep({"owners": ["user"]}, tmp_path, apply=False)
+    assert_that(report["candidate_count"]).is_equal_to(1)
+    assert_that(report["deleted_count"]).is_zero()
+
+
+@pytest.mark.parametrize(
+    "status,deployed,deleted",
+    [
+        ("completed", False, 1),
+        ("in_progress", False, 0),
+        ("waiting", False, 0),
+        ("completed", True, 0),
+    ],
+)
+def test_apply_checks_active_runs_and_deployment_shas(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    status: str,
+    deployed: bool,
+    deleted: int,
+) -> None:
+    """Live validation must retain artifacts needed by active or deployed runs."""
+    repo = {
+        "full_name": "user/example",
+        "owner": {"login": "user"},
+        "private": True,
+        "archived": False,
+    }
+    item = artifact(1, "build") | {"size_in_bytes": 100}
+    run = {
+        "status": status,
+        "head_sha": "abc",
+        "head_branch": "main",
+        "event": "push",
+        "path": "ci.yml",
+    }
+    monkeypatch.setattr(
+        policy,
+        "api",
+        lambda endpoint: {"type": "User"} if endpoint.startswith("users/") else run,
+    )
+    monkeypatch.setattr(policy, "pages", lambda _: [repo])
+    monkeypatch.setattr(
+        policy,
+        "inventory",
+        lambda *_: {
+            "repo": repo,
+            "artifacts": [item],
+            "selected": [item],
+            "retained": {},
+            "deployments": {"abc"} if deployed else set(),
+            "tags": set(),
+            "published": set(),
+            "recent": set(),
+        },
+    )
+    calls = []
+    monkeypatch.setattr(policy, "delete_artifact", lambda *args: calls.append(args))
+    report = policy.sweep({"owners": ["user"]}, tmp_path, apply=True)
+    assert_that(report["deleted_count"]).is_equal_to(deleted)
+    assert_that(len(calls)).is_equal_to(deleted)
+    assert_that(report["errors"]).is_empty()

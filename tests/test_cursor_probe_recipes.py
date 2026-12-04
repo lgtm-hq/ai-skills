@@ -108,8 +108,10 @@ def test_macos_recipe_isolates_storage_with_empty_session_array(
     }
     for name, directory in storage.items():
         assert_that(environment[name]).is_equal_to(str(tmp_path / "case" / directory))
-    # CPython may insert LC_CTYPE during locale coercion in the fake executable.
-    assert_that(set(environment)).is_subset_of({*storage, "PATH", "LC_CTYPE"})
+    # CPython/macOS may insert locale and text-encoding process metadata.
+    assert_that(set(environment)).is_subset_of(
+        {*storage, "PATH", "LC_CTYPE", "__CF_USER_TEXT_ENCODING"},
+    )
     assert_that(captured["argv"]).is_equal_to(
         [
             "--new-window",
