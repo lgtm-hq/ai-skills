@@ -14,6 +14,29 @@ Standards for CI/CD pipelines and GitHub Actions.
 - Reference these scripts from the workflow
 - **ALWAYS pin actions to full commit SHAs, NOT version tags**
 
+## Artifact retention
+
+- Set `retention-days: 7` explicitly on ordinary CI artifact uploads. Use a
+  shorter lifetime for same-run handoffs when practical.
+- Keep repository/organization check, workflow-run, status, and log retention at
+  **90 days**. GitHub combines that setting with the artifact default; lowering
+  it to seven days would also shorten CI history.
+- Published GitHub Release assets, package versions, and deployed files are
+  durable deliverables. Do not delete them as CI storage cleanup.
+- Release staging can support retry/recovery. Retain failed or unfinished
+  publishing runs and recent rollback candidates. Prune older staging copies
+  only after checking that the expected release files were published.
+- Do not upload identical PR and push build outputs unnecessarily. Keep the
+  required checks; limit redundant uploads rather than disabling validation.
+- Apply these defaults when creating repositories and workflows. Fleet cleanup
+  must discover newly owned repositories, preserve explicit evidence/recovery
+  exceptions, and delete artifacts through the artifact API rather than deleting
+  workflow runs.
+
+For an authorized fleet cleanup, use the dry-run-first
+[artifact retention helper](references/artifact-retention.md). It preserves CI
+history and routes `lgtm-hq` mutations through `lgtm-ai`.
+
 ## Action Pinning
 
 Actions MUST be pinned to SHA hashes for security and reproducibility:
