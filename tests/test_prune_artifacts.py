@@ -133,7 +133,7 @@ def test_bot_failure_does_not_fall_back(
     )
 
 
-def test_dry_run_never_validates_or_deletes_runs(
+def test_dry_run_validates_and_lists_artifacts_without_writes(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Default operation returns a plan without attempting any write."""
@@ -143,7 +143,22 @@ def test_dry_run_never_validates_or_deletes_runs(
         "private": True,
         "archived": False,
     }
-    monkeypatch.setattr(policy, "api", lambda _: {"type": "User"})
+    run = {
+        "status": "completed",
+        "head_sha": "abc",
+        "head_branch": "main",
+        "event": "push",
+        "path": "ci.yml",
+    }
+    monkeypatch.setattr(
+        policy,
+        "api",
+        lambda endpoint: (
+            {"type": "User"}
+            if endpoint.startswith("users/")
+            else [] if "deployments?" in endpoint else run
+        ),
+    )
     monkeypatch.setattr(policy, "pages", lambda _: [repo])
     monkeypatch.setattr(
         policy,
@@ -153,6 +168,9 @@ def test_dry_run_never_validates_or_deletes_runs(
             "artifacts": [artifact(1, "build") | {"size_in_bytes": 100}],
             "selected": [artifact(1, "build") | {"size_in_bytes": 100}],
             "retained": {},
+            "tags": set(),
+            "published": set(),
+            "recent": set(),
         },
     )
 
@@ -161,9 +179,16 @@ def test_dry_run_never_validates_or_deletes_runs(
         raise AssertionError("Unexpected mutation")
 
     monkeypatch.setattr(policy, "delete_artifact", unexpected)
-    report = policy.sweep({"owners": ["user"]}, tmp_path, apply=False)
+    report = policy.sweep(
+        {"owners": ["user"], "ephemeral_workflows": {"user/example": ["ci.yml"]}},
+        tmp_path,
+        apply=False,
+    )
     assert_that(report["candidate_count"]).is_equal_to(1)
     assert_that(report["deleted_count"]).is_zero()
+    assert_that(report["proposed_deletions"][0]).contains_entry(
+        id=1, name="build", run_id=1
+    )
 
 
 @pytest.mark.parametrize(
@@ -200,7 +225,15 @@ def test_apply_checks_active_runs_and_deployment_shas(
     monkeypatch.setattr(
         policy,
         "api",
-        lambda endpoint: {"type": "User"} if endpoint.startswith("users/") else run,
+        lambda endpoint: (
+            {"type": "User"}
+            if endpoint.startswith("users/")
+            else (
+                [{"sha": "abc"}]
+                if "deployments?" in endpoint and deployed
+                else [] if "deployments?" in endpoint else run
+            )
+        ),
     )
     monkeypatch.setattr(policy, "pages", lambda _: [repo])
     monkeypatch.setattr(
@@ -219,7 +252,83 @@ def test_apply_checks_active_runs_and_deployment_shas(
     )
     calls = []
     monkeypatch.setattr(policy, "delete_artifact", lambda *args: calls.append(args))
-    report = policy.sweep({"owners": ["user"]}, tmp_path, apply=True)
+    report = policy.sweep(
+        {"owners": ["user"], "ephemeral_workflows": {"user/example": ["ci.yml"]}},
+        tmp_path,
+        apply=True,
+    )
     assert_that(report["deleted_count"]).is_equal_to(deleted)
     assert_that(len(calls)).is_equal_to(deleted)
     assert_that(report["errors"]).is_empty()
+
+
+def test_unknown_publishing_workflow_is_preserved() -> None:
+    """An opaque publisher name cannot bypass publication verification."""
+    run = {
+        "status": "completed",
+        "head_sha": "abc",
+        "head_branch": "main",
+        "event": "push",
+        "path": ".github/workflows/ship.yml",
+        "conclusion": "failure",
+    }
+    snapshot = {
+        "repo": {"full_name": "user/example"},
+        "tags": set(),
+        "published": set(),
+        "recent": set(),
+    }
+    reason = policy.preservation_reason(run, snapshot, {})
+    assert_that(reason).is_equal_to("unclassified-workflow")
+    reason = policy.preservation_reason(
+        run, snapshot, {"preserve_workflows": {"user/example": [run["path"]]}}
+    )
+    assert_that(reason).is_equal_to("protected-workflow")
+
+
+@pytest.mark.parametrize(
+    "change,reason", [("rerun", "active-run"), ("deployment", "deployment")]
+)
+def test_validation_refreshes_changes_between_artifacts(
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    reason: str,
+) -> None:
+    """A newly started rerun or deployment is checked again for the next artifact."""
+    run = {
+        "status": "completed",
+        "head_sha": "abc",
+        "head_branch": "main",
+        "event": "push",
+        "path": "ci.yml",
+    }
+    snapshot = {
+        "repo": {"full_name": "user/example"},
+        "tags": set(),
+        "published": set(),
+        "recent": set(),
+    }
+    calls = {"runs": 0, "deployments": 0}
+
+    def read(endpoint: str) -> Any:
+        """Return state that changes after the first artifact was validated."""
+        if "deployments?" in endpoint:
+            calls["deployments"] += 1
+            return (
+                [{"sha": "abc"}]
+                if change == "deployment" and calls["deployments"] > 1
+                else []
+            )
+        calls["runs"] += 1
+        return (
+            run | {"status": "in_progress"}
+            if change == "rerun" and calls["runs"] > 1
+            else run
+        )
+
+    monkeypatch.setattr(policy, "api", read)
+    config = {"ephemeral_workflows": {"user/example": ["ci.yml"]}}
+    _, first_reason = policy.validate_artifact(snapshot, artifact(1, "build"), config)
+    _, second_reason = policy.validate_artifact(snapshot, artifact(1, "build"), config)
+    assert_that(first_reason).is_none()
+    assert_that(second_reason).is_equal_to(reason)

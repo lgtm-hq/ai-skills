@@ -244,6 +244,59 @@ def delete_artifact(slug: str, artifact_id: int, context: Path | None) -> None:
     command(arguments, cwd=context)
 
 
+def preservation_reason(
+    run: dict[str, Any],
+    snapshot: dict[str, Any],
+    config: dict[str, Any],
+) -> str | None:
+    """Require explicit workflow classification or verified release publication."""
+    slug = snapshot["repo"]["full_name"]
+    workflow = str(run.get("path", "")).split("@", maxsplit=1)[0]
+    if run["status"] != "completed":
+        return "active-run"
+    if workflow in config.get("preserve_workflows", {}).get(slug, []):
+        return "protected-workflow"
+    if release_is_protected(
+        run,
+        tags=snapshot["tags"],
+        published=snapshot["published"],
+        recent=snapshot["recent"],
+    ):
+        return "release-recovery"
+    verified_release = (
+        run.get("head_branch") in snapshot["published"]
+        and run.get("conclusion") == "success"
+    )
+    if not verified_release and workflow not in config.get(
+        "ephemeral_workflows", {}
+    ).get(slug, []):
+        return "unclassified-workflow"
+    return None
+
+
+def validate_artifact(
+    snapshot: dict[str, Any],
+    artifact: dict[str, Any],
+    config: dict[str, Any],
+) -> tuple[dict[str, Any], str | None]:
+    """Read current run, deployment, and publication state near each deletion."""
+    slug = snapshot["repo"]["full_name"]
+    run = api(f"repos/{slug}/actions/runs/{artifact['workflow_run']['id']}")
+    reason = preservation_reason(run, snapshot, config)
+    if reason:
+        return run, reason
+    deployments = api(f"repos/{slug}/deployments?per_page=100")
+    if run["head_sha"] in {deployment["sha"] for deployment in deployments}:
+        return run, "deployment"
+    branch = run.get("head_branch")
+    if branch in snapshot["published"]:
+        release = api(f"repos/{slug}/releases/tags/{branch}")
+        required = config.get("release_required_assets", {}).get(slug, [])
+        if branch not in published_tags([release], required):
+            return run, "publication-changed"
+    return run, None
+
+
 def sweep(config: dict[str, Any], state: Path, *, apply: bool) -> dict[str, Any]:
     """Discover owned repositories, snapshot artifacts, and apply a bounded plan."""
     repositories: list[dict[str, Any]] = []
@@ -258,6 +311,10 @@ def sweep(config: dict[str, Any], state: Path, *, apply: bool) -> dict[str, Any]
         )
     snapshots = []
     errors = []
+    if config.get("repositories"):
+        repositories = [
+            r for r in repositories if r["full_name"] in config["repositories"]
+        ]
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         futures = {pool.submit(inventory, repo, config): repo for repo in repositories}
         for future in concurrent.futures.as_completed(futures):
@@ -291,6 +348,8 @@ def sweep(config: dict[str, Any], state: Path, *, apply: bool) -> dict[str, Any]
         "deleted_count": 0,
         "deleted_bytes": 0,
         "protected_during_validation": 0,
+        "proposed_deletions": [],
+        "preserved_artifacts": [],
     }
     queue = [
         (s, a) for s in snapshots for a in s["selected"] if not s["repo"]["archived"]
@@ -304,8 +363,6 @@ def sweep(config: dict[str, Any], state: Path, *, apply: bool) -> dict[str, Any]
     )
     report["candidate_count"] = len(queue)
     report["candidate_bytes"] = sum(a["size_in_bytes"] for _, a in queue)
-    if not apply:
-        return report
     ledger_path = state / "deletions.jsonl"
     ledger = (
         [json.loads(line) for line in ledger_path.read_text().splitlines()]
@@ -318,36 +375,29 @@ def sweep(config: dict[str, Any], state: Path, *, apply: bool) -> dict[str, Any]
         config.get("max_deletions_per_hour", 450)
         - sum(instant(entry["deleted_at"]) > hour_ago for entry in ledger),
     )
+    if not apply:
+        allowance = config.get("max_deletions_per_hour", 450)
     contexts: dict[str, Path] = {}
-    runs: dict[tuple[str, int], dict[str, Any]] = {}
     last_write = 0.0
+    inspected = 0
     for snapshot, artifact in queue:
-        if report["deleted_count"] >= allowance:
+        if len(report["proposed_deletions"]) >= allowance or inspected >= config.get(
+            "max_validations_per_pass", 2000
+        ):
             break
         slug = snapshot["repo"]["full_name"]
         run_id = artifact["workflow_run"]["id"]
         try:
-            key = (slug, run_id)
-            if key not in runs:
-                runs[key] = api(f"repos/{slug}/actions/runs/{run_id}")
-            run = runs[key]
             if (
-                run["status"] != "completed"
-                or run["head_sha"] in snapshot["deployments"]
-                or release_is_protected(
-                    run,
-                    tags=snapshot["tags"],
-                    published=snapshot["published"],
-                    recent=snapshot["recent"],
-                )
+                apply
+                and slug.split("/")[0].casefold() == "lgtm-hq"
+                and slug not in contexts
             ):
-                report["protected_during_validation"] += 1
-                continue
-            if slug.split("/")[0].casefold() == "lgtm-hq" and slug not in contexts:
                 contexts[slug] = bot_context(slug, config, state)
-            time.sleep(max(0.0, 1.0 - (time.monotonic() - last_write)))
-            delete_artifact(slug, artifact["id"], contexts.get(slug, state))
-            last_write = time.monotonic()
+            if apply:
+                time.sleep(max(0.0, 1.0 - (time.monotonic() - last_write)))
+            inspected += 1
+            run, reason = validate_artifact(snapshot, artifact, config)
             entry = {
                 "repository": slug,
                 "id": artifact["id"],
@@ -355,8 +405,18 @@ def sweep(config: dict[str, Any], state: Path, *, apply: bool) -> dict[str, Any]
                 "bytes": artifact["size_in_bytes"],
                 "run_id": run_id,
                 "head_sha": run["head_sha"],
-                "deleted_at": datetime.now(UTC).isoformat(),
+                "workflow": run.get("path"),
             }
+            if reason:
+                report["protected_during_validation"] += 1
+                report["preserved_artifacts"].append(entry | {"reason": reason})
+                continue
+            report["proposed_deletions"].append(entry)
+            if not apply:
+                continue
+            last_write = time.monotonic()
+            delete_artifact(slug, artifact["id"], contexts.get(slug, state))
+            entry = entry | {"deleted_at": datetime.now(UTC).isoformat()}
             with ledger_path.open("a") as ledger_file:
                 ledger_file.write(json.dumps(entry) + "\n")
             report["deleted_count"] += 1
@@ -382,6 +442,7 @@ def sweep(config: dict[str, Any], state: Path, *, apply: bool) -> dict[str, Any]
             # The next scheduled pass inventories again. Never switch identities.
             report["errors"].append({"repo": slug, "error": str(error)})
             break
+    report["unvalidated_candidates"] = len(queue) - inspected
     report["finished_at"] = datetime.now(UTC).isoformat()
     return report
 

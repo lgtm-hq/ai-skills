@@ -14,8 +14,14 @@ fallback.
 - Preserve the newest artifact of each `lintro-review-state-*` name, configured
   artifact IDs, configured evidence patterns, and artifacts from the latest
   successful runs of configured native-build workflows.
-- Check the originating run before deletion. Preserve non-completed runs and
-  the SHAs in the repository's most recent 100 deployment records.
+- Refresh the originating run and the repository's most recent 100 deployment
+  records immediately before each deletion. Preserve non-completed runs and
+  deployment SHAs. Audits perform the same read-only checks and list the next
+  bounded batch of proposed deletions and preservation reasons.
+- Register reviewed ordinary CI workflow paths in `ephemeral_workflows` for
+  each repository. Unknown workflows are preserved; names such as `ship.yml`
+  cannot bypass release protection. `preserve_workflows` explicitly protects
+  publishing workflows regardless of their names.
 - Preserve release/tag and publishing workflows by default. Allow old successful
   release staging to expire only for repositories with an explicit expected
   release asset set, after all expected nonempty files are published. Retain the
@@ -42,6 +48,12 @@ Keep machine paths in an untracked JSON file, not in this skill:
   "max_deletions_per_hour": 450,
   "preserve_patterns": ["*evidence*", "*proof*", "*observation*"],
   "preserve_ids": {},
+  "ephemeral_workflows": {
+    "example-user/native-plugin": [".github/workflows/validate.yml"]
+  },
+  "preserve_workflows": {
+    "example-user/native-plugin": [".github/workflows/ship.yml"]
+  },
   "successful_runs": {
     "example-user/native-plugin": {"workflow": "validate.yml", "count": 3}
   },
@@ -64,7 +76,13 @@ python3 prune_artifacts.py --config /path/to/config.json \
 
 The state directory holds `latest-audit.json`, `latest-apply.json`, and an
 append-only `deletions.jsonl` ledger with artifact IDs, originating runs, SHAs,
-sizes, and timestamps. Failed repository inventories are reported and skipped.
+sizes, and timestamps. Reports include proposed artifact IDs, names, originating
+runs, preservation reasons, and the number of unvalidated candidates. Each pass
+validates at most 2,000 candidates by default (`max_validations_per_pass`), so
+large inventories do not exhaust the read API quota. Failed repository
+inventories are reported and skipped. New repositories are discovered
+automatically, but unknown workflow paths remain protected until reviewed and
+classified; new ordinary uploads should already set `retention-days: 7`.
 
 For ongoing enforcement, run the apply command hourly using the machine's
 scheduler, with authenticated CLI access and the correct PATH. Verify an actual
