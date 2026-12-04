@@ -78,11 +78,16 @@ The state directory holds `latest-audit.json`, `latest-apply.json`, and an
 append-only `deletions.jsonl` ledger with artifact IDs, originating runs, SHAs,
 sizes, and timestamps. Reports include proposed artifact IDs, names, originating
 runs, preservation reasons, and the number of unvalidated candidates. Each pass
-validates at most 2,000 candidates by default (`max_validations_per_pass`), so
+validates at most 2,000 candidates by default (`max_validations_per_sweep`), so
 large inventories do not exhaust the read API quota. Failed repository
 inventories are reported and skipped. New repositories are discovered
 automatically, but unknown workflow paths remain protected until reviewed and
 classified; new ordinary uploads should already set `retention-days: 7`.
+Apply passes persist a stable queue position in `progress.json` per owner/repo
+scope and wrap around after reaching the end. Protected files therefore cannot
+permanently block eligible files later in the queue. Audits read that position
+without advancing it. Deleting a previously inspected artifact does not reset
+progress.
 
 For ongoing enforcement, run the apply command hourly using the machine's
 scheduler, with authenticated CLI access and the correct PATH. Verify an actual

@@ -297,6 +297,12 @@ def validate_artifact(
     return run, None
 
 
+def queue_key(pair: tuple[dict[str, Any], dict[str, Any]]) -> tuple[bool, int, int]:
+    """Order private artifacts first, then larger files, with a stable ID tie-break."""
+    snapshot, artifact = pair
+    return not snapshot["repo"]["private"], -artifact["size_in_bytes"], artifact["id"]
+
+
 def sweep(config: dict[str, Any], state: Path, *, apply: bool) -> dict[str, Any]:
     """Discover owned repositories, snapshot artifacts, and apply a bounded plan."""
     repositories: list[dict[str, Any]] = []
@@ -354,13 +360,22 @@ def sweep(config: dict[str, Any], state: Path, *, apply: bool) -> dict[str, Any]
     queue = [
         (s, a) for s in snapshots for a in s["selected"] if not s["repo"]["archived"]
     ]
-    queue.sort(
-        key=lambda pair: (
-            not pair[0]["repo"]["private"],
-            -pair[1]["size_in_bytes"],
-            pair[1]["id"],
-        )
+    queue.sort(key=queue_key)
+    progress_path = state / "progress.json"
+    progress = json.loads(progress_path.read_text()) if progress_path.exists() else {}
+    scope = json.dumps(
+        {
+            "owners": sorted(config["owners"]),
+            "repositories": sorted(config.get("repositories", [])),
+        },
+        sort_keys=True,
     )
+    if scope in progress:
+        anchor = tuple(progress[scope])
+        position = next(
+            (i for i, pair in enumerate(queue) if queue_key(pair) > anchor), len(queue)
+        )
+        queue = queue[position:] + queue[:position]
     report["candidate_count"] = len(queue)
     report["candidate_bytes"] = sum(a["size_in_bytes"] for _, a in queue)
     ledger_path = state / "deletions.jsonl"
@@ -380,9 +395,10 @@ def sweep(config: dict[str, Any], state: Path, *, apply: bool) -> dict[str, Any]
     contexts: dict[str, Path] = {}
     last_write = 0.0
     inspected = 0
+    last_checked_key = None
     for snapshot, artifact in queue:
         if len(report["proposed_deletions"]) >= allowance or inspected >= config.get(
-            "max_validations_per_pass", 2000
+            "max_validations_per_sweep", 2000
         ):
             break
         slug = snapshot["repo"]["full_name"]
@@ -410,6 +426,7 @@ def sweep(config: dict[str, Any], state: Path, *, apply: bool) -> dict[str, Any]
             if reason:
                 report["protected_during_validation"] += 1
                 report["preserved_artifacts"].append(entry | {"reason": reason})
+                last_checked_key = queue_key((snapshot, artifact))
                 continue
             report["proposed_deletions"].append(entry)
             if not apply:
@@ -421,6 +438,7 @@ def sweep(config: dict[str, Any], state: Path, *, apply: bool) -> dict[str, Any]
                 ledger_file.write(json.dumps(entry) + "\n")
             report["deleted_count"] += 1
             report["deleted_bytes"] += artifact["size_in_bytes"]
+            last_checked_key = queue_key((snapshot, artifact))
             if report["deleted_count"] % 25 == 0:
                 print(
                     json.dumps(
@@ -442,6 +460,11 @@ def sweep(config: dict[str, Any], state: Path, *, apply: bool) -> dict[str, Any]
             # The next scheduled pass inventories again. Never switch identities.
             report["errors"].append({"repo": slug, "error": str(error)})
             break
+    if apply and last_checked_key is not None:
+        progress[scope] = list(last_checked_key)
+        temporary_progress = state / "progress.tmp"
+        temporary_progress.write_text(json.dumps(progress) + "\n")
+        temporary_progress.replace(progress_path)
     report["unvalidated_candidates"] = len(queue) - inspected
     report["finished_at"] = datetime.now(UTC).isoformat()
     return report

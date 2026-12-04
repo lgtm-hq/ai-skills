@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -332,3 +333,67 @@ def test_validation_refreshes_changes_between_artifacts(
     _, second_reason = policy.validate_artifact(snapshot, artifact(1, "build"), config)
     assert_that(first_reason).is_none()
     assert_that(second_reason).is_equal_to(reason)
+
+
+def test_protected_prefix_does_not_starve_later_candidates(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A validation cap advances persisted progress past protected artifacts."""
+    repo = {
+        "full_name": "user/example",
+        "owner": {"login": "user"},
+        "private": True,
+        "archived": False,
+    }
+    items = [artifact(i, "build") | {"size_in_bytes": 400 - i * 100} for i in (1, 2, 3)]
+    snapshot = {
+        "repo": repo,
+        "artifacts": items,
+        "selected": items,
+        "retained": {},
+        "tags": set(),
+        "published": set(),
+        "recent": set(),
+    }
+
+    def read(endpoint: str) -> Any:
+        """Make the largest two artifacts unknown and the final one ordinary CI."""
+        if endpoint.startswith("users/"):
+            return {"type": "User"}
+        if "deployments?" in endpoint:
+            return []
+        run_id = int(endpoint.rsplit("/", maxsplit=1)[-1])
+        return {
+            "status": "completed",
+            "head_sha": "abc",
+            "head_branch": "main",
+            "event": "push",
+            "path": "ci.yml" if run_id == 3 else "ship.yml",
+        }
+
+    monkeypatch.setattr(policy, "api", read)
+    monkeypatch.setattr(policy, "pages", lambda _: [repo])
+    monkeypatch.setattr(policy, "inventory", lambda *_: snapshot)
+    monkeypatch.setattr(policy.time, "sleep", lambda _: None)
+    deleted = []
+    monkeypatch.setattr(
+        policy,
+        "delete_artifact",
+        lambda _slug, artifact_id, _context: deleted.append(artifact_id),
+    )
+    config = {
+        "owners": ["user"],
+        "max_validations_per_sweep": 2,
+        "ephemeral_workflows": {"user/example": ["ci.yml"]},
+    }
+    first = policy.sweep(config, tmp_path, apply=True)
+    before_audit = (tmp_path / "progress.json").read_text()
+    audit = policy.sweep(config, tmp_path, apply=False)
+    assert_that((tmp_path / "progress.json").read_text()).is_equal_to(before_audit)
+    assert_that(audit["proposed_deletions"][0]["id"]).is_equal_to(3)
+    second = policy.sweep(config, tmp_path, apply=True)
+    assert_that(first["deleted_count"]).is_zero()
+    assert_that(second["deleted_count"]).is_equal_to(1)
+    assert_that(deleted).contains_only(3)
+    assert_that(json.loads((tmp_path / "progress.json").read_text())).is_not_empty()
