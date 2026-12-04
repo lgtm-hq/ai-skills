@@ -121,6 +121,72 @@ def test_incomplete_release_is_not_verified() -> None:
     assert_that(policy.published_tags([release], [])).is_empty()
 
 
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "https://github.com/lgtm-hq/example",
+        "https://github.com/lgtm-hq/example.git",
+        "git@github.com:lgtm-hq/example",
+        "git@github.com:lgtm-hq/example.git",
+    ],
+)
+def test_bot_context_accepts_canonical_origin_with_optional_git_suffix(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    remote: str,
+) -> None:
+    """Equivalent GitHub clone URLs still require bot identity verification."""
+    calls: list[tuple[list[str], Path | None]] = []
+
+    def command(arguments: list[str], cwd: Path | None = None) -> str:
+        """Return the origin and record the mandatory credential check."""
+        calls.append((arguments, cwd))
+        return remote if arguments[0] == "git" else ""
+
+    monkeypatch.setattr(policy, "command", command)
+    context = policy.bot_context(
+        slug="lgtm-hq/example",
+        config={"contexts": {"lgtm-hq/example": str(tmp_path)}},
+        state=tmp_path,
+    )
+    assert_that(context).is_equal_to(tmp_path)
+    assert_that(calls[-1]).is_equal_to((["lgtm-ai", "doctor", "--quiet"], tmp_path))
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "https://github.com/other/example.git",
+        "https://github.com/lgtm-hq/another.git",
+        "https://github.com.evil.example/lgtm-hq/example.git",
+        "git@evil.example:lgtm-hq/example.git",
+        "https://github.com/lgtm-hq/example.git.git",
+    ],
+)
+def test_bot_context_rejects_mismatched_origins_before_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    remote: str,
+) -> None:
+    """Suffix normalization cannot change the trusted host or destination repo."""
+    calls: list[list[str]] = []
+
+    def command(arguments: list[str], cwd: Path | None = None) -> str:
+        """Record origin reads without permitting a bot credential lookup."""
+        del cwd
+        calls.append(arguments)
+        return remote
+
+    monkeypatch.setattr(policy, "command", command)
+    with pytest.raises(RuntimeError, match="Canonical origin mismatch"):
+        policy.bot_context(
+            slug="lgtm-hq/example",
+            config={"contexts": {"lgtm-hq/example": str(tmp_path)}},
+            state=tmp_path,
+        )
+    assert_that(calls).is_equal_to([["git", "remote", "get-url", "origin"]])
+
+
 def test_bot_failure_does_not_fall_back(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
