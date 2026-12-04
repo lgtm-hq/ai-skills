@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,14 @@ SPEC = importlib.util.spec_from_file_location("prune_artifacts", SCRIPT)
 if SPEC is None or SPEC.loader is None:
     raise RuntimeError("Cannot load the artifact retention script")
 policy = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(policy)
+# Capability resources are author inputs to the package lock. Importing the
+# helper for tests must not add interpreter-specific bytecode to that tree.
+PREVIOUS_BYTECODE_SETTING = sys.dont_write_bytecode
+try:
+    sys.dont_write_bytecode = True
+    SPEC.loader.exec_module(policy)
+finally:
+    sys.dont_write_bytecode = PREVIOUS_BYTECODE_SETTING
 
 
 def artifact(
