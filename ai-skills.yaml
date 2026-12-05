@@ -217,7 +217,7 @@ vendors:
           skills: '*'
   - id: caveman
     repo: JuliusBrussee/caveman
-    sha: 15581d14007fd01fb3f132016741962f34936ca2
+    sha: c1b12c1771c2314a7f2ea0ec7d503f50e323f6c4
     branch: main
     displayRef: latest
     license: MIT
