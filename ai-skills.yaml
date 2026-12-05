@@ -188,7 +188,7 @@ vendors:
             - claude-api
   - id: anthropics-claude-code
     repo: anthropics/claude-code
-    sha: ab9b2cf7bb9e4f98ff264c07a22e46d83c29c558
+    sha: 15465719b28a46abe60949848124e1455292cdc3
     branch: main
     displayRef: latest
     license: Commercial
