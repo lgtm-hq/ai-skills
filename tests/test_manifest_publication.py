@@ -534,6 +534,8 @@ def test_actual_cli_collection_additions_are_lintable(
         vendor = copy.deepcopy(data["vendors"][0])
         vendor.update(id="new-vendor", repo="example/new-vendor")
         vendor["mapping"]["packages"][0]["id"] = "new-vendor-skills"
+        # Rename targets are unique across vendors, so the copy cannot reuse them.
+        vendor["mapping"]["packages"][0].pop("renameSkills", None)
         data["vendors"].append(vendor)
         data["exports"].extend(
             f"new-vendor/{package['id']}" for package in vendor["mapping"]["packages"]

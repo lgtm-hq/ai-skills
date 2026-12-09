@@ -623,8 +623,8 @@ def test_committed_registry_declares_five_vendor_plugin_slices() -> None:
     }
     assert_that(rename_targets).contains(
         "frontend-design-claude-code",
-        "teach-davidondrej",
         "handoff-davidondrej",
+        "pr-mattpocock",
     )
 
 

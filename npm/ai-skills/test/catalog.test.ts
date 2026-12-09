@@ -83,9 +83,8 @@ describe("baked plugin catalog", () => {
     expect(renamed?.version).toBe((claudeCode?.sha ?? "").slice(0, 7));
 
     const david = await loadBakedPlugin("davidondrej-skills");
-    expect(david?.skills).toContain("teach-davidondrej");
     expect(david?.skills).toContain("handoff-davidondrej");
-    expect(david?.skills).not.toContain("teach");
+    expect(david?.skills).not.toContain("handoff");
     expect(david?.description).toContain("[baked from vendor 'davidondrej']");
   });
 

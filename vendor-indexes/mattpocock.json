@@ -29,8 +29,16 @@
       "path": "skills/engineering/implement"
     },
     {
+      "name": "implement-spec",
+      "path": "skills/engineering/implement-spec"
+    },
+    {
       "name": "improve-codebase-architecture",
       "path": "skills/engineering/improve-codebase-architecture"
+    },
+    {
+      "name": "pr",
+      "path": "skills/engineering/pr"
     },
     {
       "name": "prototype",
@@ -41,8 +49,8 @@
       "path": "skills/engineering/research"
     },
     {
-      "name": "resolving-merge-conflicts",
-      "path": "skills/engineering/resolving-merge-conflicts"
+      "name": "retro",
+      "path": "skills/engineering/retro"
     },
     {
       "name": "setup-matt-pocock-skills",
@@ -73,24 +81,28 @@
       "path": "skills/engineering/wizard"
     },
     {
-      "name": "claude-handoff",
-      "path": "skills/in-progress/claude-handoff"
+      "name": "chief-of-staff",
+      "path": "skills/in-progress/chief-of-staff"
     },
     {
-      "name": "implement-spec",
-      "path": "skills/in-progress/implement-spec"
+      "name": "claude-handoff",
+      "path": "skills/in-progress/claude-handoff"
     },
     {
       "name": "loop-me",
       "path": "skills/in-progress/loop-me"
     },
     {
-      "name": "retro",
-      "path": "skills/in-progress/retro"
+      "name": "perfect-docs",
+      "path": "skills/in-progress/perfect-docs"
     },
     {
       "name": "setup-ts-deep-modules",
       "path": "skills/in-progress/setup-ts-deep-modules"
+    },
+    {
+      "name": "software-factory",
+      "path": "skills/in-progress/software-factory"
     },
     {
       "name": "writing-beats",
@@ -152,7 +164,7 @@
   "vendor": {
     "id": "mattpocock",
     "repo": "mattpocock/skills",
-    "sha": "3cca18b368ae95cdbdebbff572ccafa662551015",
+    "sha": "9169c92c5e536f285f006f878095963b4afc675e",
     "skillRoots": [
       "skills"
     ]
