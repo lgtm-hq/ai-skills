@@ -423,24 +423,25 @@ def test_render_notice_records_anthropic_document_skill_nuance() -> None:
     assert_that(notice).contains("Apache-2.0")
 
 
-def test_render_notice_records_claude_code_commercial_terms() -> None:
-    """Document Claude Code plugin skills under Anthropic commercial terms."""
+def test_render_notice_records_claude_plugins_official_license() -> None:
+    """Document Claude Code plugin skills under per-plugin Apache-2.0 licenses."""
     notice = render_notice(
         vendors=(
             Vendor(
                 id="anthropics-claude-code",
-                repo="anthropics/claude-code",
+                repo="anthropics/claude-plugins-official",
                 sha="0123456789abcdef0123456789abcdef01234567",
-                skill_roots=("plugins/*/skills",),
-                license="Commercial",
-                homepage="https://github.com/anthropics/claude-code",
+                skill_roots=("plugins/frontend-design/skills",),
+                license="Apache-2.0",
+                homepage="https://github.com/anthropics/claude-plugins-official",
             ),
         ),
     )
 
-    assert_that(notice).contains("anthropics/claude-code")
-    assert_that(notice).contains("Commercial")
-    assert_that(notice).contains("Commercial Terms of Service")
+    assert_that(notice).contains("anthropics/claude-plugins-official")
+    assert_that(notice).contains("`Apache-2.0`")
+    assert_that(notice).contains("each vendored")
+    assert_that(notice).does_not_contain("Commercial")
 
 
 def test_committed_claude_code_index_includes_frontend_design() -> None:
@@ -460,8 +461,15 @@ def test_committed_claude_code_index_includes_frontend_design() -> None:
         skills = {skill["name"]: skill["path"] for skill in payload["skills"]}
 
         assert_that(payload["vendor"]["id"]).is_equal_to("anthropics-claude-code")
+        assert_that(payload["vendor"]["repo"]).is_equal_to(
+            "anthropics/claude-plugins-official",
+        )
         assert_that(payload["vendor"]["skillRoots"]).is_equal_to(
-            ["plugins/*/skills"],
+            [
+                "plugins/frontend-design/skills",
+                "plugins/hookify/skills",
+                "plugins/plugin-dev/skills",
+            ],
         )
         assert_that(skills).contains_key("frontend-design")
         assert_that(skills["frontend-design"]).is_equal_to(
@@ -607,7 +615,6 @@ def test_committed_registry_declares_five_vendor_plugin_slices() -> None:
             "document-skills",
             "example-skills",
             "claude-api",
-            "claude-opus-4-5-migration",
             "claude-code-frontend-design",
             "hookify",
             "plugin-dev",

@@ -11,5 +11,8 @@
     // Publish-time vendor plugin bake (third-party trees; ADR-0007)
     "plugins-baked/**",
     "npm/ai-skills/data/plugins-baked/**",
+    // Generated from vendors.yaml; vendor repo URLs set the line length.
+    "NOTICE.md",
+    "npm/ai-skills/NOTICE.md",
   ],
 }

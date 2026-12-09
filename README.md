@@ -175,9 +175,10 @@ JSON as build output. Settled _why_ lives in
 ## Vendors, pins, and locks
 
 - **Vendors (v1):** `mattpocock/skills`, `anthropics/skills`,
-  `anthropics/claude-code`, `JuliusBrussee/caveman`, and `davidondrej/skills`,
-  full trees at a **commit SHA** (Renovate bumps SHAs). Discovery uses baked
-  indexes shipped inside the npm package — no GitHub API at install time.
+  `anthropics/claude-plugins-official`, `JuliusBrussee/caveman`, and
+  `davidondrej/skills`, full trees at a **commit SHA** (Renovate bumps SHAs).
+  Discovery uses baked indexes shipped inside the npm package — no GitHub API at
+  install time.
 - **Licenses:** see root [`NOTICE.md`](./NOTICE.md) and `vendors.yaml`.
 - **Resolution lock:** the committed [`ai-skills.lock`](./ai-skills.lock)
   records vendor source digests and capability artifact digests so

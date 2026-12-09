@@ -77,22 +77,18 @@
     },
     {
       "id": "anthropics-claude-code",
-      "repo": "anthropics/claude-code",
-      "sha": "ab9b2cf7bb9e4f98ff264c07a22e46d83c29c558",
+      "repo": "anthropics/claude-plugins-official",
+      "sha": "97d48671a0c2549d39b604f82d76fbd4e73e9d6a",
       "branch": "main",
       "displayRef": "latest",
       "skillRoots": [
-        "plugins/*/skills"
+        "plugins/frontend-design/skills",
+        "plugins/hookify/skills",
+        "plugins/plugin-dev/skills"
       ],
-      "license": "Commercial",
-      "homepage": "https://github.com/anthropics/claude-code",
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/anthropics/claude-plugins-official",
       "plugins": [
-        {
-          "id": "claude-opus-4-5-migration",
-          "description": "Claude Code Opus 4.5 migration skill.",
-          "skillsRoot": "plugins/claude-opus-4-5-migration/skills",
-          "skills": "*"
-        },
         {
           "id": "claude-code-frontend-design",
           "description": "Claude Code frontend design skill.",

@@ -59,33 +59,31 @@ vendors:
         skills:
           - claude-api
   - id: anthropics-claude-code
-    repo: anthropics/claude-code
-    sha: "ab9b2cf7bb9e4f98ff264c07a22e46d83c29c558"
+    repo: anthropics/claude-plugins-official
+    sha: "97d48671a0c2549d39b604f82d76fbd4e73e9d6a"
     branch: main
     displayRef: latest
     skillRoots:
-      - plugins/*/skills
-    license: Commercial
-    homepage: https://github.com/anthropics/claude-code
+      - plugins/frontend-design/skills
+      - plugins/hookify/skills
+      - plugins/plugin-dev/skills
+    license: Apache-2.0
+    homepage: https://github.com/anthropics/claude-plugins-official
     plugins:
-      - id: claude-opus-4-5-migration
-        description: Claude Code Opus 4.5 migration skill.
-        skillsRoot: plugins/claude-opus-4-5-migration/skills
-        skills: "*"
       - id: claude-code-frontend-design
         description: Claude Code frontend design skill.
         skillsRoot: plugins/frontend-design/skills
-        skills: "*"
+        skills: '*'
         renameSkills:
           frontend-design: frontend-design-claude-code
       - id: hookify
         description: Claude Code hookify writing-rules skill.
         skillsRoot: plugins/hookify/skills
-        skills: "*"
+        skills: '*'
       - id: plugin-dev
         description: Claude Code plugin development skills.
         skillsRoot: plugins/plugin-dev/skills
-        skills: "*"
+        skills: '*'
   - id: caveman
     repo: JuliusBrussee/caveman
     sha: "15581d14007fd01fb3f132016741962f34936ca2"

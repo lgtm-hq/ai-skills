@@ -217,7 +217,7 @@ describe("install", () => {
       const lock = await readState("project", { cwd });
       expect(lock.plugins.hookify).toMatchObject({
         projector: "explode" as const,
-        repo: "anthropics/claude-code",
+        repo: "anthropics/claude-plugins-official",
         sha: claudeCode!.sha,
         vendor: "anthropics-claude-code",
         version: claudeCode!.sha.slice(0, 7),
@@ -318,7 +318,7 @@ describe("install", () => {
       const lock = await readState("project", { cwd });
       expect(lock.plugins["claude-code-frontend-design"]).toMatchObject({
         projector: "explode" as const,
-        repo: "anthropics/claude-code",
+        repo: "anthropics/claude-plugins-official",
         sha: claudeCode!.sha,
         vendor: "anthropics-claude-code",
         version: claudeCode!.sha.slice(0, 7),

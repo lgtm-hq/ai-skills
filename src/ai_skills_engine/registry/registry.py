@@ -1130,8 +1130,8 @@ def render_notice(
         if vendor.id == "anthropics-claude-code":
             lines.extend(
                 [
-                    "  - Claude Code plugin skills are subject to Anthropic's",
-                    "    Commercial Terms of Service.",
+                    "  - Repository-level license is Apache-2.0; each vendored",
+                    "    plugin also ships its own Apache-2.0 `LICENSE` file.",
                 ],
             )
     return "\n".join(lines) + "\n"
