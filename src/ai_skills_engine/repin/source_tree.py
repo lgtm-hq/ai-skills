@@ -7,12 +7,13 @@ lives and two revisions can be compared.
 
 import hashlib
 import stat
+from collections.abc import Iterator
 from functools import cached_property
 from pathlib import Path, PurePosixPath
 
 from ai_skills_engine.inventory.payload import tree_digest
 from ai_skills_engine.inventory.payload_file import PayloadFile
-from ai_skills_engine.registry.safe_tree import walk_files
+from ai_skills_engine.registry.safe_tree import iter_directory_entries
 
 
 class SourceTree:
@@ -25,15 +26,42 @@ class SourceTree:
     def __init__(self, root: Path) -> None:
         self.root = root
 
+    def _regular_files(self) -> Iterator[Path]:
+        """Walk regular files, never following or hashing symlinks.
+
+        Upstream repositories commonly carry navigation aliases such as an
+        ``AGENTS.md`` link to ``CLAUDE.md``. They are not payload bytes, so drift
+        analysis ignores them without opening or following them. Payload
+        collection and copying keep their unconditional symlink rejection.
+
+        Yields:
+            Regular files under the root in a deterministic order.
+
+        Raises:
+            ValueError: If the root is a symlink or a node is not a regular file.
+        """
+        stack = [self.root]
+        while stack:
+            for child in iter_directory_entries(directory=stack.pop()):
+                if child.is_symlink():
+                    continue
+                if child.is_dir():
+                    stack.append(child)
+                elif child.is_file():
+                    yield child
+                else:
+                    msg = f"unsupported file type rejected: {child}"
+                    raise ValueError(msg)
+
     @cached_property
     def files(self) -> dict[str, PayloadFile]:
-        """Hash every regular file once.
+        """Hash every regular file once, ignoring symlink aliases.
 
         Returns:
             Relative POSIX path to its payload observation.
         """
         result = {}
-        for path in walk_files(root=self.root):
+        for path in self._regular_files():
             relative = path.relative_to(self.root).as_posix()
             result[relative] = PayloadFile(
                 path=PurePosixPath(relative),

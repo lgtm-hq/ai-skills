@@ -178,3 +178,27 @@ def test_root_members_split_across_parents_fail(tmp_path: Path) -> None:
     plan = analyze_mapping(entry=_entry(skills=["a", "b"]), old=old, new=new)
     assert_that(plan.failures).is_not_empty()
     assert_that([item.status for item in plan.drifts]).contains("ambiguous")
+
+
+def test_source_tree_ignores_symlink_aliases(tmp_path: Path) -> None:
+    """Navigation aliases such as AGENTS.md -> CLAUDE.md are not hashed or followed."""
+    write_tree(
+        dest=tmp_path / "tree", tree={"CLAUDE.md": "rules", "skills/a/x.md": "x"}
+    )
+    (tmp_path / "tree" / "AGENTS.md").symlink_to("CLAUDE.md")
+    (tmp_path / "tree" / "skills" / "alias").symlink_to("a")
+
+    tree = SourceTree(tmp_path / "tree")
+
+    assert_that(tree.files).contains_key("CLAUDE.md", "skills/a/x.md")
+    assert_that(tree.files).does_not_contain_key("AGENTS.md")
+    assert_that(tree.directories).does_not_contain_key("skills/alias")
+
+
+def test_source_tree_rejects_symlinked_root(tmp_path: Path) -> None:
+    """A symlinked tree root is still refused."""
+    write_tree(dest=tmp_path / "real", tree={"a.md": "a"})
+    (tmp_path / "link").symlink_to("real")
+
+    with pytest.raises(ValueError, match="symlink rejected"):
+        _ = SourceTree(tmp_path / "link").files

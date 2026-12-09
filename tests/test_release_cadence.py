@@ -50,7 +50,7 @@ def test_version_pr_preparation_stays_enabled(
         {"max-bump": "minor"},
         {"ecosystems": "python"},
         {"version-update-script": "scripts/ci/update_release_version.sh"},
-        {"egress-preset": "pypi"},
+        {"egress-preset": "release-version-pr"},
     )
     assert_that(job["secrets"]).is_equal_to(
         {

@@ -6,8 +6,8 @@
   "lockVersion": 1,
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
-    "digest": "sha256:1b5c33204df6a7872551b133c96fa1fdb7527984853c2d81a1d5e0555ee18e84",
-    "inputsDigest": "sha256:1a990772a5a6af77f4a948c01334ba1831c2eaaa87ce61d032ed262282a4c21c"
+    "digest": "sha256:1149d370fee0a86b614113d1b4004c5d786edd75c05ff015c48fb41c5b9758a4",
+    "inputsDigest": "sha256:8c4364bc0ca5fec207d566f7d7b6f484c21945263a6f34f8385d9ba0be36805b"
   },
   "packages": [
     {
@@ -391,7 +391,7 @@
       "version": "ab9b2cf"
     },
     {
-      "artifactDigest": "sha256:3434f80874ad57a7c30978f2b84c972db298cdc91d0c16a59c9e5e8ff3bbf157",
+      "artifactDigest": "sha256:0dc5e0ff020a0f3a5eb9a131ded47eb66c5ee9540d9b369a4b06b19d611e8448",
       "capabilities": [
         {
           "closure": [
@@ -409,9 +409,9 @@
                   "path": "skills/claude-api",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
-                  "treeDigest": "sha256:284d77b68abbd772e443172837d5af1147e0117146de539a0265b945bc7700bf"
+                  "treeDigest": "sha256:ba161cef72a69e5e1a0c6ac410dba905e2b8c981b441e7b84714449f3b8158a5"
                 },
                 {
                   "id": "anthropics/claude-api:skill/claude-api",
@@ -421,7 +421,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:284d77b68abbd772e443172837d5af1147e0117146de539a0265b945bc7700bf"
+                  "treeDigest": "sha256:ba161cef72a69e5e1a0c6ac410dba905e2b8c981b441e7b84714449f3b8158a5"
                 }
               ]
             }
@@ -430,11 +430,11 @@
       ],
       "id": "anthropics/claude-api",
       "resources": [],
-      "treeDigest": "sha256:686ed921d9b8f1ebe334d44acf99990aed446c5d29f02a56e5680543cf616b52",
-      "version": "ca45fc4"
+      "treeDigest": "sha256:d3c009ba4a757920f431f46bffb3b983652dab0901b92e144acfeb24cd801e87",
+      "version": "c82f95b"
     },
     {
-      "artifactDigest": "sha256:dba8d23da49d1fb04b2f8c8e33dd0f9637e0a2a1c6b80aebb49217fbec2c91d6",
+      "artifactDigest": "sha256:41a7e73ffcbff4a51ba26958010d25dc4f0c7b4799c5dee99dbf38d8fa8c3d13",
       "capabilities": [
         {
           "closure": [
@@ -452,9 +452,9 @@
                   "path": "skills/docx",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
-                  "treeDigest": "sha256:fd10fd2c8144c5563e93e8d7e6a545c5736e5dc5668836a7c76792a1014a4736"
+                  "treeDigest": "sha256:7a683aaf9630c9227c716c5a0990c771479313da2b131ab30ab293b4e62b805b"
                 },
                 {
                   "id": "anthropics/document-skills:skill/docx",
@@ -464,7 +464,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:fd10fd2c8144c5563e93e8d7e6a545c5736e5dc5668836a7c76792a1014a4736"
+                  "treeDigest": "sha256:7a683aaf9630c9227c716c5a0990c771479313da2b131ab30ab293b4e62b805b"
                 }
               ]
             }
@@ -486,9 +486,9 @@
                   "path": "skills/pdf",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
-                  "treeDigest": "sha256:afbfd655c0ff525149b504bf91f298435a08a821482631d604b90221c489e152"
+                  "treeDigest": "sha256:63b0f5e8b0fc8246155f1555196a50be9390e758d03e4d178690d402323b7ccf"
                 },
                 {
                   "id": "anthropics/document-skills:skill/pdf",
@@ -498,7 +498,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:afbfd655c0ff525149b504bf91f298435a08a821482631d604b90221c489e152"
+                  "treeDigest": "sha256:63b0f5e8b0fc8246155f1555196a50be9390e758d03e4d178690d402323b7ccf"
                 }
               ]
             }
@@ -520,9 +520,9 @@
                   "path": "skills/pptx",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
-                  "treeDigest": "sha256:b0fe33524ece97ee63add89c0ecbb3f7b34ccc9959a4d687f6fd143ffe36ebf4"
+                  "treeDigest": "sha256:feb79e28f3d0d629ef1d5e780e712e2a5e96f405c4b3e7cf49a649de0c0cc56c"
                 },
                 {
                   "id": "anthropics/document-skills:skill/pptx",
@@ -532,7 +532,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:b0fe33524ece97ee63add89c0ecbb3f7b34ccc9959a4d687f6fd143ffe36ebf4"
+                  "treeDigest": "sha256:feb79e28f3d0d629ef1d5e780e712e2a5e96f405c4b3e7cf49a649de0c0cc56c"
                 }
               ]
             }
@@ -554,9 +554,9 @@
                   "path": "skills/xlsx",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
-                  "treeDigest": "sha256:b88823cb8add064aa934ef13540d47682f82f3ddb4614cf7ea72c8a66810b5c8"
+                  "treeDigest": "sha256:c71ef4d0907f38a988ac2f3eeedb168a69be3275d14146c5b9987651f4090bb8"
                 },
                 {
                   "id": "anthropics/document-skills:skill/xlsx",
@@ -566,7 +566,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:b88823cb8add064aa934ef13540d47682f82f3ddb4614cf7ea72c8a66810b5c8"
+                  "treeDigest": "sha256:c71ef4d0907f38a988ac2f3eeedb168a69be3275d14146c5b9987651f4090bb8"
                 }
               ]
             }
@@ -575,11 +575,11 @@
       ],
       "id": "anthropics/document-skills",
       "resources": [],
-      "treeDigest": "sha256:b9b033ee301645d0f63ddc9e02cb579b1cea7acdd04dd8bdba76f16b282b244f",
-      "version": "ca45fc4"
+      "treeDigest": "sha256:a62c6c1f67fa676bf957449d265610bc0abf5aa50d3f56655b1f4241894c4b12",
+      "version": "c82f95b"
     },
     {
-      "artifactDigest": "sha256:208133dd36b71f33b6fca927f9d84d5b0851cdb2cb28285df546a9ed7caa35ea",
+      "artifactDigest": "sha256:096639985f207a03680b8285e44ddc852a79d0c73f9b9da3032821eec8768f11",
       "capabilities": [
         {
           "closure": [
@@ -597,7 +597,7 @@
                   "path": "skills/algorithmic-art",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
                   "treeDigest": "sha256:3450ffeda6315d4ac8e084285b7783d55c35f000d1cfcece375437ba319611b5"
                 },
@@ -631,7 +631,7 @@
                   "path": "skills/brand-guidelines",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
                   "treeDigest": "sha256:2ade9cc8736752796c3a459d6251abb6d2c422cec2d31d7431c63ddb97562049"
                 },
@@ -665,7 +665,7 @@
                   "path": "skills/canvas-design",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
                   "treeDigest": "sha256:ebbf34c135603076d477333844e560f4edd15760cc9275bc91932f369118fb82"
                 },
@@ -699,7 +699,7 @@
                   "path": "skills/doc-coauthoring",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
                   "treeDigest": "sha256:3763ec3e80641a488e7179012dc348f7e17e2f77263a05cf49276cc396c35d31"
                 },
@@ -733,7 +733,7 @@
                   "path": "skills/frontend-design",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
                   "treeDigest": "sha256:3237bcb52f0655f9cde3d3293a70090c0543612486c9393de72400f0064d0565"
                 },
@@ -767,7 +767,7 @@
                   "path": "skills/internal-comms",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
                   "treeDigest": "sha256:ceb84c4ff61d851927ec18333e9378ff6e21e8f7b32714d342c0dc1d141ae0c2"
                 },
@@ -801,7 +801,7 @@
                   "path": "skills/mcp-builder",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
                   "treeDigest": "sha256:88230a9a34787c55671b81a450b98d6455311d5306224667a0db2ecbab1d7962"
                 },
@@ -835,7 +835,7 @@
                   "path": "skills/skill-creator",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
                   "treeDigest": "sha256:f814c0902f8d430e0dd7d3f4576a85d2729d9ffe3d2bd5e86dcfd892b15f94a5"
                 },
@@ -869,7 +869,7 @@
                   "path": "skills/slack-gif-creator",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
                   "treeDigest": "sha256:892a7414fb6d9a44272dcf27e9663e775fa27e6466df2db016083d5a2677bc36"
                 },
@@ -903,7 +903,7 @@
                   "path": "skills/theme-factory",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
                   "treeDigest": "sha256:21f4e08a8e750b8969b488beda0458c4028a4eef1d9621c8040dc8d57e8cd060"
                 },
@@ -937,7 +937,7 @@
                   "path": "skills/web-artifacts-builder",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
                   "treeDigest": "sha256:351d85bb037ad1d2e5b3ef1ca84563b72729435954c63119238fd313010ccfc0"
                 },
@@ -971,7 +971,7 @@
                   "path": "skills/webapp-testing",
                   "publisher": "anthropics",
                   "renamedFrom": null,
-                  "rev": "ca45fc496a3436251f191354091d557da31c15b5",
+                  "rev": "c82f95bc9d46711013adb11f692bcd915f559ce0",
                   "transforms": [],
                   "treeDigest": "sha256:d748c2f74fe894bc575e589c810c5a8d5de9deb8ea2a2c2635d158974602aab4"
                 },
@@ -993,7 +993,7 @@
       "id": "anthropics/example-skills",
       "resources": [],
       "treeDigest": "sha256:2680f99435f8e7cd19c2391bbdd5c29eda648ed63c92bf5fd244c6c56edb8bce",
-      "version": "ca45fc4"
+      "version": "c82f95b"
     },
     {
       "artifactDigest": "sha256:b6b0a27b701d79a7b51960c797e4bd6da68f8c7854e1d4095806618edceadcf6",
@@ -2558,7 +2558,7 @@
       "version": "15581d1"
     },
     {
-      "artifactDigest": "sha256:f10139ae03a7f7997eab377808ae2e8a13bb8e79653f446924ff113f4a78d504",
+      "artifactDigest": "sha256:d78d2ccc19e936c91f42b0787fa45acf998c67a1e98cd9fc32b85e6665eb748b",
       "capabilities": [
         {
           "closure": [
@@ -2573,22 +2573,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/4x4",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/4x4",
+                  "path": "skills/4x4",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:856e970fa9f4d905aecfe6a16d7aed467aa7571b550c9bb00bf7ee5a80c9d853"
+                  "treeDigest": "sha256:d6fa95ce714427054564308b373da3810da72c8b60349b70b48fda93d9e10ed9"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/4x4",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/4x4",
+                  "path": "skills/4x4",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:856e970fa9f4d905aecfe6a16d7aed467aa7571b550c9bb00bf7ee5a80c9d853"
+                  "treeDigest": "sha256:d6fa95ce714427054564308b373da3810da72c8b60349b70b48fda93d9e10ed9"
                 }
               ]
             }
@@ -2607,22 +2607,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/adr-verbatim",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/adr-verbatim",
+                  "path": "skills/adr-verbatim",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:9f76582a298db4fa0ae4fd10deea928174ca15cb5d64112c7fc75d9a633ba799"
+                  "treeDigest": "sha256:5d0079da04db0dd580cf4c7f131e34bfe162a339716e480a6d5a11e97666e6f1"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/adr-verbatim",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/adr-verbatim",
+                  "path": "skills/adr-verbatim",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:9f76582a298db4fa0ae4fd10deea928174ca15cb5d64112c7fc75d9a633ba799"
+                  "treeDigest": "sha256:5d0079da04db0dd580cf4c7f131e34bfe162a339716e480a6d5a11e97666e6f1"
                 }
               ]
             }
@@ -2641,17 +2641,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/anti-sleep",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/ops-and-setup/anti-sleep",
+                  "path": "skills/anti-sleep",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:3d6294dc95fa346bbca3b6675347c70599ea977592de6a58092734d13b86177a"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/anti-sleep",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/ops-and-setup/anti-sleep",
+                  "path": "skills/anti-sleep",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -2675,17 +2675,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/ask-then-build",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/ask-then-build",
+                  "path": "skills/ask-then-build",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:6d0dd818dc9dc852a985298f30111ccbe18a27f2c2b5a2bdbbfe13db56e72959"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/ask-then-build",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/ask-then-build",
+                  "path": "skills/ask-then-build",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -2709,22 +2709,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/bb-cli",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/bb-cli",
+                  "path": "skills/bb-cli",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:60ce033d67a26e8367ce1c82c92c49238d8b045b5589833038cd26a80024a5b3"
+                  "treeDigest": "sha256:899ca87152ea10d9956df21f2cb305962bd45cbe26366c3cd0d3468f528af01b"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/bb-cli",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/bb-cli",
+                  "path": "skills/bb-cli",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:60ce033d67a26e8367ce1c82c92c49238d8b045b5589833038cd26a80024a5b3"
+                  "treeDigest": "sha256:899ca87152ea10d9956df21f2cb305962bd45cbe26366c3cd0d3468f528af01b"
                 }
               ]
             }
@@ -2743,17 +2743,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/bb-plugins",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/bb-plugins",
+                  "path": "skills/bb-plugins",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:827103d335d66aeef5bb559fe851c1a2ad1922269a734b1cb0b40b1fb5d484fc"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/bb-plugins",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/bb-plugins",
+                  "path": "skills/bb-plugins",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -2777,17 +2777,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/before-building",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/before-building",
+                  "path": "skills/before-building",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:6123968b2d1a7c4de396949aa66449c9dbc47eb44b5f2876545975cb45caa714"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/before-building",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/before-building",
+                  "path": "skills/before-building",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -2811,17 +2811,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/better-prompt",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/better-prompt",
+                  "path": "skills/better-prompt",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:989b23e091d251da15d464a3f33e32b7814cb6d2c54eb7279f67734a57e1acac"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/better-prompt",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/better-prompt",
+                  "path": "skills/better-prompt",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -2845,90 +2845,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/boat",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/ops-and-setup/boat",
+                  "path": "skills/boat",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:941643230616d181ea778db476f053a4b605612820429735c486648216c09ba1"
+                  "treeDigest": "sha256:9a28372bd25e0fac6c210747e7e118e4977ebff5113c47da58aee80953bfe760"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/boat",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/ops-and-setup/boat",
+                  "path": "skills/boat",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:941643230616d181ea778db476f053a4b605612820429735c486648216c09ba1"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "closure": [
-            "davidondrej/davidondrej-skills:skill/browser-harness"
-          ],
-          "id": "davidondrej/davidondrej-skills:skill/browser-harness",
-          "lineage": [
-            {
-              "attestations": [],
-              "id": "davidondrej/davidondrej-skills:skill/browser-harness",
-              "lineage": [
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/browser-harness",
-                  "origin": "github.com/davidondrej/skills",
-                  "path": "skills/research-and-web/browser-harness",
-                  "publisher": "davidondrej",
-                  "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
-                  "transforms": [],
-                  "treeDigest": "sha256:8956f9543fbf76420edbd3ff938ad0a9aa5b68fd2c10a4fd46e2cbbb5f06a911"
-                },
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/browser-harness",
-                  "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/research-and-web/browser-harness",
-                  "publisher": "lgtm-hq",
-                  "renamedFrom": null,
-                  "rev": null,
-                  "transforms": [],
-                  "treeDigest": "sha256:8956f9543fbf76420edbd3ff938ad0a9aa5b68fd2c10a4fd46e2cbbb5f06a911"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "closure": [
-            "davidondrej/davidondrej-skills:skill/browser-use"
-          ],
-          "id": "davidondrej/davidondrej-skills:skill/browser-use",
-          "lineage": [
-            {
-              "attestations": [],
-              "id": "davidondrej/davidondrej-skills:skill/browser-use",
-              "lineage": [
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/browser-use",
-                  "origin": "github.com/davidondrej/skills",
-                  "path": "skills/research-and-web/browser-use",
-                  "publisher": "davidondrej",
-                  "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
-                  "transforms": [],
-                  "treeDigest": "sha256:284de12d95defe04bd65270fdc73753dfd0b57aa85aecbcb06fa494dc18530f6"
-                },
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/browser-use",
-                  "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/research-and-web/browser-use",
-                  "publisher": "lgtm-hq",
-                  "renamedFrom": null,
-                  "rev": null,
-                  "transforms": [],
-                  "treeDigest": "sha256:284de12d95defe04bd65270fdc73753dfd0b57aa85aecbcb06fa494dc18530f6"
+                  "treeDigest": "sha256:9a28372bd25e0fac6c210747e7e118e4977ebff5113c47da58aee80953bfe760"
                 }
               ]
             }
@@ -2947,22 +2879,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/cmux",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/cmux",
+                  "path": "skills/cmux",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:938ad7bcf9267f57b125f1748f066fc1fa51103f891e8fd377a664d196214ae8"
+                  "treeDigest": "sha256:3bee019ccbc688ca36d9a823be42a260cca3cafdc007ff34269be5dba1e2970e"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/cmux",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/cmux",
+                  "path": "skills/cmux",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:938ad7bcf9267f57b125f1748f066fc1fa51103f891e8fd377a664d196214ae8"
+                  "treeDigest": "sha256:3bee019ccbc688ca36d9a823be42a260cca3cafdc007ff34269be5dba1e2970e"
                 }
               ]
             }
@@ -2981,17 +2913,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/codex-subagent",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/codex-subagent",
+                  "path": "skills/codex-subagent",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:84773c02535e478c4dbce6aee5ea0fbf5444d64697a76f80d5869bb12f00b901"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/codex-subagent",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/codex-subagent",
+                  "path": "skills/codex-subagent",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -3004,67 +2936,33 @@
         },
         {
           "closure": [
-            "davidondrej/davidondrej-skills:skill/create-readonly-db-role"
+            "davidondrej/davidondrej-skills:skill/decision-models"
           ],
-          "id": "davidondrej/davidondrej-skills:skill/create-readonly-db-role",
+          "id": "davidondrej/davidondrej-skills:skill/decision-models",
           "lineage": [
             {
               "attestations": [],
-              "id": "davidondrej/davidondrej-skills:skill/create-readonly-db-role",
+              "id": "davidondrej/davidondrej-skills:skill/decision-models",
               "lineage": [
                 {
-                  "id": "davidondrej/davidondrej-skills:skill/create-readonly-db-role",
+                  "id": "davidondrej/davidondrej-skills:skill/decision-models",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/ops-and-setup/create-readonly-db-role",
+                  "path": "skills/decision-models",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:540967e6c9cef224e7437318978f7336a9025c431d3c125bf7380ff9f2f01996"
+                  "treeDigest": "sha256:60d188099e43f812cbbf5110bb9dd2031b01ea3096e59c3088f2e1c68d3105b6"
                 },
                 {
-                  "id": "davidondrej/davidondrej-skills:skill/create-readonly-db-role",
+                  "id": "davidondrej/davidondrej-skills:skill/decision-models",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/ops-and-setup/create-readonly-db-role",
+                  "path": "skills/decision-models",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:540967e6c9cef224e7437318978f7336a9025c431d3c125bf7380ff9f2f01996"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "closure": [
-            "davidondrej/davidondrej-skills:skill/cua-driver"
-          ],
-          "id": "davidondrej/davidondrej-skills:skill/cua-driver",
-          "lineage": [
-            {
-              "attestations": [],
-              "id": "davidondrej/davidondrej-skills:skill/cua-driver",
-              "lineage": [
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/cua-driver",
-                  "origin": "github.com/davidondrej/skills",
-                  "path": "skills/ops-and-setup/cua-driver",
-                  "publisher": "davidondrej",
-                  "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
-                  "transforms": [],
-                  "treeDigest": "sha256:8245cabfd3f29fd1cb7ea46da2df63e1adec7d365ce490dee89b203491674002"
-                },
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/cua-driver",
-                  "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/ops-and-setup/cua-driver",
-                  "publisher": "lgtm-hq",
-                  "renamedFrom": null,
-                  "rev": null,
-                  "transforms": [],
-                  "treeDigest": "sha256:8245cabfd3f29fd1cb7ea46da2df63e1adec7d365ce490dee89b203491674002"
+                  "treeDigest": "sha256:60d188099e43f812cbbf5110bb9dd2031b01ea3096e59c3088f2e1c68d3105b6"
                 }
               ]
             }
@@ -3083,17 +2981,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/decisions",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/decisions",
+                  "path": "skills/decisions",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:a4c2a647e127d996b757b3318209c57db260a86f400a9f87b502571a317f9e0f"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/decisions",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/decisions",
+                  "path": "skills/decisions",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -3117,22 +3015,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/deep-research",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/research-and-web/deep-research",
+                  "path": "skills/deep-research",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:b4b541ca2db924bafcded875a520fef4cb248f96c06210b27163b1f1a0c554ea"
+                  "treeDigest": "sha256:c18acd17b0334829884ad7985d83eb6e7392af201926e4b5c6bcb6828be82d3c"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/deep-research",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/research-and-web/deep-research",
+                  "path": "skills/deep-research",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:b4b541ca2db924bafcded875a520fef4cb248f96c06210b27163b1f1a0c554ea"
+                  "treeDigest": "sha256:c18acd17b0334829884ad7985d83eb6e7392af201926e4b5c6bcb6828be82d3c"
                 }
               ]
             }
@@ -3152,22 +3050,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/deep-scrape",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/research-and-web/deep-scrape",
+                  "path": "skills/deep-scrape",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:0ff43596a8d45002f66c78e17952cf42bb60456e651b62a98f6d2f4354a2762b"
+                  "treeDigest": "sha256:079204602ad1818e2e253a5c44e7036c8999893c63e84f1baf9339fc709e1e2a"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/deep-scrape",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/research-and-web/deep-scrape",
+                  "path": "skills/deep-scrape",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:0ff43596a8d45002f66c78e17952cf42bb60456e651b62a98f6d2f4354a2762b"
+                  "treeDigest": "sha256:079204602ad1818e2e253a5c44e7036c8999893c63e84f1baf9339fc709e1e2a"
                 }
               ]
             }
@@ -3186,22 +3084,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/deepapi",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/research-and-web/deepapi",
+                  "path": "skills/deepapi",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:0f3f41da69dd50f96a63baf6f90ffba170c2b67e573404a2414c1b280dda6ea7"
+                  "treeDigest": "sha256:62ba1be3328c7f7f0e0dbf9e15dc859e6423052bf51947b6b3694aae6e4f708b"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/deepapi",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/research-and-web/deepapi",
+                  "path": "skills/deepapi",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:0f3f41da69dd50f96a63baf6f90ffba170c2b67e573404a2414c1b280dda6ea7"
+                  "treeDigest": "sha256:62ba1be3328c7f7f0e0dbf9e15dc859e6423052bf51947b6b3694aae6e4f708b"
                 }
               ]
             }
@@ -3220,56 +3118,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/designs",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/designs",
+                  "path": "skills/designs",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:9768252b21edbec490b48299e02285240686790977c47593c53ef4d41966ae4f"
+                  "treeDigest": "sha256:f22c23b0af2692033de5b13131584c45f8e407af5cd0dfc506114361e47ec40a"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/designs",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/designs",
+                  "path": "skills/designs",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:9768252b21edbec490b48299e02285240686790977c47593c53ef4d41966ae4f"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "closure": [
-            "davidondrej/davidondrej-skills:skill/distribute-skill-to-all-agents"
-          ],
-          "id": "davidondrej/davidondrej-skills:skill/distribute-skill-to-all-agents",
-          "lineage": [
-            {
-              "attestations": [],
-              "id": "davidondrej/davidondrej-skills:skill/distribute-skill-to-all-agents",
-              "lineage": [
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/distribute-skill-to-all-agents",
-                  "origin": "github.com/davidondrej/skills",
-                  "path": "skills/skill-authoring/distribute-skill-to-all-agents",
-                  "publisher": "davidondrej",
-                  "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
-                  "transforms": [],
-                  "treeDigest": "sha256:5c660660736190867a176f5c244f064fb34ec441e57637ce8a59bb0458aad2d2"
-                },
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/distribute-skill-to-all-agents",
-                  "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/skill-authoring/distribute-skill-to-all-agents",
-                  "publisher": "lgtm-hq",
-                  "renamedFrom": null,
-                  "rev": null,
-                  "transforms": [],
-                  "treeDigest": "sha256:5c660660736190867a176f5c244f064fb34ec441e57637ce8a59bb0458aad2d2"
+                  "treeDigest": "sha256:f22c23b0af2692033de5b13131584c45f8e407af5cd0dfc506114361e47ec40a"
                 }
               ]
             }
@@ -3288,17 +3152,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/domain-checker",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/research-and-web/domain-checker",
+                  "path": "skills/domain-checker",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:3c0bd95d0689e857699dc1818ec5184b299881bba69f30a6e4ec1b4bb9c7d0ef"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/domain-checker",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/research-and-web/domain-checker",
+                  "path": "skills/domain-checker",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -3322,22 +3186,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/effective-agent-skills",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/skill-authoring/effective-agent-skills",
+                  "path": "skills/effective-agent-skills",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:cbfabf7efceeeb2d79c01b3d2e93d53ed75c61d9178738b0e4aa9ee944b29ba3"
+                  "treeDigest": "sha256:12b227c3991d2f50196fd1ae5ebf22cd3ad7aa46bf9f766ccc4f6cd9c23509f1"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/effective-agent-skills",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/skill-authoring/effective-agent-skills",
+                  "path": "skills/effective-agent-skills",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:cbfabf7efceeeb2d79c01b3d2e93d53ed75c61d9178738b0e4aa9ee944b29ba3"
+                  "treeDigest": "sha256:12b227c3991d2f50196fd1ae5ebf22cd3ad7aa46bf9f766ccc4f6cd9c23509f1"
                 }
               ]
             }
@@ -3356,22 +3220,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/fable-review",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/fable-review",
+                  "path": "skills/fable-review",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:83a028997879772eca279d4f8d274130f418b1deb2e7a4b9091ee3cd4dd4d7b6"
+                  "treeDigest": "sha256:973b1329654b07e3cd16c2d93afba36d39fc37385a100be1ffa5d0b94f8a3646"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/fable-review",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/fable-review",
+                  "path": "skills/fable-review",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:83a028997879772eca279d4f8d274130f418b1deb2e7a4b9091ee3cd4dd4d7b6"
+                  "treeDigest": "sha256:973b1329654b07e3cd16c2d93afba36d39fc37385a100be1ffa5d0b94f8a3646"
                 }
               ]
             }
@@ -3390,17 +3254,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/fable-safe-prompt",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/fable-safe-prompt",
+                  "path": "skills/fable-safe-prompt",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:c190f5b1d15f484402d1ad36ea498c4a597fe9002557d24d2fd1eafdd5c8f978"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/fable-safe-prompt",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/fable-safe-prompt",
+                  "path": "skills/fable-safe-prompt",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -3424,17 +3288,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/file-tree",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/file-tree",
+                  "path": "skills/file-tree",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:3a6450bec4e6fccdf7f3258dcaee741a4120e0dce22151d3c293e0358e624251"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/file-tree",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/file-tree",
+                  "path": "skills/file-tree",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -3458,22 +3322,56 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/fireflies-transcript",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/research-and-web/fireflies-transcript",
+                  "path": "skills/fireflies-transcript",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:557164270e480edfa98c39c75e0b568717145f03df42015d3985b4e3bb3abe66"
+                  "treeDigest": "sha256:dc8dae2c4a9e9868290c4ae48c135119c62bbc8d2099b3b9500e8fc1c5b9394f"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/fireflies-transcript",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/research-and-web/fireflies-transcript",
+                  "path": "skills/fireflies-transcript",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:557164270e480edfa98c39c75e0b568717145f03df42015d3985b4e3bb3abe66"
+                  "treeDigest": "sha256:dc8dae2c4a9e9868290c4ae48c135119c62bbc8d2099b3b9500e8fc1c5b9394f"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "closure": [
+            "davidondrej/davidondrej-skills:skill/gemini-review"
+          ],
+          "id": "davidondrej/davidondrej-skills:skill/gemini-review",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "davidondrej/davidondrej-skills:skill/gemini-review",
+              "lineage": [
+                {
+                  "id": "davidondrej/davidondrej-skills:skill/gemini-review",
+                  "origin": "github.com/davidondrej/skills",
+                  "path": "skills/gemini-review",
+                  "publisher": "davidondrej",
+                  "renamedFrom": null,
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
+                  "transforms": [],
+                  "treeDigest": "sha256:42c4247d040d45a463043ee8b735f4b47723e82e896aaf16c1c15e197fbebf57"
+                },
+                {
+                  "id": "davidondrej/davidondrej-skills:skill/gemini-review",
+                  "origin": "github.com/lgtm-hq/ai-skills",
+                  "path": "skills/gemini-review",
+                  "publisher": "lgtm-hq",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:42c4247d040d45a463043ee8b735f4b47723e82e896aaf16c1c15e197fbebf57"
                 }
               ]
             }
@@ -3492,17 +3390,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/git-worktree",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/git-worktree",
+                  "path": "skills/git-worktree",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:64220387c3b33110a25c36174ecb471fd1929172fa4a814db416d5e2157319a9"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/git-worktree",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/git-worktree",
+                  "path": "skills/git-worktree",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -3526,17 +3424,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/github-outside-sandbox",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/ops-and-setup/github-outside-sandbox",
+                  "path": "skills/github-outside-sandbox",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:4639c30fad305ba868d0838d21118263b34bfd7156a4b36ff77784d2509f4ecd"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/github-outside-sandbox",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/ops-and-setup/github-outside-sandbox",
+                  "path": "skills/github-outside-sandbox",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -3560,22 +3458,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/global-agent-guardrails",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/ops-and-setup/global-agent-guardrails",
+                  "path": "skills/global-agent-guardrails",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:892132b51659bdc1a629b92feb205c1de5c936021984da921ccc1b6847495c74"
+                  "treeDigest": "sha256:e705dc3dfd2eeae1e9111a3f5846728e35b2ab2ea1d2263baf8a7d7e1db34530"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/global-agent-guardrails",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/ops-and-setup/global-agent-guardrails",
+                  "path": "skills/global-agent-guardrails",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:892132b51659bdc1a629b92feb205c1de5c936021984da921ccc1b6847495c74"
+                  "treeDigest": "sha256:e705dc3dfd2eeae1e9111a3f5846728e35b2ab2ea1d2263baf8a7d7e1db34530"
                 }
               ]
             }
@@ -3594,22 +3492,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/goal-loop",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/goal-loop",
+                  "path": "skills/goal-loop",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:209aa22a8d875eaa5e8a9919ab6c7cf7a1a8349a2cff8de0b7e815b78b78dad9"
+                  "treeDigest": "sha256:e3be35f352d3c85c06041c57c58878e82678376c5a3118726c498b5e4494cbd2"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/goal-loop",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/goal-loop",
+                  "path": "skills/goal-loop",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:209aa22a8d875eaa5e8a9919ab6c7cf7a1a8349a2cff8de0b7e815b78b78dad9"
+                  "treeDigest": "sha256:e3be35f352d3c85c06041c57c58878e82678376c5a3118726c498b5e4494cbd2"
                 }
               ]
             }
@@ -3628,22 +3526,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/gpt-review",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/gpt-review",
+                  "path": "skills/gpt-review",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:8227a85af38230209142e7a89f1306ec773e9718f0fc7384c43f0423a694a131"
+                  "treeDigest": "sha256:71718ef520d3e0a009ad2450de366b7b33a5d0a66ecdf032d79d38a22d0c2894"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/gpt-review",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/gpt-review",
+                  "path": "skills/gpt-review",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:8227a85af38230209142e7a89f1306ec773e9718f0fc7384c43f0423a694a131"
+                  "treeDigest": "sha256:71718ef520d3e0a009ad2450de366b7b33a5d0a66ecdf032d79d38a22d0c2894"
                 }
               ]
             }
@@ -3662,10 +3560,10 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/handoff",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/handoff",
+                  "path": "skills/handoff",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [
                     "alias"
                   ],
@@ -3674,7 +3572,7 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/handoff",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/handoff",
+                  "path": "skills/handoff",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -3700,22 +3598,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/herdr",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/herdr",
+                  "path": "skills/herdr",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:da7074c6cb22c0fca3d1b0843573bddcc745994d7e379047328ae5431b5c2372"
+                  "treeDigest": "sha256:85b5ad51f39745831a8af0170e86d3a0ff3ec3d7dd0bcc1c81d7882861675203"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/herdr",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/herdr",
+                  "path": "skills/herdr",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:da7074c6cb22c0fca3d1b0843573bddcc745994d7e379047328ae5431b5c2372"
+                  "treeDigest": "sha256:85b5ad51f39745831a8af0170e86d3a0ff3ec3d7dd0bcc1c81d7882861675203"
                 }
               ]
             }
@@ -3734,22 +3632,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/image-prompt",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/image-prompt",
+                  "path": "skills/image-prompt",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:a35ea1c70c0f604e59bbb891fa45e732c0518dd761889686940f392a58d75926"
+                  "treeDigest": "sha256:47530bdeb8f5af35510ff827a254b5f930a14edf1373f570e487fcd32e931914"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/image-prompt",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/image-prompt",
+                  "path": "skills/image-prompt",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:a35ea1c70c0f604e59bbb891fa45e732c0518dd761889686940f392a58d75926"
+                  "treeDigest": "sha256:47530bdeb8f5af35510ff827a254b5f930a14edf1373f570e487fcd32e931914"
                 }
               ]
             }
@@ -3768,17 +3666,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/keep-track",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/keep-track",
+                  "path": "skills/keep-track",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:a6fe8615cd59b84ab8239d2197cfbf2f07a9a4faebd0c79b5f5a01de40eac294"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/keep-track",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/keep-track",
+                  "path": "skills/keep-track",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -3802,22 +3700,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/kimi-review",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/kimi-review",
+                  "path": "skills/kimi-review",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:5ff8efe6a87930ac6511feef0a1d4b74b34e328168e53df2a7e15d247ac94db8"
+                  "treeDigest": "sha256:4d2f0109cebc0e4216607c188ba75087f67a6fe787e1cf3bc66a8e8ffb0fba49"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/kimi-review",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/kimi-review",
+                  "path": "skills/kimi-review",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:5ff8efe6a87930ac6511feef0a1d4b74b34e328168e53df2a7e15d247ac94db8"
+                  "treeDigest": "sha256:4d2f0109cebc0e4216607c188ba75087f67a6fe787e1cf3bc66a8e8ffb0fba49"
                 }
               ]
             }
@@ -3836,17 +3734,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/larp-detector",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/larp-detector",
+                  "path": "skills/larp-detector",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:7be1384edfbe13319b00c1e8d6d7a1f33598801190ddde06ae35c886f3a0d293"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/larp-detector",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/larp-detector",
+                  "path": "skills/larp-detector",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -3870,22 +3768,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/muse-review",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/muse-review",
+                  "path": "skills/muse-review",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:3a62dd00f57159d38a9abca176737bb2ddfdc6b38fef4cdb3731cefb7f55aad6"
+                  "treeDigest": "sha256:dafb7dc1c660846231eb3cc8dfcb0cbb9bb837a9570ddcdbd7f79239487db995"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/muse-review",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/muse-review",
+                  "path": "skills/muse-review",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:3a62dd00f57159d38a9abca176737bb2ddfdc6b38fef4cdb3731cefb7f55aad6"
+                  "treeDigest": "sha256:dafb7dc1c660846231eb3cc8dfcb0cbb9bb837a9570ddcdbd7f79239487db995"
                 }
               ]
             }
@@ -3904,22 +3802,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/nagent",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/nagent",
+                  "path": "skills/nagent",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:00a659c573662d3df9184098b13a2317adcbec1360d9892cfc99719686613fdb"
+                  "treeDigest": "sha256:39aecae94bd42baafd0484d439c307ad34df29cc2291af59da03e5523e2f616a"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/nagent",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/nagent",
+                  "path": "skills/nagent",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:00a659c573662d3df9184098b13a2317adcbec1360d9892cfc99719686613fdb"
+                  "treeDigest": "sha256:39aecae94bd42baafd0484d439c307ad34df29cc2291af59da03e5523e2f616a"
                 }
               ]
             }
@@ -3927,67 +3825,33 @@
         },
         {
           "closure": [
-            "davidondrej/davidondrej-skills:skill/new-grok-bot"
+            "davidondrej/davidondrej-skills:skill/occams-razor"
           ],
-          "id": "davidondrej/davidondrej-skills:skill/new-grok-bot",
+          "id": "davidondrej/davidondrej-skills:skill/occams-razor",
           "lineage": [
             {
               "attestations": [],
-              "id": "davidondrej/davidondrej-skills:skill/new-grok-bot",
+              "id": "davidondrej/davidondrej-skills:skill/occams-razor",
               "lineage": [
                 {
-                  "id": "davidondrej/davidondrej-skills:skill/new-grok-bot",
+                  "id": "davidondrej/davidondrej-skills:skill/occams-razor",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/new-grok-bot",
+                  "path": "skills/occams-razor",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:d1e26a0d36238e6fb7b1aa784b3a6dffc4e25747d82e0a15175ae4d91e7f4817"
+                  "treeDigest": "sha256:37ae9f9f4e7c21ac7076c12e133d403772c541152d3188662c7d1750d2b754d8"
                 },
                 {
-                  "id": "davidondrej/davidondrej-skills:skill/new-grok-bot",
+                  "id": "davidondrej/davidondrej-skills:skill/occams-razor",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/new-grok-bot",
+                  "path": "skills/occams-razor",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:d1e26a0d36238e6fb7b1aa784b3a6dffc4e25747d82e0a15175ae4d91e7f4817"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "closure": [
-            "davidondrej/davidondrej-skills:skill/online-shopping"
-          ],
-          "id": "davidondrej/davidondrej-skills:skill/online-shopping",
-          "lineage": [
-            {
-              "attestations": [],
-              "id": "davidondrej/davidondrej-skills:skill/online-shopping",
-              "lineage": [
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/online-shopping",
-                  "origin": "github.com/davidondrej/skills",
-                  "path": "skills/research-and-web/online-shopping",
-                  "publisher": "davidondrej",
-                  "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
-                  "transforms": [],
-                  "treeDigest": "sha256:debe2e650fdf972fe96539477503db9b37607450ecf8d3937201ef05035743a2"
-                },
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/online-shopping",
-                  "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/research-and-web/online-shopping",
-                  "publisher": "lgtm-hq",
-                  "renamedFrom": null,
-                  "rev": null,
-                  "transforms": [],
-                  "treeDigest": "sha256:debe2e650fdf972fe96539477503db9b37607450ecf8d3937201ef05035743a2"
+                  "treeDigest": "sha256:37ae9f9f4e7c21ac7076c12e133d403772c541152d3188662c7d1750d2b754d8"
                 }
               ]
             }
@@ -4006,22 +3870,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/openrouter",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/ops-and-setup/openrouter",
+                  "path": "skills/openrouter",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:49c97862130c501835cc7a708896ae7fba095cfc535376cd7c35bc9eb469a8af"
+                  "treeDigest": "sha256:c3cb7b7681aa625b1e5b38d673321a423151007912bdb7ec9fdbcf9fa1e53896"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/openrouter",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/ops-and-setup/openrouter",
+                  "path": "skills/openrouter",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:49c97862130c501835cc7a708896ae7fba095cfc535376cd7c35bc9eb469a8af"
+                  "treeDigest": "sha256:c3cb7b7681aa625b1e5b38d673321a423151007912bdb7ec9fdbcf9fa1e53896"
                 }
               ]
             }
@@ -4040,22 +3904,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/persistent-localhost",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/ops-and-setup/persistent-localhost",
+                  "path": "skills/persistent-localhost",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:44c1a10bdda306cc88d7253ca1439c4568f8bf56bdadac2e955a607d936153ec"
+                  "treeDigest": "sha256:471fe67d296603b99f3c773d979ade96c2f805bfb228c2ba8c2a86b84883d98a"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/persistent-localhost",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/ops-and-setup/persistent-localhost",
+                  "path": "skills/persistent-localhost",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:44c1a10bdda306cc88d7253ca1439c4568f8bf56bdadac2e955a607d936153ec"
+                  "treeDigest": "sha256:471fe67d296603b99f3c773d979ade96c2f805bfb228c2ba8c2a86b84883d98a"
                 }
               ]
             }
@@ -4074,56 +3938,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/prompt-for-others",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/ops-and-setup/prompt-for-others",
+                  "path": "skills/prompt-for-others",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:5f666ddc63537f1c0c87bdd9f03c1efd8904d586a8b3bf1e6ea83e40075caaa4"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/prompt-for-others",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/ops-and-setup/prompt-for-others",
+                  "path": "skills/prompt-for-others",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
                   "treeDigest": "sha256:5f666ddc63537f1c0c87bdd9f03c1efd8904d586a8b3bf1e6ea83e40075caaa4"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "closure": [
-            "davidondrej/davidondrej-skills:skill/push-skills"
-          ],
-          "id": "davidondrej/davidondrej-skills:skill/push-skills",
-          "lineage": [
-            {
-              "attestations": [],
-              "id": "davidondrej/davidondrej-skills:skill/push-skills",
-              "lineage": [
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/push-skills",
-                  "origin": "github.com/davidondrej/skills",
-                  "path": "skills/skill-authoring/push-skills",
-                  "publisher": "davidondrej",
-                  "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
-                  "transforms": [],
-                  "treeDigest": "sha256:283d5a9a693b4a9dc466eae10a617f93e561f51af5a353e3ac009f8656bc14b7"
-                },
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/push-skills",
-                  "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/skill-authoring/push-skills",
-                  "publisher": "lgtm-hq",
-                  "renamedFrom": null,
-                  "rev": null,
-                  "transforms": [],
-                  "treeDigest": "sha256:283d5a9a693b4a9dc466eae10a617f93e561f51af5a353e3ac009f8656bc14b7"
                 }
               ]
             }
@@ -4142,22 +3972,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/read-all-adrs",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/read-all-adrs",
+                  "path": "skills/read-all-adrs",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:16c0564cc0fea03607d50ddb0c4769394fe2b0d8cb0ab3b3789eaf942bf17ec9"
+                  "treeDigest": "sha256:ed2bb25a85231416776b6b2f0ac18d46383e620f0e1b5a2e07aae37b6b06bd7f"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/read-all-adrs",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/read-all-adrs",
+                  "path": "skills/read-all-adrs",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:16c0564cc0fea03607d50ddb0c4769394fe2b0d8cb0ab3b3789eaf942bf17ec9"
+                  "treeDigest": "sha256:ed2bb25a85231416776b6b2f0ac18d46383e620f0e1b5a2e07aae37b6b06bd7f"
                 }
               ]
             }
@@ -4176,22 +4006,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/remind",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/remind",
+                  "path": "skills/remind",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:0d06eb4fd2667d894af7ac9c80e41a9a69c9a05d489351d0f8fe08f526f00cc6"
+                  "treeDigest": "sha256:f05adab7870e039be8530b2f26bcfcee63d1735691318df6c8e49cb80e51dfa7"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/remind",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/remind",
+                  "path": "skills/remind",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:0d06eb4fd2667d894af7ac9c80e41a9a69c9a05d489351d0f8fe08f526f00cc6"
+                  "treeDigest": "sha256:f05adab7870e039be8530b2f26bcfcee63d1735691318df6c8e49cb80e51dfa7"
                 }
               ]
             }
@@ -4210,17 +4040,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/rename",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/rename",
+                  "path": "skills/rename",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:1c856289f4b23afc53280648bc01905b8f6d5bd5a994ffe1f0d0ae73a4a0b645"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/rename",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/rename",
+                  "path": "skills/rename",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -4244,22 +4074,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/rename-process",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/ops-and-setup/rename-process",
+                  "path": "skills/rename-process",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:6a632ae1f007693f219cbd7440bc84e24fc7856fd0d03b9177f503bf73ebf230"
+                  "treeDigest": "sha256:cf28c1bf55db8121c144e2f368567a9cf64d35c841e6f78c5e6e78aab6931975"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/rename-process",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/ops-and-setup/rename-process",
+                  "path": "skills/rename-process",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:6a632ae1f007693f219cbd7440bc84e24fc7856fd0d03b9177f503bf73ebf230"
+                  "treeDigest": "sha256:cf28c1bf55db8121c144e2f368567a9cf64d35c841e6f78c5e6e78aab6931975"
                 }
               ]
             }
@@ -4278,56 +4108,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/repo-sync",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/ops-and-setup/repo-sync",
+                  "path": "skills/repo-sync",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:25008ef997b490141fc0a907299001de0895e6ff38e7ce612511d15207b5a6a7"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/repo-sync",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/ops-and-setup/repo-sync",
+                  "path": "skills/repo-sync",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
                   "treeDigest": "sha256:25008ef997b490141fc0a907299001de0895e6ff38e7ce612511d15207b5a6a7"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "closure": [
-            "davidondrej/davidondrej-skills:skill/reset-cursor-acp"
-          ],
-          "id": "davidondrej/davidondrej-skills:skill/reset-cursor-acp",
-          "lineage": [
-            {
-              "attestations": [],
-              "id": "davidondrej/davidondrej-skills:skill/reset-cursor-acp",
-              "lineage": [
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/reset-cursor-acp",
-                  "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/reset-cursor-acp",
-                  "publisher": "davidondrej",
-                  "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
-                  "transforms": [],
-                  "treeDigest": "sha256:ef7da64078197cec4decb18d4b77a40e60d2ed9b47933d8953b34c374089852b"
-                },
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/reset-cursor-acp",
-                  "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/reset-cursor-acp",
-                  "publisher": "lgtm-hq",
-                  "renamedFrom": null,
-                  "rev": null,
-                  "transforms": [],
-                  "treeDigest": "sha256:ef7da64078197cec4decb18d4b77a40e60d2ed9b47933d8953b34c374089852b"
                 }
               ]
             }
@@ -4346,56 +4142,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/risky-changes",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/ops-and-setup/risky-changes",
+                  "path": "skills/risky-changes",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:bd9c169d653c0ab101405c499f13b215b4e773bda383ad86898316244aab8476"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/risky-changes",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/ops-and-setup/risky-changes",
+                  "path": "skills/risky-changes",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
                   "treeDigest": "sha256:bd9c169d653c0ab101405c499f13b215b4e773bda383ad86898316244aab8476"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "closure": [
-            "davidondrej/davidondrej-skills:skill/save-idea"
-          ],
-          "id": "davidondrej/davidondrej-skills:skill/save-idea",
-          "lineage": [
-            {
-              "attestations": [],
-              "id": "davidondrej/davidondrej-skills:skill/save-idea",
-              "lineage": [
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/save-idea",
-                  "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/save-idea",
-                  "publisher": "davidondrej",
-                  "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
-                  "transforms": [],
-                  "treeDigest": "sha256:d413cdb0be7a0763e7cda4768c996c417708d0b40725f4e43ba21099048b1bec"
-                },
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/save-idea",
-                  "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/save-idea",
-                  "publisher": "lgtm-hq",
-                  "renamedFrom": null,
-                  "rev": null,
-                  "transforms": [],
-                  "treeDigest": "sha256:d413cdb0be7a0763e7cda4768c996c417708d0b40725f4e43ba21099048b1bec"
                 }
               ]
             }
@@ -4414,17 +4176,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/self-archive",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/self-archive",
+                  "path": "skills/self-archive",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:28fa33b27d2bdc7320114010f0536f46cc79502f3123ebcb33a01963291acba3"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/self-archive",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/self-archive",
+                  "path": "skills/self-archive",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -4448,17 +4210,17 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/setup-help",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/ops-and-setup/setup-help",
+                  "path": "skills/setup-help",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:759e1a19a09ab29a55e4bc68c491995c5e1cbaee06e87449fb9119a60215b629"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/setup-help",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/ops-and-setup/setup-help",
+                  "path": "skills/setup-help",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
@@ -4471,33 +4233,33 @@
         },
         {
           "closure": [
-            "davidondrej/davidondrej-skills:skill/signal-from-expert"
+            "davidondrej/davidondrej-skills:skill/state"
           ],
-          "id": "davidondrej/davidondrej-skills:skill/signal-from-expert",
+          "id": "davidondrej/davidondrej-skills:skill/state",
           "lineage": [
             {
               "attestations": [],
-              "id": "davidondrej/davidondrej-skills:skill/signal-from-expert",
+              "id": "davidondrej/davidondrej-skills:skill/state",
               "lineage": [
                 {
-                  "id": "davidondrej/davidondrej-skills:skill/signal-from-expert",
+                  "id": "davidondrej/davidondrej-skills:skill/state",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/signal-from-expert",
+                  "path": "skills/state",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:89267f93cc5d8465b312b492e5ae354f7e87112fba77bff6ba3e75182b589512"
+                  "treeDigest": "sha256:3d281c02d8f13799b99cc4e489cc82a584d6171f6e41cf78fe1eafa9ad063576"
                 },
                 {
-                  "id": "davidondrej/davidondrej-skills:skill/signal-from-expert",
+                  "id": "davidondrej/davidondrej-skills:skill/state",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/signal-from-expert",
+                  "path": "skills/state",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:89267f93cc5d8465b312b492e5ae354f7e87112fba77bff6ba3e75182b589512"
+                  "treeDigest": "sha256:3d281c02d8f13799b99cc4e489cc82a584d6171f6e41cf78fe1eafa9ad063576"
                 }
               ]
             }
@@ -4516,60 +4278,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/stop-overthinking",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/stop-overthinking",
+                  "path": "skills/stop-overthinking",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:3dca048e09c1d82b78c27cb922545a6a47598bb87278274293886e2914d8113c"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/stop-overthinking",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/stop-overthinking",
+                  "path": "skills/stop-overthinking",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
                   "treeDigest": "sha256:3dca048e09c1d82b78c27cb922545a6a47598bb87278274293886e2914d8113c"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "closure": [
-            "davidondrej/davidondrej-skills:skill/teach"
-          ],
-          "id": "davidondrej/davidondrej-skills:skill/teach",
-          "lineage": [
-            {
-              "attestations": [],
-              "id": "davidondrej/davidondrej-skills:skill/teach",
-              "lineage": [
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/teach",
-                  "origin": "github.com/davidondrej/skills",
-                  "path": "skills/thinking-and-docs/teach",
-                  "publisher": "davidondrej",
-                  "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
-                  "transforms": [
-                    "alias"
-                  ],
-                  "treeDigest": "sha256:0b618dc4db24c3a6523f1bb5c93b8d50d5d1620de11959fb26a19e6c7a88a24b"
-                },
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/teach",
-                  "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/thinking-and-docs/teach",
-                  "publisher": "lgtm-hq",
-                  "renamedFrom": null,
-                  "rev": null,
-                  "transforms": [
-                    "alias"
-                  ],
-                  "treeDigest": "sha256:0b618dc4db24c3a6523f1bb5c93b8d50d5d1620de11959fb26a19e6c7a88a24b"
                 }
               ]
             }
@@ -4588,22 +4312,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/total-review",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/agent-orchestration/total-review",
+                  "path": "skills/total-review",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:5cf1151f767b271635e1795fb3ec2cddb63ebf78bed0072e5bbdb831ab92303e"
+                  "treeDigest": "sha256:b01990123b4507e3c9205c55ab58cdead8382d0fd2c721acdeb618d728db7752"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/total-review",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/agent-orchestration/total-review",
+                  "path": "skills/total-review",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:5cf1151f767b271635e1795fb3ec2cddb63ebf78bed0072e5bbdb831ab92303e"
+                  "treeDigest": "sha256:b01990123b4507e3c9205c55ab58cdead8382d0fd2c721acdeb618d728db7752"
                 }
               ]
             }
@@ -4622,56 +4346,22 @@
                 {
                   "id": "davidondrej/davidondrej-skills:skill/varied-search",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/research-and-web/varied-search",
+                  "path": "skills/varied-search",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
                   "treeDigest": "sha256:64b5ce4c9a30f2993e521d70d1464c81aae1cf0699294de7f908c126798ee05b"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:skill/varied-search",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/research-and-web/varied-search",
+                  "path": "skills/varied-search",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
                   "treeDigest": "sha256:64b5ce4c9a30f2993e521d70d1464c81aae1cf0699294de7f908c126798ee05b"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "closure": [
-            "davidondrej/davidondrej-skills:skill/who-is-this"
-          ],
-          "id": "davidondrej/davidondrej-skills:skill/who-is-this",
-          "lineage": [
-            {
-              "attestations": [],
-              "id": "davidondrej/davidondrej-skills:skill/who-is-this",
-              "lineage": [
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/who-is-this",
-                  "origin": "github.com/davidondrej/skills",
-                  "path": "skills/research-and-web/who-is-this",
-                  "publisher": "davidondrej",
-                  "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
-                  "transforms": [],
-                  "treeDigest": "sha256:3845b9e09a618bd58ae550cee52cb24b646fae3623e5377797e50c75df4100d3"
-                },
-                {
-                  "id": "davidondrej/davidondrej-skills:skill/who-is-this",
-                  "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/research-and-web/who-is-this",
-                  "publisher": "lgtm-hq",
-                  "renamedFrom": null,
-                  "rev": null,
-                  "transforms": [],
-                  "treeDigest": "sha256:3845b9e09a618bd58ae550cee52cb24b646fae3623e5377797e50c75df4100d3"
                 }
               ]
             }
@@ -4690,30 +4380,30 @@
                 {
                   "id": "davidondrej/davidondrej-skills:resource/deepapi",
                   "origin": "github.com/davidondrej/skills",
-                  "path": "skills/research-and-web/deepapi",
+                  "path": "skills/deepapi",
                   "publisher": "davidondrej",
                   "renamedFrom": null,
-                  "rev": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+                  "rev": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
                   "transforms": [],
-                  "treeDigest": "sha256:0f3f41da69dd50f96a63baf6f90ffba170c2b67e573404a2414c1b280dda6ea7"
+                  "treeDigest": "sha256:62ba1be3328c7f7f0e0dbf9e15dc859e6423052bf51947b6b3694aae6e4f708b"
                 },
                 {
                   "id": "davidondrej/davidondrej-skills:resource/deepapi",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/research-and-web/deepapi",
+                  "path": "skills/deepapi",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:0f3f41da69dd50f96a63baf6f90ffba170c2b67e573404a2414c1b280dda6ea7"
+                  "treeDigest": "sha256:62ba1be3328c7f7f0e0dbf9e15dc859e6423052bf51947b6b3694aae6e4f708b"
                 }
               ]
             }
           ]
         }
       ],
-      "treeDigest": "sha256:8e88f582266beee6825c1beeb56118eae64865f48c3f6321d8503f7c6f1611e1",
-      "version": "8aa01cf"
+      "treeDigest": "sha256:9589b56399f71c6ff91ae0d0375399bd35f49cc72714d1afdd12c4386d4832f1",
+      "version": "a1d6e02"
     },
     {
       "artifactDigest": "sha256:ab96b17ab5c06efab88490e575e5e9b7715e1522a9e6a0fe80811da9a0b9b055",
@@ -5748,7 +5438,7 @@
       "version": "0.31.0"
     },
     {
-      "artifactDigest": "sha256:0ebbefb693cdaa7600e9f212601e98bf8a83e1f2ce7ac6240a55419194b875cd",
+      "artifactDigest": "sha256:9c4bb00507972681aac65f6022aa7efe04e081471c516e6d267e2909c0099a9b",
       "capabilities": [
         {
           "closure": [
@@ -5766,9 +5456,9 @@
                   "path": "skills/engineering/ask-matt",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:a83c4bc9005653d4d80a7e72f8debeb58511a1d419ec91fe1424414670784fba"
+                  "treeDigest": "sha256:95cf1f26e81db32ae02520c53257d576f730af3a88f912f7476008656f25d4eb"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/ask-matt",
@@ -5778,7 +5468,41 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:a83c4bc9005653d4d80a7e72f8debeb58511a1d419ec91fe1424414670784fba"
+                  "treeDigest": "sha256:95cf1f26e81db32ae02520c53257d576f730af3a88f912f7476008656f25d4eb"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "closure": [
+            "mattpocock/mattpocock-skills:skill/chief-of-staff"
+          ],
+          "id": "mattpocock/mattpocock-skills:skill/chief-of-staff",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "mattpocock/mattpocock-skills:skill/chief-of-staff",
+              "lineage": [
+                {
+                  "id": "mattpocock/mattpocock-skills:skill/chief-of-staff",
+                  "origin": "github.com/mattpocock/skills",
+                  "path": "skills/in-progress/chief-of-staff",
+                  "publisher": "mattpocock",
+                  "renamedFrom": null,
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "transforms": [],
+                  "treeDigest": "sha256:11b8800549d5376067242e46ee841e087b9d2b089ad6deaa36a87746d5871d64"
+                },
+                {
+                  "id": "mattpocock/mattpocock-skills:skill/chief-of-staff",
+                  "origin": "github.com/lgtm-hq/ai-skills",
+                  "path": "skills/in-progress/chief-of-staff",
+                  "publisher": "lgtm-hq",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:11b8800549d5376067242e46ee841e087b9d2b089ad6deaa36a87746d5871d64"
                 }
               ]
             }
@@ -5800,9 +5524,9 @@
                   "path": "skills/in-progress/claude-handoff",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:501343fd9d21331401553237dfe61d94e479dafdd1dec90d2964a58f5e80471c"
+                  "treeDigest": "sha256:67572f22c17dcee517dd68f312a4dd03744efc47447960ddc86be759ae9358a0"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/claude-handoff",
@@ -5812,7 +5536,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:501343fd9d21331401553237dfe61d94e479dafdd1dec90d2964a58f5e80471c"
+                  "treeDigest": "sha256:67572f22c17dcee517dd68f312a4dd03744efc47447960ddc86be759ae9358a0"
                 }
               ]
             }
@@ -5834,9 +5558,9 @@
                   "path": "skills/engineering/code-review",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:303ed254ab1869d689697acff2744d9978556a5fc7da08545a8ced1faa849b6c"
+                  "treeDigest": "sha256:715a2265bafc2e5c81213b11bf7c762c42570927d227acdf1a68f7faa2cdfed1"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/code-review",
@@ -5846,7 +5570,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:303ed254ab1869d689697acff2744d9978556a5fc7da08545a8ced1faa849b6c"
+                  "treeDigest": "sha256:715a2265bafc2e5c81213b11bf7c762c42570927d227acdf1a68f7faa2cdfed1"
                 }
               ]
             }
@@ -5868,9 +5592,9 @@
                   "path": "skills/engineering/codebase-design",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:6219b7e8f2b6e4801a5be4e309c08cd6fa960dc8f4b63d5ec346e2b772e64eee"
+                  "treeDigest": "sha256:9a5090246388398bb8e2c03ca3f672acf4f50ae606c3168d5b805886538a57b7"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/codebase-design",
@@ -5880,7 +5604,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:6219b7e8f2b6e4801a5be4e309c08cd6fa960dc8f4b63d5ec346e2b772e64eee"
+                  "treeDigest": "sha256:9a5090246388398bb8e2c03ca3f672acf4f50ae606c3168d5b805886538a57b7"
                 }
               ]
             }
@@ -5902,9 +5626,9 @@
                   "path": "skills/engineering/diagnosing-bugs",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:917964853380f0422f36ccb9ec2391e99012d43b326c73b46227ff51dbcdecd8"
+                  "treeDigest": "sha256:f7d167daca7146bbf9f0670f80ffce03276da8b01cf1552a4a304f0f766ea8f9"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/diagnosing-bugs",
@@ -5914,7 +5638,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:917964853380f0422f36ccb9ec2391e99012d43b326c73b46227ff51dbcdecd8"
+                  "treeDigest": "sha256:f7d167daca7146bbf9f0670f80ffce03276da8b01cf1552a4a304f0f766ea8f9"
                 }
               ]
             }
@@ -5936,9 +5660,9 @@
                   "path": "skills/engineering/domain-modeling",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:fd17002ec5e0c39ab0ce025212ddd93c80d6a7af6cdeb25ded7e477fbfc3a2cf"
+                  "treeDigest": "sha256:651804314a0687ec3f9b467df13178f8ca85079c034076c6ea894a510b06a67a"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/domain-modeling",
@@ -5948,7 +5672,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:fd17002ec5e0c39ab0ce025212ddd93c80d6a7af6cdeb25ded7e477fbfc3a2cf"
+                  "treeDigest": "sha256:651804314a0687ec3f9b467df13178f8ca85079c034076c6ea894a510b06a67a"
                 }
               ]
             }
@@ -5970,7 +5694,7 @@
                   "path": "skills/misc/git-guardrails-claude-code",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
                   "treeDigest": "sha256:134c2be1058edd655b2b2484ff7cc35ba764e58a0543c4bbeec0ae7061e8e511"
                 },
@@ -6004,7 +5728,7 @@
                   "path": "skills/productivity/grill-me",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
                   "treeDigest": "sha256:06fc5c025e01d311b77a4c760bfbd252a9ced5461c648296baf222e663bd299e"
                 },
@@ -6038,7 +5762,7 @@
                   "path": "skills/engineering/grill-with-docs",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
                   "treeDigest": "sha256:bd65ccdaee5b2c3dc9080ad6955008482f13f88a8e840d45e2f66026fbd0c1b5"
                 },
@@ -6072,9 +5796,9 @@
                   "path": "skills/productivity/grilling",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:508fb4d699b43fadbb1342a06b1c399ff566aca3d0355b5d28bbc77c119511a8"
+                  "treeDigest": "sha256:190eb8a4730d504fe8cf0ac5b3d7404332627a0b5c26b310edcf8b6f9438a599"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/grilling",
@@ -6084,7 +5808,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:508fb4d699b43fadbb1342a06b1c399ff566aca3d0355b5d28bbc77c119511a8"
+                  "treeDigest": "sha256:190eb8a4730d504fe8cf0ac5b3d7404332627a0b5c26b310edcf8b6f9438a599"
                 }
               ]
             }
@@ -6106,9 +5830,9 @@
                   "path": "skills/productivity/handoff",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:2438bda8540cc23bacd565bf14d7afda8c40c6b08ad19c91e9ea0455c9defafa"
+                  "treeDigest": "sha256:9ca96349f4f232b0e22991a62f8065da07abb82872150f397c28f614921b038c"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/handoff",
@@ -6118,7 +5842,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:2438bda8540cc23bacd565bf14d7afda8c40c6b08ad19c91e9ea0455c9defafa"
+                  "treeDigest": "sha256:9ca96349f4f232b0e22991a62f8065da07abb82872150f397c28f614921b038c"
                 }
               ]
             }
@@ -6140,9 +5864,9 @@
                   "path": "skills/engineering/implement",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:880e70ad4489e449a2cf0accd28273d5d6cd3ee5673c3a8712092d2574f885e9"
+                  "treeDigest": "sha256:49023a89b67b4d4fa1b6af1356db7d7bf8198fe8fe2e81c5cd003a1910741602"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/implement",
@@ -6152,7 +5876,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:880e70ad4489e449a2cf0accd28273d5d6cd3ee5673c3a8712092d2574f885e9"
+                  "treeDigest": "sha256:49023a89b67b4d4fa1b6af1356db7d7bf8198fe8fe2e81c5cd003a1910741602"
                 }
               ]
             }
@@ -6171,22 +5895,22 @@
                 {
                   "id": "mattpocock/mattpocock-skills:skill/implement-spec",
                   "origin": "github.com/mattpocock/skills",
-                  "path": "skills/in-progress/implement-spec",
+                  "path": "skills/engineering/implement-spec",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:97af93c575ea02b8eca0880610217bb74680ca468d766a5ab85a0d76c13f3101"
+                  "treeDigest": "sha256:b748e0c5ad9a60fc04f630d740aa0f57b288d4e7ec4579fd7dc0d1829ca11106"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/implement-spec",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/in-progress/implement-spec",
+                  "path": "skills/engineering/implement-spec",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:97af93c575ea02b8eca0880610217bb74680ca468d766a5ab85a0d76c13f3101"
+                  "treeDigest": "sha256:b748e0c5ad9a60fc04f630d740aa0f57b288d4e7ec4579fd7dc0d1829ca11106"
                 }
               ]
             }
@@ -6208,9 +5932,9 @@
                   "path": "skills/engineering/improve-codebase-architecture",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:a9f86d6e42e2dde4ad167363059369087de7382ed3e85888832d10fc673b3c40"
+                  "treeDigest": "sha256:36e3c9871cbc97bc6c56a2f22c581c896603912b3da73bd6f4606daa747c1e4e"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/improve-codebase-architecture",
@@ -6220,7 +5944,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:a9f86d6e42e2dde4ad167363059369087de7382ed3e85888832d10fc673b3c40"
+                  "treeDigest": "sha256:36e3c9871cbc97bc6c56a2f22c581c896603912b3da73bd6f4606daa747c1e4e"
                 }
               ]
             }
@@ -6242,7 +5966,7 @@
                   "path": "skills/in-progress/loop-me",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
                   "treeDigest": "sha256:5663de1316d2c3c95f66529e13fc23d0cc18ea0b3e4877d5353d3d330080d773"
                 },
@@ -6276,7 +6000,7 @@
                   "path": "skills/misc/migrate-to-shoehorn",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
                   "treeDigest": "sha256:0f5920771140f2994216d8f5664c8f6fd56078bc9ef1a96ca3bf01908c202de8"
                 },
@@ -6289,6 +6013,78 @@
                   "rev": null,
                   "transforms": [],
                   "treeDigest": "sha256:0f5920771140f2994216d8f5664c8f6fd56078bc9ef1a96ca3bf01908c202de8"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "closure": [
+            "mattpocock/mattpocock-skills:skill/perfect-docs"
+          ],
+          "id": "mattpocock/mattpocock-skills:skill/perfect-docs",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "mattpocock/mattpocock-skills:skill/perfect-docs",
+              "lineage": [
+                {
+                  "id": "mattpocock/mattpocock-skills:skill/perfect-docs",
+                  "origin": "github.com/mattpocock/skills",
+                  "path": "skills/in-progress/perfect-docs",
+                  "publisher": "mattpocock",
+                  "renamedFrom": null,
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "transforms": [],
+                  "treeDigest": "sha256:6d75c721b25eedfaa790f6ad3ab5c39d268f49dc14fc7f5ff16476c276cd60ea"
+                },
+                {
+                  "id": "mattpocock/mattpocock-skills:skill/perfect-docs",
+                  "origin": "github.com/lgtm-hq/ai-skills",
+                  "path": "skills/in-progress/perfect-docs",
+                  "publisher": "lgtm-hq",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:6d75c721b25eedfaa790f6ad3ab5c39d268f49dc14fc7f5ff16476c276cd60ea"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "closure": [
+            "mattpocock/mattpocock-skills:skill/pr"
+          ],
+          "id": "mattpocock/mattpocock-skills:skill/pr",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "mattpocock/mattpocock-skills:skill/pr",
+              "lineage": [
+                {
+                  "id": "mattpocock/mattpocock-skills:skill/pr",
+                  "origin": "github.com/mattpocock/skills",
+                  "path": "skills/engineering/pr",
+                  "publisher": "mattpocock",
+                  "renamedFrom": null,
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "transforms": [
+                    "alias"
+                  ],
+                  "treeDigest": "sha256:8ab29079c9e9442d3abb84a5860fa52bfc9f4db499205b86e06b67fe690a63a3"
+                },
+                {
+                  "id": "mattpocock/mattpocock-skills:skill/pr",
+                  "origin": "github.com/lgtm-hq/ai-skills",
+                  "path": "skills/engineering/pr",
+                  "publisher": "lgtm-hq",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [
+                    "alias"
+                  ],
+                  "treeDigest": "sha256:8ab29079c9e9442d3abb84a5860fa52bfc9f4db499205b86e06b67fe690a63a3"
                 }
               ]
             }
@@ -6310,9 +6106,9 @@
                   "path": "skills/engineering/prototype",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:890ecac19e996cf8b412697abac60f04d07fa95f62903a59e90882ee3bb38d80"
+                  "treeDigest": "sha256:0eb08648d62bdbf5af71850b7885f3b13cce4c6d040839f44030a8c61b9176e8"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/prototype",
@@ -6322,7 +6118,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:890ecac19e996cf8b412697abac60f04d07fa95f62903a59e90882ee3bb38d80"
+                  "treeDigest": "sha256:0eb08648d62bdbf5af71850b7885f3b13cce4c6d040839f44030a8c61b9176e8"
                 }
               ]
             }
@@ -6344,9 +6140,9 @@
                   "path": "skills/engineering/research",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:442387fb4841944652201487e145da629b08a1f7ccfbdf957c2351065770fd73"
+                  "treeDigest": "sha256:2291005567b726b123c5a582ae0dfbafa982ad9e3d78855b98404ac808ce23a8"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/research",
@@ -6356,41 +6152,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:442387fb4841944652201487e145da629b08a1f7ccfbdf957c2351065770fd73"
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "closure": [
-            "mattpocock/mattpocock-skills:skill/resolving-merge-conflicts"
-          ],
-          "id": "mattpocock/mattpocock-skills:skill/resolving-merge-conflicts",
-          "lineage": [
-            {
-              "attestations": [],
-              "id": "mattpocock/mattpocock-skills:skill/resolving-merge-conflicts",
-              "lineage": [
-                {
-                  "id": "mattpocock/mattpocock-skills:skill/resolving-merge-conflicts",
-                  "origin": "github.com/mattpocock/skills",
-                  "path": "skills/engineering/resolving-merge-conflicts",
-                  "publisher": "mattpocock",
-                  "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
-                  "transforms": [],
-                  "treeDigest": "sha256:666b3017788f4ab34e0eef9441e625a9b7a2ea5b66f7df693d5fdb6a4b370128"
-                },
-                {
-                  "id": "mattpocock/mattpocock-skills:skill/resolving-merge-conflicts",
-                  "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/engineering/resolving-merge-conflicts",
-                  "publisher": "lgtm-hq",
-                  "renamedFrom": null,
-                  "rev": null,
-                  "transforms": [],
-                  "treeDigest": "sha256:666b3017788f4ab34e0eef9441e625a9b7a2ea5b66f7df693d5fdb6a4b370128"
+                  "treeDigest": "sha256:2291005567b726b123c5a582ae0dfbafa982ad9e3d78855b98404ac808ce23a8"
                 }
               ]
             }
@@ -6409,22 +6171,22 @@
                 {
                   "id": "mattpocock/mattpocock-skills:skill/retro",
                   "origin": "github.com/mattpocock/skills",
-                  "path": "skills/in-progress/retro",
+                  "path": "skills/engineering/retro",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:c8c8932842bc96704dbc13c3ab64527400486016dfa084eb91a784d6ffe3e624"
+                  "treeDigest": "sha256:070fde1a5af88041ded4a81924dae697afcc973967265fa9eaf310a3b0af07ac"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/retro",
                   "origin": "github.com/lgtm-hq/ai-skills",
-                  "path": "skills/in-progress/retro",
+                  "path": "skills/engineering/retro",
                   "publisher": "lgtm-hq",
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:c8c8932842bc96704dbc13c3ab64527400486016dfa084eb91a784d6ffe3e624"
+                  "treeDigest": "sha256:070fde1a5af88041ded4a81924dae697afcc973967265fa9eaf310a3b0af07ac"
                 }
               ]
             }
@@ -6446,7 +6208,7 @@
                   "path": "skills/misc/scaffold-exercises",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
                   "treeDigest": "sha256:de89bfb5394030a96d192b0a67f7d6d7a529e1dc294fa20e76a0d9d35d186aa7"
                 },
@@ -6480,9 +6242,9 @@
                   "path": "skills/engineering/setup-matt-pocock-skills",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:931be28cee953c0d3c11bde7097c22ca02c85031487e27e05eae52455ec2284d"
+                  "treeDigest": "sha256:b7dc0d5b64e1889d9536204c9fdd5ea6a67be05157d9ab047967e2eec57c5531"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/setup-matt-pocock-skills",
@@ -6492,7 +6254,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:931be28cee953c0d3c11bde7097c22ca02c85031487e27e05eae52455ec2284d"
+                  "treeDigest": "sha256:b7dc0d5b64e1889d9536204c9fdd5ea6a67be05157d9ab047967e2eec57c5531"
                 }
               ]
             }
@@ -6514,7 +6276,7 @@
                   "path": "skills/misc/setup-pre-commit",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
                   "treeDigest": "sha256:68050bc4ba33e1f9cc91807dd4793e9a4548af4b3dc2c0bdf1603a8e5664d3cb"
                 },
@@ -6548,9 +6310,9 @@
                   "path": "skills/in-progress/setup-ts-deep-modules",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:1b4f35b3d38758d6115a1f92da9ceeba60a3850d5e6e394baa597b3064bd00cc"
+                  "treeDigest": "sha256:57cfa7671cc3c5909ab1eb8bb7bc1a80d14ea2e81cdeab99340db0eb1034cab0"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/setup-ts-deep-modules",
@@ -6560,7 +6322,41 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:1b4f35b3d38758d6115a1f92da9ceeba60a3850d5e6e394baa597b3064bd00cc"
+                  "treeDigest": "sha256:57cfa7671cc3c5909ab1eb8bb7bc1a80d14ea2e81cdeab99340db0eb1034cab0"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "closure": [
+            "mattpocock/mattpocock-skills:skill/software-factory"
+          ],
+          "id": "mattpocock/mattpocock-skills:skill/software-factory",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "mattpocock/mattpocock-skills:skill/software-factory",
+              "lineage": [
+                {
+                  "id": "mattpocock/mattpocock-skills:skill/software-factory",
+                  "origin": "github.com/mattpocock/skills",
+                  "path": "skills/in-progress/software-factory",
+                  "publisher": "mattpocock",
+                  "renamedFrom": null,
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "transforms": [],
+                  "treeDigest": "sha256:35c32e3bf13418fac6ff288da0b4937b37416116d254d00c29d0bf988e5947ca"
+                },
+                {
+                  "id": "mattpocock/mattpocock-skills:skill/software-factory",
+                  "origin": "github.com/lgtm-hq/ai-skills",
+                  "path": "skills/in-progress/software-factory",
+                  "publisher": "lgtm-hq",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:35c32e3bf13418fac6ff288da0b4937b37416116d254d00c29d0bf988e5947ca"
                 }
               ]
             }
@@ -6582,9 +6378,9 @@
                   "path": "skills/engineering/tdd",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:2df3c0860ef85237e580ae11c336e78ffc166c47e8f965e03fdeee80934e5e1e"
+                  "treeDigest": "sha256:94741754c47df6dcb31e5ee6944124f86c637689dfeb5410c368c96110956ad5"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/tdd",
@@ -6594,7 +6390,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:2df3c0860ef85237e580ae11c336e78ffc166c47e8f965e03fdeee80934e5e1e"
+                  "treeDigest": "sha256:94741754c47df6dcb31e5ee6944124f86c637689dfeb5410c368c96110956ad5"
                 }
               ]
             }
@@ -6616,9 +6412,9 @@
                   "path": "skills/productivity/teach",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:74f63d4c6b1002e16d512353131c71a7b2e3c5e3eac09e4e4b7ca83fd966e959"
+                  "treeDigest": "sha256:31b38c62748cf4b270bd4febe193073a8389d1a9999de0e308bb4f6964b56540"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/teach",
@@ -6628,7 +6424,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:74f63d4c6b1002e16d512353131c71a7b2e3c5e3eac09e4e4b7ca83fd966e959"
+                  "treeDigest": "sha256:31b38c62748cf4b270bd4febe193073a8389d1a9999de0e308bb4f6964b56540"
                 }
               ]
             }
@@ -6650,7 +6446,7 @@
                   "path": "skills/productivity/to-questionnaire",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
                   "treeDigest": "sha256:bc6309fbd26e4054ece6b0811c2159b93293df779e56cf2781faf171384c3a99"
                 },
@@ -6684,7 +6480,7 @@
                   "path": "skills/engineering/to-spec",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
                   "treeDigest": "sha256:c8071b5f1cb6ce9e2bce6b2e1460d454d4c99320b2778b8443b6ae572d28b952"
                 },
@@ -6718,9 +6514,9 @@
                   "path": "skills/engineering/to-tickets",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:09b632647af98e988f066cdf86b962cb38981aaa76485d6b0b6bd55d3df7c353"
+                  "treeDigest": "sha256:b648cefd3633d2e338e40cd78f76fd956da67f836788b5c7ee6d768b25894a7d"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/to-tickets",
@@ -6730,7 +6526,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:09b632647af98e988f066cdf86b962cb38981aaa76485d6b0b6bd55d3df7c353"
+                  "treeDigest": "sha256:b648cefd3633d2e338e40cd78f76fd956da67f836788b5c7ee6d768b25894a7d"
                 }
               ]
             }
@@ -6752,9 +6548,9 @@
                   "path": "skills/engineering/triage",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:49166e6fdd704a7a8862aad7a30449ebe8650754f1e394334163e7021799acd8"
+                  "treeDigest": "sha256:7098528d46470e53cf6cbcfdb78a2933276ff945b54634d4f601bb97bb10967c"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/triage",
@@ -6764,7 +6560,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:49166e6fdd704a7a8862aad7a30449ebe8650754f1e394334163e7021799acd8"
+                  "treeDigest": "sha256:7098528d46470e53cf6cbcfdb78a2933276ff945b54634d4f601bb97bb10967c"
                 }
               ]
             }
@@ -6786,9 +6582,9 @@
                   "path": "skills/productivity/wait-what",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:5130ce919a49e345318ee57eb32783d2d904cbcf6ae6da2bd8a8b01523e5e7d7"
+                  "treeDigest": "sha256:f959b5c475aeee3b23b6be518ed949d5d287292b9fa3980b77602bbde13f32aa"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/wait-what",
@@ -6798,7 +6594,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:5130ce919a49e345318ee57eb32783d2d904cbcf6ae6da2bd8a8b01523e5e7d7"
+                  "treeDigest": "sha256:f959b5c475aeee3b23b6be518ed949d5d287292b9fa3980b77602bbde13f32aa"
                 }
               ]
             }
@@ -6820,9 +6616,9 @@
                   "path": "skills/engineering/wayfinder",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:535b4fdbb8443c65c51b15fd98105a2455c965a60540ec8a128d089684557c95"
+                  "treeDigest": "sha256:c21d3641017950d21c1e67c59e9254ed3f42051bff3d35a00cfabd8652d54848"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/wayfinder",
@@ -6832,7 +6628,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:535b4fdbb8443c65c51b15fd98105a2455c965a60540ec8a128d089684557c95"
+                  "treeDigest": "sha256:c21d3641017950d21c1e67c59e9254ed3f42051bff3d35a00cfabd8652d54848"
                 }
               ]
             }
@@ -6854,9 +6650,9 @@
                   "path": "skills/engineering/wizard",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
-                  "treeDigest": "sha256:6bd28abdf184dede76c8920b5a4d86e79d8846b81bb4362f42ca5287b89c20c7"
+                  "treeDigest": "sha256:55d5132a4310bae4ea5815c48fb3fbb505f4bdcc997fdff07c784ccc9c046aa9"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/wizard",
@@ -6866,7 +6662,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:6bd28abdf184dede76c8920b5a4d86e79d8846b81bb4362f42ca5287b89c20c7"
+                  "treeDigest": "sha256:55d5132a4310bae4ea5815c48fb3fbb505f4bdcc997fdff07c784ccc9c046aa9"
                 }
               ]
             }
@@ -6888,7 +6684,7 @@
                   "path": "skills/in-progress/writing-beats",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
                   "treeDigest": "sha256:c5ed18ce9c1aaf4be94e3edf8345180d52139267fb590ce8249675df802ec9dd"
                 },
@@ -6922,7 +6718,7 @@
                   "path": "skills/productivity/writing-for-agents",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
                   "treeDigest": "sha256:bd3b750bec49688eee52fa1558b6da1ecd3441d5ee97bfde437b4f11d5060c4a"
                 },
@@ -6956,7 +6752,7 @@
                   "path": "skills/in-progress/writing-fragments",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
                   "treeDigest": "sha256:6f97a748826c290bfe3e8c10b12f62c21c15538ddcba8c9c7edbfc2fb8fb005a"
                 },
@@ -6990,7 +6786,7 @@
                   "path": "skills/in-progress/writing-shape",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "3cca18b368ae95cdbdebbff572ccafa662551015",
+                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
                   "transforms": [],
                   "treeDigest": "sha256:aea62fddcc71d8ac61644113a1060e3ded4f54cc2b74469ce28dfe6e0a53b57a"
                 },
@@ -7011,8 +6807,8 @@
       ],
       "id": "mattpocock/mattpocock-skills",
       "resources": [],
-      "treeDigest": "sha256:04ad5f5ad9f0ec24084d69a8541312995fd0b727f4c442c93763827af4f357e4",
-      "version": "3cca18b"
+      "treeDigest": "sha256:4fcbe467e2b0345d44ca4502d2ce861fbd3ba0f4dec58551ca21620d9b29c94d",
+      "version": "9169c92"
     }
   ],
   "vendors": [
@@ -7023,8 +6819,8 @@
       },
       "id": "anthropics",
       "repo": "anthropics/skills",
-      "sha": "ca45fc496a3436251f191354091d557da31c15b5",
-      "sourceDigest": "sha256:5e059782439116fedb682c86095c881f1812b20ba31d7a839e4e2cd9e7b8b163"
+      "sha": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "sourceDigest": "sha256:f3f655ccbc89782ae50d982fa951150ffeb012da0afafc191888dfc83aa7c267"
     },
     {
       "filters": {
@@ -7053,8 +6849,8 @@
       },
       "id": "davidondrej",
       "repo": "davidondrej/skills",
-      "sha": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
-      "sourceDigest": "sha256:6d49cdb082e640de4c49d5ee36df3b48929a43c8f1b637bdc2dfe3df7a374a4c"
+      "sha": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
+      "sourceDigest": "sha256:43029bd29e24c117329992c4605b2d72843a00b7253a9c4e4c5889b0b08f0725"
     },
     {
       "filters": {
@@ -7063,8 +6859,8 @@
       },
       "id": "mattpocock",
       "repo": "mattpocock/skills",
-      "sha": "3cca18b368ae95cdbdebbff572ccafa662551015",
-      "sourceDigest": "sha256:d6030ace1db1341ac4fe63f176e1c6e8bd247b5958520df3b06e3db4e98febdb"
+      "sha": "9169c92c5e536f285f006f878095963b4afc675e",
+      "sourceDigest": "sha256:37397fa3658fc3eee037ff3efbe1973f3e13671721d9c8a2f91ed9d8fefdc6d7"
     }
   ]
 }

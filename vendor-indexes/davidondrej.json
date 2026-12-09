@@ -1,260 +1,224 @@
 {
   "skills": [
     {
-      "name": "bb-cli",
-      "path": "skills/agent-orchestration/bb-cli"
-    },
-    {
-      "name": "bb-plugins",
-      "path": "skills/agent-orchestration/bb-plugins"
-    },
-    {
-      "name": "cmux",
-      "path": "skills/agent-orchestration/cmux"
-    },
-    {
-      "name": "codex-subagent",
-      "path": "skills/agent-orchestration/codex-subagent"
-    },
-    {
-      "name": "fable-review",
-      "path": "skills/agent-orchestration/fable-review"
-    },
-    {
-      "name": "fable-safe-prompt",
-      "path": "skills/agent-orchestration/fable-safe-prompt"
-    },
-    {
-      "name": "git-worktree",
-      "path": "skills/agent-orchestration/git-worktree"
-    },
-    {
-      "name": "goal-loop",
-      "path": "skills/agent-orchestration/goal-loop"
-    },
-    {
-      "name": "gpt-review",
-      "path": "skills/agent-orchestration/gpt-review"
-    },
-    {
-      "name": "handoff",
-      "path": "skills/agent-orchestration/handoff"
-    },
-    {
-      "name": "herdr",
-      "path": "skills/agent-orchestration/herdr"
-    },
-    {
-      "name": "kimi-review",
-      "path": "skills/agent-orchestration/kimi-review"
-    },
-    {
-      "name": "larp-detector",
-      "path": "skills/agent-orchestration/larp-detector"
-    },
-    {
-      "name": "muse-review",
-      "path": "skills/agent-orchestration/muse-review"
-    },
-    {
-      "name": "nagent",
-      "path": "skills/agent-orchestration/nagent"
-    },
-    {
-      "name": "new-grok-bot",
-      "path": "skills/agent-orchestration/new-grok-bot"
-    },
-    {
-      "name": "reset-cursor-acp",
-      "path": "skills/agent-orchestration/reset-cursor-acp"
-    },
-    {
-      "name": "self-archive",
-      "path": "skills/agent-orchestration/self-archive"
-    },
-    {
-      "name": "total-review",
-      "path": "skills/agent-orchestration/total-review"
-    },
-    {
-      "name": "anti-sleep",
-      "path": "skills/ops-and-setup/anti-sleep"
-    },
-    {
-      "name": "boat",
-      "path": "skills/ops-and-setup/boat"
-    },
-    {
-      "name": "create-readonly-db-role",
-      "path": "skills/ops-and-setup/create-readonly-db-role"
-    },
-    {
-      "name": "cua-driver",
-      "path": "skills/ops-and-setup/cua-driver"
-    },
-    {
-      "name": "github-outside-sandbox",
-      "path": "skills/ops-and-setup/github-outside-sandbox"
-    },
-    {
-      "name": "global-agent-guardrails",
-      "path": "skills/ops-and-setup/global-agent-guardrails"
-    },
-    {
-      "name": "openrouter",
-      "path": "skills/ops-and-setup/openrouter"
-    },
-    {
-      "name": "persistent-localhost",
-      "path": "skills/ops-and-setup/persistent-localhost"
-    },
-    {
-      "name": "prompt-for-others",
-      "path": "skills/ops-and-setup/prompt-for-others"
-    },
-    {
-      "name": "rename-process",
-      "path": "skills/ops-and-setup/rename-process"
-    },
-    {
-      "name": "repo-sync",
-      "path": "skills/ops-and-setup/repo-sync"
-    },
-    {
-      "name": "risky-changes",
-      "path": "skills/ops-and-setup/risky-changes"
-    },
-    {
-      "name": "setup-help",
-      "path": "skills/ops-and-setup/setup-help"
-    },
-    {
-      "name": "browser-harness",
-      "path": "skills/research-and-web/browser-harness"
-    },
-    {
-      "name": "browser-use",
-      "path": "skills/research-and-web/browser-use"
-    },
-    {
-      "name": "deep-research",
-      "path": "skills/research-and-web/deep-research"
-    },
-    {
-      "name": "deep-scrape",
-      "path": "skills/research-and-web/deep-scrape"
-    },
-    {
-      "name": "deepapi",
-      "path": "skills/research-and-web/deepapi"
-    },
-    {
-      "name": "domain-checker",
-      "path": "skills/research-and-web/domain-checker"
-    },
-    {
-      "name": "fireflies-transcript",
-      "path": "skills/research-and-web/fireflies-transcript"
-    },
-    {
-      "name": "online-shopping",
-      "path": "skills/research-and-web/online-shopping"
-    },
-    {
-      "name": "varied-search",
-      "path": "skills/research-and-web/varied-search"
-    },
-    {
-      "name": "who-is-this",
-      "path": "skills/research-and-web/who-is-this"
-    },
-    {
-      "name": "distribute-skill-to-all-agents",
-      "path": "skills/skill-authoring/distribute-skill-to-all-agents"
-    },
-    {
-      "name": "effective-agent-skills",
-      "path": "skills/skill-authoring/effective-agent-skills"
-    },
-    {
-      "name": "push-skills",
-      "path": "skills/skill-authoring/push-skills"
-    },
-    {
       "name": "4x4",
-      "path": "skills/thinking-and-docs/4x4"
+      "path": "skills/4x4"
     },
     {
       "name": "adr-verbatim",
-      "path": "skills/thinking-and-docs/adr-verbatim"
+      "path": "skills/adr-verbatim"
+    },
+    {
+      "name": "anti-sleep",
+      "path": "skills/anti-sleep"
     },
     {
       "name": "ask-then-build",
-      "path": "skills/thinking-and-docs/ask-then-build"
+      "path": "skills/ask-then-build"
+    },
+    {
+      "name": "bb-cli",
+      "path": "skills/bb-cli"
+    },
+    {
+      "name": "bb-plugins",
+      "path": "skills/bb-plugins"
     },
     {
       "name": "before-building",
-      "path": "skills/thinking-and-docs/before-building"
+      "path": "skills/before-building"
     },
     {
       "name": "better-prompt",
-      "path": "skills/thinking-and-docs/better-prompt"
+      "path": "skills/better-prompt"
+    },
+    {
+      "name": "boat",
+      "path": "skills/boat"
+    },
+    {
+      "name": "cmux",
+      "path": "skills/cmux"
+    },
+    {
+      "name": "codex-subagent",
+      "path": "skills/codex-subagent"
+    },
+    {
+      "name": "decision-models",
+      "path": "skills/decision-models"
     },
     {
       "name": "decisions",
-      "path": "skills/thinking-and-docs/decisions"
+      "path": "skills/decisions"
+    },
+    {
+      "name": "deep-research",
+      "path": "skills/deep-research"
+    },
+    {
+      "name": "deep-scrape",
+      "path": "skills/deep-scrape"
+    },
+    {
+      "name": "deepapi",
+      "path": "skills/deepapi"
     },
     {
       "name": "designs",
-      "path": "skills/thinking-and-docs/designs"
+      "path": "skills/designs"
+    },
+    {
+      "name": "domain-checker",
+      "path": "skills/domain-checker"
+    },
+    {
+      "name": "effective-agent-skills",
+      "path": "skills/effective-agent-skills"
+    },
+    {
+      "name": "fable-review",
+      "path": "skills/fable-review"
+    },
+    {
+      "name": "fable-safe-prompt",
+      "path": "skills/fable-safe-prompt"
     },
     {
       "name": "file-tree",
-      "path": "skills/thinking-and-docs/file-tree"
+      "path": "skills/file-tree"
+    },
+    {
+      "name": "fireflies-transcript",
+      "path": "skills/fireflies-transcript"
+    },
+    {
+      "name": "gemini-review",
+      "path": "skills/gemini-review"
+    },
+    {
+      "name": "git-worktree",
+      "path": "skills/git-worktree"
+    },
+    {
+      "name": "github-outside-sandbox",
+      "path": "skills/github-outside-sandbox"
+    },
+    {
+      "name": "global-agent-guardrails",
+      "path": "skills/global-agent-guardrails"
+    },
+    {
+      "name": "goal-loop",
+      "path": "skills/goal-loop"
+    },
+    {
+      "name": "gpt-review",
+      "path": "skills/gpt-review"
+    },
+    {
+      "name": "handoff",
+      "path": "skills/handoff"
+    },
+    {
+      "name": "herdr",
+      "path": "skills/herdr"
     },
     {
       "name": "image-prompt",
-      "path": "skills/thinking-and-docs/image-prompt"
+      "path": "skills/image-prompt"
     },
     {
       "name": "keep-track",
-      "path": "skills/thinking-and-docs/keep-track"
+      "path": "skills/keep-track"
+    },
+    {
+      "name": "kimi-review",
+      "path": "skills/kimi-review"
+    },
+    {
+      "name": "larp-detector",
+      "path": "skills/larp-detector"
+    },
+    {
+      "name": "muse-review",
+      "path": "skills/muse-review"
+    },
+    {
+      "name": "nagent",
+      "path": "skills/nagent"
+    },
+    {
+      "name": "occams-razor",
+      "path": "skills/occams-razor"
+    },
+    {
+      "name": "openrouter",
+      "path": "skills/openrouter"
+    },
+    {
+      "name": "persistent-localhost",
+      "path": "skills/persistent-localhost"
+    },
+    {
+      "name": "prompt-for-others",
+      "path": "skills/prompt-for-others"
     },
     {
       "name": "read-all-adrs",
-      "path": "skills/thinking-and-docs/read-all-adrs"
+      "path": "skills/read-all-adrs"
     },
     {
       "name": "remind",
-      "path": "skills/thinking-and-docs/remind"
+      "path": "skills/remind"
     },
     {
       "name": "rename",
-      "path": "skills/thinking-and-docs/rename"
+      "path": "skills/rename"
     },
     {
-      "name": "save-idea",
-      "path": "skills/thinking-and-docs/save-idea"
+      "name": "rename-process",
+      "path": "skills/rename-process"
     },
     {
-      "name": "signal-from-expert",
-      "path": "skills/thinking-and-docs/signal-from-expert"
+      "name": "repo-sync",
+      "path": "skills/repo-sync"
+    },
+    {
+      "name": "risky-changes",
+      "path": "skills/risky-changes"
+    },
+    {
+      "name": "self-archive",
+      "path": "skills/self-archive"
+    },
+    {
+      "name": "setup-help",
+      "path": "skills/setup-help"
+    },
+    {
+      "name": "state",
+      "path": "skills/state"
     },
     {
       "name": "stop-overthinking",
-      "path": "skills/thinking-and-docs/stop-overthinking"
+      "path": "skills/stop-overthinking"
     },
     {
-      "name": "teach",
-      "path": "skills/thinking-and-docs/teach"
+      "name": "total-review",
+      "path": "skills/total-review"
+    },
+    {
+      "name": "varied-search",
+      "path": "skills/varied-search"
     }
   ],
   "vendor": {
     "id": "davidondrej",
     "repo": "davidondrej/skills",
-    "sha": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+    "sha": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
     "skillRoots": [
-      "skills/*"
+      "skills"
     ]
   }
 }

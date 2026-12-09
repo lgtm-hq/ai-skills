@@ -3,7 +3,7 @@
     {
       "id": "mattpocock",
       "repo": "mattpocock/skills",
-      "sha": "3cca18b368ae95cdbdebbff572ccafa662551015",
+      "sha": "9169c92c5e536f285f006f878095963b4afc675e",
       "branch": "main",
       "displayRef": "latest",
       "skillRoots": [
@@ -16,14 +16,17 @@
           "id": "mattpocock-skills",
           "description": "Matt Pocock engineering, productivity, and writing skills.",
           "skillsRoot": "skills",
-          "skills": "*"
+          "skills": "*",
+          "renameSkills": {
+            "pr": "pr-mattpocock"
+          }
         }
       ]
     },
     {
       "id": "anthropics",
       "repo": "anthropics/skills",
-      "sha": "ca45fc496a3436251f191354091d557da31c15b5",
+      "sha": "c82f95bc9d46711013adb11f692bcd915f559ce0",
       "branch": "main",
       "displayRef": "latest",
       "skillRoots": [
@@ -136,11 +139,11 @@
     {
       "id": "davidondrej",
       "repo": "davidondrej/skills",
-      "sha": "8aa01cf45110ae378bdf5c319cd41ac8fdbdf448",
+      "sha": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
       "branch": "main",
       "displayRef": "latest",
       "skillRoots": [
-        "skills/*"
+        "skills"
       ],
       "license": "MIT",
       "homepage": "https://github.com/davidondrej/skills",
@@ -148,10 +151,9 @@
         {
           "id": "davidondrej-skills",
           "description": "David Ondrej research, orchestration, and authoring skills.",
-          "skillsRoot": "skills/*",
+          "skillsRoot": "skills",
           "skills": "*",
           "renameSkills": {
-            "teach": "teach-davidondrej",
             "handoff": "handoff-davidondrej"
           }
         }

@@ -80,7 +80,7 @@
   "vendor": {
     "id": "anthropics",
     "repo": "anthropics/skills",
-    "sha": "ca45fc496a3436251f191354091d557da31c15b5",
+    "sha": "c82f95bc9d46711013adb11f692bcd915f559ce0",
     "skillRoots": [
       "skills"
     ]
