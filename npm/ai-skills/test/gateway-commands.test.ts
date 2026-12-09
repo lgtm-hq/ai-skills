@@ -2066,6 +2066,37 @@ describe("declared vendor source moves and retired plugins", () => {
     });
   });
 
+  test("updating every plugin propagates a generic refresh failure instead of skipping it", async () => {
+    await withoutBakedTree(async () => {
+      const current = {
+        ...lock,
+        plugins: {
+          anthropics: pluginEntry({ sha: anthropics!.sha, version: anthropics!.sha }),
+        },
+      };
+      await withProject(current, async (project) => {
+        const warnings: string[] = [];
+        await expect(
+          updateSkills(options, {
+            isInstalled: async () => true,
+            lockEnvironment: {
+              ...project.env,
+              exists: async () => true,
+              hash: async () => {
+                throw new Error("EIO: disk read failed");
+              },
+            },
+            run: forbidSkillsCli,
+            sourceSkills: moveSources,
+            warn: (message) => warnings.push(message),
+          }),
+        ).rejects.toThrow("EIO: disk read failed");
+        expect(warnings.filter((message) => message.startsWith("Skipping update"))).toEqual([]);
+        await expectUncommitted(project);
+      });
+    });
+  });
+
   test("update skips an installed retired plugin with its reason and updates the rest", async () => {
     await withoutBakedTree(async () => {
       const withRetired = {

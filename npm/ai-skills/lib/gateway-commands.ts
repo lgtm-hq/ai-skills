@@ -51,6 +51,22 @@ import type { DynamicOps, JournalHooks } from "./journal/recover.ts";
 import { runSkills, unmanagedRequiredMessage } from "./skills-runner.ts";
 
 /**
+ * Thrown when a locked plugin cannot be refreshed by design: it was retired
+ * upstream, its vendor left the registry, or its saved repo is neither the
+ * registry's nor a declared previous source. Updating every plugin skips these
+ * with a warning; any other failure still propagates.
+ */
+export class PluginNotRefreshableError extends Error {
+  readonly pluginId: string | undefined;
+
+  constructor(message: string, pluginId?: string) {
+    super(message);
+    this.name = "PluginNotRefreshableError";
+    this.pluginId = pluginId;
+  }
+}
+
+/**
  * Refresh lock-managed plugins using the current package tag or vendor registry pins.
  *
  * Entries absent from every tracked agent directory are pruned instead of
@@ -116,24 +132,27 @@ export async function updateSkills(
           if (entry.vendor !== "lgtm-hq") {
             const retired = retiredPluginMessage(vendors, pluginId, entry.vendor);
             if (retired) {
-              throw new Error(`${retired}. Run \`remove ${pluginId}\` to uninstall it.`);
+              throw new PluginNotRefreshableError(
+                `${retired}. Run \`remove ${pluginId}\` to uninstall it.`,
+                pluginId,
+              );
             }
           }
           if (await pluginNeedsRefresh(pluginId, entry, prunedLock.scope, vendors, dependencies)) {
             if (entry.vendor !== "lgtm-hq") {
               // Fails closed when the vendor left the registry or the repo differs
               // from the pin without a declared move.
-              resolveVendorSource(entry, vendors);
+              resolveVendorSource(entry, vendors, pluginId);
             }
             updated.push(pluginId);
           }
         } catch (error: unknown) {
-          if (requested) {
+          // Only "cannot be refreshed" is skippable; refresh failures (network,
+          // filesystem, integrity) must still fail the command.
+          if (requested || !(error instanceof PluginNotRefreshableError)) {
             throw error;
           }
-          warn(
-            `Skipping update of ${pluginId}: ${error instanceof Error ? error.message : String(error)}`,
-          );
+          warn(`Skipping update of ${pluginId}: ${error.message}`);
         }
       }
       if (updated.length === 0 && pruned.length === 0) {
@@ -559,16 +578,21 @@ function isDeclaredSourceMove(
  * vendor declares it in `movedFrom` (an explicit source move); the caller then
  * rewrites the saved repo to the current one.
  *
- * @throws {Error} When a lock entry's vendor has been removed from the registry
- *   or its saved repo is neither the registry's nor a declared previous source.
+ * @throws {PluginNotRefreshableError} When a lock entry's vendor has been removed
+ *   from the registry or its saved repo is neither the registry's nor a declared
+ *   previous source.
  */
 function resolveVendorSource(
   entry: import("./lockfile.ts").PluginLockEntry,
   vendors: SourceVendor[],
+  pluginId?: string,
 ): string {
   const vendor = vendors.find((candidate) => candidate.id === entry.vendor);
   if (!vendor || (vendor.repo !== entry.repo && !isDeclaredSourceMove(entry, vendors))) {
-    throw new Error(`Vendor is no longer available in the gateway registry: ${entry.vendor}`);
+    throw new PluginNotRefreshableError(
+      `Vendor is no longer available in the gateway registry: ${entry.vendor}`,
+      pluginId,
+    );
   }
   return `${vendor.repo}@${vendor.sha}`;
 }
