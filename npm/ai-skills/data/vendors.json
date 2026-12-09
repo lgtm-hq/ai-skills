@@ -88,6 +88,12 @@
       ],
       "license": "Apache-2.0",
       "homepage": "https://github.com/anthropics/claude-plugins-official",
+      "movedFrom": [
+        "anthropics/claude-code"
+      ],
+      "retired": {
+        "claude-opus-4-5-migration": "Removed upstream by Anthropic; no replacement."
+      },
       "plugins": [
         {
           "id": "claude-code-frontend-design",

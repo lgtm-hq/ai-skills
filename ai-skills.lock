@@ -6,8 +6,8 @@
   "lockVersion": 1,
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
-    "digest": "sha256:825c825bbd4c144cb783dadee8a1726fee14992d2f3a0cc751e752363eab1ab8",
-    "inputsDigest": "sha256:c1821f084050814811358214a43725752a6a1353d08294d3af4115b34428cf63"
+    "digest": "sha256:6742b825ebcf3b268c69bd1a1858964a933f9bf26a7a1749d40832e23129ce28",
+    "inputsDigest": "sha256:30b016949ab0381b1d615e035b47ed7008ec5bfbaefdbce3ff431924a7a53f91"
   },
   "packages": [
     {

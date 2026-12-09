@@ -175,6 +175,30 @@ describe("install", () => {
     ).rejects.toThrow("Unknown plugin: agents");
   });
 
+  test("explains a plugin the vendor retired upstream instead of calling it unknown", async () => {
+    const reason = "is retired: Removed upstream by Anthropic; no replacement.";
+    await expect(
+      batchesFromCliOptions({ bundle: "claude-opus-4-5-migration", skills: [], vendor: null }),
+    ).rejects.toThrow(reason);
+    await expect(
+      install(
+        {
+          ...unattendedOptions,
+          bundle: "claude-opus-4-5-migration",
+          skills: [],
+          vendor: "anthropics-claude-code",
+        },
+        skillsCliForbidden,
+      ),
+    ).rejects.toThrow(reason);
+    await expect(
+      install(
+        { ...unattendedOptions, bundle: "claude-opus-4-5-migration", skills: [], vendor: null },
+        skillsCliForbidden,
+      ),
+    ).rejects.toThrow(reason);
+  });
+
   test("fails closed when a registered vendor has no baked plugins", async () => {
     const root = await mkdtemp(join(tmpdir(), "ai-skills-no-bake-"));
     const previous = process.env.AI_SKILLS_PLUGINS_BAKED;

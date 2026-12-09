@@ -25,7 +25,15 @@ _VENDOR_REQUIRED_FIELDS = frozenset(
     {"id", "repo", "sha", "skillRoots", "license", "homepage"},
 )
 _VENDOR_OPTIONAL_FIELDS = frozenset(
-    {"branch", "displayRef", "plugins", "ingestAllow", "ingestLimits"}
+    {
+        "branch",
+        "displayRef",
+        "movedFrom",
+        "plugins",
+        "retired",
+        "ingestAllow",
+        "ingestLimits",
+    }
 )
 _VENDOR_FIELDS = _VENDOR_REQUIRED_FIELDS | _VENDOR_OPTIONAL_FIELDS
 _PLUGIN_REQUIRED_FIELDS = frozenset(
@@ -264,6 +272,24 @@ def _parse_vendor(*, raw_vendor: object, position: int) -> Vendor:
         if "plugins" in raw_vendor
         else ()
     )
+    moved_from = (
+        _parse_moved_from(
+            value=raw_vendor["movedFrom"],
+            current_repo=repo,
+            position=position,
+        )
+        if "movedFrom" in raw_vendor
+        else ()
+    )
+    retired = (
+        _parse_retired(
+            value=raw_vendor["retired"],
+            active_ids=frozenset(plugin.id for plugin in plugins),
+            position=position,
+        )
+        if "retired" in raw_vendor
+        else ()
+    )
     return Vendor(
         id=vendor_id,
         repo=repo,
@@ -274,6 +300,8 @@ def _parse_vendor(*, raw_vendor: object, position: int) -> Vendor:
         display_ref=display_ref,
         plugins=plugins,
         branch=branch,
+        moved_from=moved_from,
+        retired=retired,
         ingest_allow=parse_allow(
             raw_vendor.get("ingestAllow", []), label=f"vendor {vendor_id}"
         ),
@@ -283,6 +311,85 @@ def _parse_vendor(*, raw_vendor: object, position: int) -> Vendor:
             else IngestLimits()
         ),
     )
+
+
+def _parse_moved_from(
+    *,
+    value: object,
+    current_repo: str,
+    position: int,
+) -> tuple[str, ...]:
+    """Validate the list of repositories a vendor was previously sourced from.
+
+    Args:
+        value: Raw YAML ``movedFrom`` value.
+        current_repo: The vendor's current ``repo``.
+        position: One-based vendor position for error messages.
+
+    Returns:
+        Previous repositories as an immutable tuple.
+
+    Raises:
+        ValueError: If the list is empty, malformed, duplicated, or names the
+            current repo.
+    """
+    if not isinstance(value, list) or not value:
+        msg = f"Vendor {position} movedFrom must be a non-empty list"
+        raise ValueError(msg)
+    repos: list[str] = []
+    for item in value:
+        repo = _required_string(value=item, field="movedFrom", position=position)
+        if _REPO_PATTERN.fullmatch(repo) is None:
+            msg = f"Vendor {position} movedFrom entries must be owner/name"
+            raise ValueError(msg)
+        repos.append(repo)
+    if len({repo.lower() for repo in repos}) != len(repos):
+        msg = f"Vendor {position} movedFrom entries must be unique"
+        raise ValueError(msg)
+    if current_repo.lower() in {repo.lower() for repo in repos}:
+        msg = f"Vendor {position} movedFrom must not list the current repo"
+        raise ValueError(msg)
+    return tuple(repos)
+
+
+def _parse_retired(
+    *,
+    value: object,
+    active_ids: frozenset[str],
+    position: int,
+) -> tuple[tuple[str, str], ...]:
+    """Validate package ids retired upstream and their user-facing reasons.
+
+    Args:
+        value: Raw YAML ``retired`` mapping of package id to reason.
+        active_ids: Package ids the vendor still maps.
+        position: One-based vendor position for error messages.
+
+    Returns:
+        ``(package id, reason)`` pairs in source order.
+
+    Raises:
+        ValueError: If the mapping is empty or malformed, an id is not a slug,
+            or a retired id is still mapped.
+    """
+    if not isinstance(value, dict) or not value:
+        msg = f"Vendor {position} retired must be a non-empty mapping"
+        raise ValueError(msg)
+    retired: list[tuple[str, str]] = []
+    for package_id, reason in value.items():
+        if not isinstance(package_id, str) or _ID_PATTERN.fullmatch(package_id) is None:
+            msg = f"Vendor {position} retired ids must be lowercase slugs"
+            raise ValueError(msg)
+        if package_id in active_ids:
+            msg = f"Vendor {position} retired id is still a plugin: {package_id}"
+            raise ValueError(msg)
+        retired.append(
+            (
+                package_id,
+                _required_string(value=reason, field="retired", position=position),
+            ),
+        )
+    return tuple(retired)
 
 
 def _parse_branch(*, value: object, position: int) -> str:

@@ -200,6 +200,8 @@ def legacy_documents(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 "displayRef",
                 "license",
                 "homepage",
+                "movedFrom",
+                "retired",
                 "ingestAllow",
                 "ingestLimits",
             }
