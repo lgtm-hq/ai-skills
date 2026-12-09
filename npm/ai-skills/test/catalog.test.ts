@@ -53,7 +53,6 @@ describe("baked plugin catalog", () => {
       "document-skills",
       "example-skills",
       "claude-api",
-      "claude-opus-4-5-migration",
       "claude-code-frontend-design",
       "hookify",
       "plugin-dev",

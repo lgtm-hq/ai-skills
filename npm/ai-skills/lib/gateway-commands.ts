@@ -2,7 +2,15 @@ import { readdir, rmdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { loadBakedPlugin, loadBundles, loadVendorIndex, loadVendors } from "./catalog.ts";
+import {
+  isMovedFromRepo,
+  loadBakedPlugin,
+  loadBundles,
+  loadVendorIndex,
+  loadVendors,
+  retiredPluginMessage,
+} from "./catalog.ts";
+import type { VendorRecord } from "./catalog.ts";
 import {
   agentProjector,
   allAgentSkillRoots,
@@ -41,6 +49,22 @@ import { readInstallState } from "./journal/receipts.ts";
 import { withStateSession } from "./journal/recover.ts";
 import type { DynamicOps, JournalHooks } from "./journal/recover.ts";
 import { runSkills, unmanagedRequiredMessage } from "./skills-runner.ts";
+
+/**
+ * Thrown when a locked plugin cannot be refreshed by design: it was retired
+ * upstream, its vendor left the registry, or its saved repo is neither the
+ * registry's nor a declared previous source. Updating every plugin skips these
+ * with a warning; any other failure still propagates.
+ */
+export class PluginNotRefreshableError extends Error {
+  readonly pluginId: string | undefined;
+
+  constructor(message: string, pluginId?: string) {
+    super(message);
+    this.name = "PluginNotRefreshableError";
+    this.pluginId = pluginId;
+  }
+}
 
 /**
  * Refresh lock-managed plugins using the current package tag or vendor registry pins.
@@ -99,9 +123,36 @@ export async function updateSkills(
       const selected = selectPlugins(prunedLock.plugins, options.skills);
       const { vendors } = await loadVendors();
       const updated = [];
+      // Plugins named on the command line fail loudly; when updating everything,
+      // one plugin that cannot be refreshed is skipped with a warning so it
+      // cannot block the rest.
+      const requested = options.skills.length > 0;
       for (const [pluginId, entry] of Object.entries(selected)) {
-        if (await pluginNeedsRefresh(pluginId, entry, prunedLock.scope, vendors, dependencies)) {
-          updated.push(pluginId);
+        try {
+          if (entry.vendor !== "lgtm-hq") {
+            const retired = retiredPluginMessage(vendors, pluginId, entry.vendor);
+            if (retired) {
+              throw new PluginNotRefreshableError(
+                `${retired}. Run \`remove ${pluginId}\` to uninstall it.`,
+                pluginId,
+              );
+            }
+          }
+          if (await pluginNeedsRefresh(pluginId, entry, prunedLock.scope, vendors, dependencies)) {
+            if (entry.vendor !== "lgtm-hq") {
+              // Fails closed when the vendor left the registry or the repo differs
+              // from the pin without a declared move.
+              resolveVendorSource(entry, vendors, pluginId);
+            }
+            updated.push(pluginId);
+          }
+        } catch (error: unknown) {
+          // Only "cannot be refreshed" is skippable; refresh failures (network,
+          // filesystem, integrity) must still fail the command.
+          if (requested || !(error instanceof PluginNotRefreshableError)) {
+            throw error;
+          }
+          warn(`Skipping update of ${pluginId}: ${error.message}`);
         }
       }
       if (updated.length === 0 && pruned.length === 0) {
@@ -117,10 +168,6 @@ export async function updateSkills(
         const entry = selected[pluginId]!;
         const skills = await currentPluginSkills(pluginId, entry);
         catalogSkills[pluginId] = skills;
-        if (entry.vendor !== "lgtm-hq") {
-          // Fails closed when the vendor left the registry.
-          resolveVendorSource(entry, vendors);
-        }
         const composition = await updateComposition(pluginId, entry, skills, {
           dependencies,
           lock: prunedLock,
@@ -159,6 +206,8 @@ export async function updateSkills(
           ...hashed,
           installedAt,
           skills: catalogSkills[pluginId] ?? pluginSkillNames(entry),
+          // A declared source move rewrites the saved repo to the vendor's current one.
+          repo: sourceRepo(entry, vendors),
           sha: sourceSha(entry.vendor, entry.sha, vendors),
           version:
             entry.vendor === "lgtm-hq"
@@ -456,14 +505,18 @@ async function pluginNeedsRefresh(
   pluginId: string,
   entry: import("./lockfile.ts").PluginLockEntry,
   scope: "global" | "project",
-  vendors: Array<{ id: string; repo: string; sha: string }>,
+  vendors: SourceVendor[],
   dependencies: { lockEnvironment?: Parameters<typeof reconcileLock>[1] },
 ): Promise<boolean> {
   const expectedSha = sourceSha(entry.vendor, entry.sha, vendors);
   const baked = entry.vendor === "lgtm-hq" ? null : await loadBakedPlugin(pluginId);
   const expectedVersion =
     entry.vendor === "lgtm-hq" ? getPackageVersion() : (baked?.version ?? expectedSha);
-  if (entry.sha !== expectedSha || entry.version !== expectedVersion) {
+  if (
+    entry.sha !== expectedSha ||
+    entry.version !== expectedVersion ||
+    isDeclaredSourceMove(entry, vendors)
+  ) {
     return true;
   }
   const reconciliation = await reconcileLock(
@@ -500,21 +553,60 @@ function selectPlugins(
   );
 }
 
+/** Registry fields the update path reads for a vendor. */
+type SourceVendor = Pick<VendorRecord, "id" | "movedFrom" | "repo" | "sha">;
+
+/**
+ * Whether a saved repo is a source move the registry declares for its vendor.
+ *
+ * True only when the vendor lists the saved repo in `movedFrom` and its current
+ * repo differs. Every other mismatch is not a migration.
+ */
+function isDeclaredSourceMove(
+  entry: import("./lockfile.ts").PluginLockEntry,
+  vendors: SourceVendor[],
+): boolean {
+  const vendor = vendors.find((candidate) => candidate.id === entry.vendor);
+  return Boolean(vendor && entry.repo !== vendor.repo && isMovedFromRepo(vendor, entry.repo));
+}
+
 /**
  * Resolve a vendor entry to its current registry pin (validation only now:
  * managed updates explode the baked tree and never fetch this source).
  *
- * @throws {Error} When a lock entry's vendor has been removed from the registry.
+ * A saved repo that differs from the registry's is accepted only when the
+ * vendor declares it in `movedFrom` (an explicit source move); the caller then
+ * rewrites the saved repo to the current one.
+ *
+ * @throws {PluginNotRefreshableError} When a lock entry's vendor has been removed
+ *   from the registry or its saved repo is neither the registry's nor a declared
+ *   previous source.
  */
 function resolveVendorSource(
   entry: import("./lockfile.ts").PluginLockEntry,
-  vendors: Array<{ id: string; repo: string; sha: string }>,
+  vendors: SourceVendor[],
+  pluginId?: string,
 ): string {
   const vendor = vendors.find((candidate) => candidate.id === entry.vendor);
-  if (!vendor || vendor.repo !== entry.repo) {
-    throw new Error(`Vendor is no longer available in the gateway registry: ${entry.vendor}`);
+  if (!vendor || (vendor.repo !== entry.repo && !isDeclaredSourceMove(entry, vendors))) {
+    throw new PluginNotRefreshableError(
+      `Vendor is no longer available in the gateway registry: ${entry.vendor}`,
+      pluginId,
+    );
   }
   return `${vendor.repo}@${vendor.sha}`;
+}
+
+/**
+ * Repo to save for an updated entry: the vendor's current repo after a declared
+ * source move, otherwise the repo already saved.
+ */
+function sourceRepo(
+  entry: import("./lockfile.ts").PluginLockEntry,
+  vendors: SourceVendor[],
+): string {
+  const vendor = vendors.find((candidate) => candidate.id === entry.vendor);
+  return vendor && isDeclaredSourceMove(entry, vendors) ? vendor.repo : entry.repo;
 }
 
 /**
@@ -704,11 +796,7 @@ async function rematerializePluginFiles(
 /**
  * Resolve the replacement SHA or first-party tag for a refreshed entry.
  */
-function sourceSha(
-  vendor: string,
-  currentSha: string,
-  vendors: Array<{ id: string; repo: string; sha: string }>,
-): string {
+function sourceSha(vendor: string, currentSha: string, vendors: SourceVendor[]): string {
   if (vendor === "lgtm-hq") {
     return `v${getPackageVersion()}`;
   }

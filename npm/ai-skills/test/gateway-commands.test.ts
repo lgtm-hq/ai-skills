@@ -1902,3 +1902,250 @@ describe("gateway maintenance commands", () => {
     });
   });
 });
+
+const claudeCodeVendor = vendorCatalog.vendors.find(
+  (vendor) => vendor.id === "anthropics-claude-code",
+)!;
+const MOVED_REPO = "anthropics/claude-code";
+const moveSources = await skillSources(["pdf", "writing-rules"]);
+
+/** Run ``body`` with an empty baked tree so vendor plugins resolve from the lock only. */
+async function withoutBakedTree(body: () => Promise<void>): Promise<void> {
+  const empty = await mkdtemp(join(tmpdir(), "ai-skills-no-baked-"));
+  const previous = process.env.AI_SKILLS_PLUGINS_BAKED;
+  process.env.AI_SKILLS_PLUGINS_BAKED = empty;
+  try {
+    await body();
+  } finally {
+    if (previous === undefined) {
+      delete process.env.AI_SKILLS_PLUGINS_BAKED;
+    } else {
+      process.env.AI_SKILLS_PLUGINS_BAKED = previous;
+    }
+    await rm(empty, { force: true, recursive: true });
+  }
+}
+
+/** A stale install of ``writing-rules`` saved against ``repo`` for the claude-code vendor. */
+const claudeCodeEntry = (repo: string) =>
+  pluginEntry({
+    agents: {
+      cursor: {
+        files: { "writing-rules/SKILL.md": "abc" },
+        root: `${FIXTURE_ROOT}/.cursor/skills`,
+      },
+    },
+    repo,
+    vendor: "anthropics-claude-code",
+  });
+
+describe("declared vendor source moves and retired plugins", () => {
+  test("declares the claude-code move and the retired opus migration in the registry", () => {
+    expect(claudeCodeVendor.movedFrom).toEqual([MOVED_REPO]);
+    expect(claudeCodeVendor.retired).toHaveProperty("claude-opus-4-5-migration");
+    expect(claudeCodeVendor.repo).not.toBe(MOVED_REPO);
+  });
+
+  test("updates an install saved against the old repo and saves the new repo", async () => {
+    await withoutBakedTree(async () => {
+      await withProject(
+        { ...lock, plugins: { hookify: claudeCodeEntry(MOVED_REPO) } },
+        async (project) => {
+          const result = await updateSkills(options, {
+            isInstalled: async () => true,
+            lockEnvironment: project.env,
+            now: () => new Date("2026-07-10T17:00:00.000Z"),
+            run: forbidSkillsCli,
+            sourceSkills: moveSources,
+            warn: () => {},
+          });
+
+          expect(result).toEqual({ pruned: [], updated: ["hookify"] });
+          const written = await readState("project", project.env);
+          expect(written.plugins.hookify).toMatchObject({
+            repo: claudeCodeVendor.repo,
+            sha: claudeCodeVendor.sha,
+            vendor: "anthropics-claude-code",
+          });
+        },
+      );
+    });
+  });
+
+  test("refreshes a moved install even when its pin and files are already current", async () => {
+    await withoutBakedTree(async () => {
+      const current = {
+        ...claudeCodeEntry(MOVED_REPO),
+        sha: claudeCodeVendor.sha,
+        version: claudeCodeVendor.sha,
+      };
+      await withProject({ ...lock, plugins: { hookify: current } }, async (project) => {
+        const result = await updateSkills(options, {
+          isInstalled: async () => true,
+          lockEnvironment: { ...project.env, exists: async () => true, hash: async () => "abc" },
+          run: forbidSkillsCli,
+          sourceSkills: moveSources,
+          warn: () => {},
+        });
+
+        expect(result.updated).toEqual(["hookify"]);
+        const written = await readState("project", project.env);
+        expect(written.plugins.hookify.repo).toBe(claudeCodeVendor.repo);
+      });
+    });
+  });
+
+  test.each([
+    {
+      case: "unrelated repo for the moved vendor",
+      pluginId: "hookify",
+      entry: claudeCodeEntry("someone-else/claude-code"),
+      vendor: "anthropics-claude-code",
+    },
+    {
+      case: "the moved repo saved against a different vendor",
+      pluginId: "pdf",
+      entry: pluginEntry({ repo: MOVED_REPO }),
+      vendor: "anthropics",
+    },
+  ])("still rejects a repo mismatch: $case", async ({ entry, pluginId, vendor }) => {
+    await withoutBakedTree(async () => {
+      await withProject({ ...lock, plugins: { [pluginId]: entry } }, async (project) => {
+        await expect(
+          updateSkills(
+            { ...options, skills: [pluginId] },
+            {
+              isInstalled: async () => true,
+              lockEnvironment: project.env,
+              run: forbidSkillsCli,
+              sourceSkills: moveSources,
+              warn: () => {},
+            },
+          ),
+        ).rejects.toThrow(`Vendor is no longer available in the gateway registry: ${vendor}`);
+        await expectUncommitted(project);
+      });
+    });
+  });
+
+  test("updating every plugin proceeds past entries that cannot be refreshed", async () => {
+    await withoutBakedTree(async () => {
+      const mixed = {
+        ...lock,
+        plugins: {
+          hookify: claudeCodeEntry(MOVED_REPO),
+          mismatched: claudeCodeEntry("someone-else/claude-code"),
+          pdf: pluginEntry({}),
+        },
+      };
+      await withProject(mixed, async (project) => {
+        const warnings: string[] = [];
+        const result = await updateSkills(options, {
+          isInstalled: async () => true,
+          lockEnvironment: project.env,
+          now: () => new Date("2026-07-10T17:00:00.000Z"),
+          run: forbidSkillsCli,
+          sourceSkills: moveSources,
+          warn: (message) => warnings.push(message),
+        });
+
+        expect(result.updated.sort()).toEqual(["hookify", "pdf"]);
+        expect(warnings).toContain(
+          "Skipping update of mismatched: Vendor is no longer available in the gateway " +
+            "registry: anthropics-claude-code",
+        );
+        const written = await readState("project", project.env);
+        expect(written.plugins.hookify.repo).toBe(claudeCodeVendor.repo);
+        expect(written.plugins.pdf.sha).toBe(anthropics!.sha);
+        // The skipped entry is left exactly as it was.
+        expect(written.plugins.mismatched).toMatchObject({
+          repo: "someone-else/claude-code",
+          sha: "outdated",
+        });
+      });
+    });
+  });
+
+  test("updating every plugin propagates a generic refresh failure instead of skipping it", async () => {
+    await withoutBakedTree(async () => {
+      const current = {
+        ...lock,
+        plugins: {
+          anthropics: pluginEntry({ sha: anthropics!.sha, version: anthropics!.sha }),
+        },
+      };
+      await withProject(current, async (project) => {
+        const warnings: string[] = [];
+        await expect(
+          updateSkills(options, {
+            isInstalled: async () => true,
+            lockEnvironment: {
+              ...project.env,
+              exists: async () => true,
+              hash: async () => {
+                throw new Error("EIO: disk read failed");
+              },
+            },
+            run: forbidSkillsCli,
+            sourceSkills: moveSources,
+            warn: (message) => warnings.push(message),
+          }),
+        ).rejects.toThrow("EIO: disk read failed");
+        expect(warnings.filter((message) => message.startsWith("Skipping update"))).toEqual([]);
+        await expectUncommitted(project);
+      });
+    });
+  });
+
+  test("update skips an installed retired plugin with its reason and updates the rest", async () => {
+    await withoutBakedTree(async () => {
+      const withRetired = {
+        ...lock,
+        plugins: {
+          "claude-opus-4-5-migration": claudeCodeEntry(MOVED_REPO),
+          pdf: pluginEntry({}),
+        },
+      };
+      await withProject(withRetired, async (project) => {
+        const warnings: string[] = [];
+        const result = await updateSkills(options, {
+          isInstalled: async () => true,
+          lockEnvironment: project.env,
+          run: forbidSkillsCli,
+          sourceSkills: moveSources,
+          warn: (message) => warnings.push(message),
+        });
+
+        expect(result.updated).toEqual(["pdf"]);
+        expect(warnings.join("\n")).toContain(
+          "Plugin claude-opus-4-5-migration (vendor anthropics-claude-code) is retired: " +
+            "Removed upstream by Anthropic; no replacement.",
+        );
+        const written = await readState("project", project.env);
+        expect(written.plugins["claude-opus-4-5-migration"].repo).toBe(MOVED_REPO);
+      });
+    });
+  });
+
+  test("update rejects an explicitly named retired plugin with its reason", async () => {
+    await withoutBakedTree(async () => {
+      await withProject(
+        { ...lock, plugins: { "claude-opus-4-5-migration": claudeCodeEntry(MOVED_REPO) } },
+        async (project) => {
+          await expect(
+            updateSkills(
+              { ...options, skills: ["claude-opus-4-5-migration"] },
+              {
+                isInstalled: async () => true,
+                lockEnvironment: project.env,
+                run: forbidSkillsCli,
+                warn: () => {},
+              },
+            ),
+          ).rejects.toThrow("is retired: Removed upstream by Anthropic; no replacement.");
+          await expectUncommitted(project);
+        },
+      );
+    });
+  });
+});

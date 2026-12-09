@@ -17,6 +17,10 @@ class Vendor:
     Bake uses it as the plugin version when it is a tag; floating pins
     such as ``latest`` fall back to the short SHA.
     ``branch`` optionally selects the upstream heads ref for automated repins.
+    ``moved_from`` lists repositories the vendor was previously sourced from
+    (``movedFrom``) so installs saved against them migrate on update.
+    ``retired`` pairs a package id removed upstream with the reason shown to
+    anyone installing or updating it.
     """
 
     id: str
@@ -28,5 +32,7 @@ class Vendor:
     display_ref: str | None = None
     plugins: tuple[VendorPlugin, ...] = ()
     branch: str | None = None
+    moved_from: tuple[str, ...] = ()
+    retired: tuple[tuple[str, str], ...] = ()
     ingest_allow: tuple[IngestAllow, ...] = ()
     ingest_limits: IngestLimits = field(default_factory=IngestLimits)

@@ -175,6 +175,30 @@ describe("install", () => {
     ).rejects.toThrow("Unknown plugin: agents");
   });
 
+  test("explains a plugin the vendor retired upstream instead of calling it unknown", async () => {
+    const reason = "is retired: Removed upstream by Anthropic; no replacement.";
+    await expect(
+      batchesFromCliOptions({ bundle: "claude-opus-4-5-migration", skills: [], vendor: null }),
+    ).rejects.toThrow(reason);
+    await expect(
+      install(
+        {
+          ...unattendedOptions,
+          bundle: "claude-opus-4-5-migration",
+          skills: [],
+          vendor: "anthropics-claude-code",
+        },
+        skillsCliForbidden,
+      ),
+    ).rejects.toThrow(reason);
+    await expect(
+      install(
+        { ...unattendedOptions, bundle: "claude-opus-4-5-migration", skills: [], vendor: null },
+        skillsCliForbidden,
+      ),
+    ).rejects.toThrow(reason);
+  });
+
   test("fails closed when a registered vendor has no baked plugins", async () => {
     const root = await mkdtemp(join(tmpdir(), "ai-skills-no-bake-"));
     const previous = process.env.AI_SKILLS_PLUGINS_BAKED;
@@ -217,7 +241,7 @@ describe("install", () => {
       const lock = await readState("project", { cwd });
       expect(lock.plugins.hookify).toMatchObject({
         projector: "explode" as const,
-        repo: "anthropics/claude-code",
+        repo: "anthropics/claude-plugins-official",
         sha: claudeCode!.sha,
         vendor: "anthropics-claude-code",
         version: claudeCode!.sha.slice(0, 7),
@@ -318,7 +342,7 @@ describe("install", () => {
       const lock = await readState("project", { cwd });
       expect(lock.plugins["claude-code-frontend-design"]).toMatchObject({
         projector: "explode" as const,
-        repo: "anthropics/claude-code",
+        repo: "anthropics/claude-plugins-official",
         sha: claudeCode!.sha,
         vendor: "anthropics-claude-code",
         version: claudeCode!.sha.slice(0, 7),

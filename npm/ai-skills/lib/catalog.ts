@@ -22,21 +22,56 @@ export function loadBundles(): Promise<{
   return readCatalog("bundles.json");
 }
 
+/** One vendor record from the baked registry. */
+export interface VendorRecord {
+  id: string;
+  repo: string;
+  sha: string;
+  displayRef?: string;
+  skillRoots: string[];
+  license: string;
+  homepage: string;
+  /** Repositories the vendor was previously sourced from (declared source moves). */
+  movedFrom?: string[];
+  /** Package ids removed upstream, mapped to the reason shown to users. */
+  retired?: Record<string, string>;
+}
+
 /**
  * Load all vendor records baked into the package.
  */
-export function loadVendors(): Promise<{
-  vendors: Array<{
-    id: string;
-    repo: string;
-    sha: string;
-    displayRef?: string;
-    skillRoots: string[];
-    license: string;
-    homepage: string;
-  }>;
-}> {
+export function loadVendors(): Promise<{ vendors: VendorRecord[] }> {
   return readCatalog("vendors.json");
+}
+
+/**
+ * Whether a saved repo is a declared previous source of the vendor.
+ *
+ * Only repos listed in the vendor's `movedFrom` qualify (GitHub repo names are
+ * case-insensitive); the current repo is not an alias of itself.
+ */
+export function isMovedFromRepo(vendor: Pick<VendorRecord, "movedFrom">, repo: string): boolean {
+  const wanted = repo.toLowerCase();
+  return (vendor.movedFrom ?? []).some((candidate) => candidate.toLowerCase() === wanted);
+}
+
+/**
+ * Message for a package id the vendor retired upstream, or null.
+ *
+ * Without `vendorId`, any vendor that retired the id matches.
+ */
+export function retiredPluginMessage(
+  vendors: Array<Pick<VendorRecord, "id" | "retired">>,
+  pluginId: string,
+  vendorId?: string,
+): string | null {
+  for (const vendor of vendors) {
+    const reason = vendor.retired?.[pluginId];
+    if (reason !== undefined && (vendorId === undefined || vendor.id === vendorId)) {
+      return `Plugin ${pluginId} (vendor ${vendor.id}) is retired: ${reason}`;
+    }
+  }
+  return null;
 }
 
 /**

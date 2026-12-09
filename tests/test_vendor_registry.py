@@ -312,6 +312,135 @@ def test_load_registry_rejects_padded_sha_display_ref(
         load_registry(registry_path=registry_path)
 
 
+_HOMEPAGE_LINE = "homepage: https://example.com/repository"
+_KEPT_PLUGIN = (
+    "    plugins:\n"
+    "      - id: kept-plugin\n"
+    "        description: Kept plugin.\n"
+    "        skillsRoot: skills\n"
+    '        skills: "*"\n'
+)
+
+
+def test_load_registry_accepts_moved_from_and_retired(
+    valid_registry_path: Path,
+) -> None:
+    """Parse declared source moves and retired package ids with their reasons."""
+    contents = valid_registry_path.read_text(encoding="utf-8")
+    valid_registry_path.write_text(
+        _replace_once(
+            contents=contents,
+            source=_HOMEPAGE_LINE,
+            replacement=(
+                f"{_HOMEPAGE_LINE}\n"
+                "    movedFrom:\n"
+                "      - old-owner/old-repository\n"
+                "    retired:\n"
+                "      old-plugin: Removed upstream; no replacement.\n"
+            ),
+        ),
+        encoding="utf-8",
+    )
+
+    vendors = load_registry(registry_path=valid_registry_path)
+
+    assert_that(vendors[0].moved_from).is_equal_to(("old-owner/old-repository",))
+    assert_that(vendors[0].retired).is_equal_to(
+        (("old-plugin", "Removed upstream; no replacement."),),
+    )
+
+
+def test_load_registry_defaults_to_no_moves_or_retirements(
+    valid_registry_path: Path,
+) -> None:
+    """Leave both declarations empty unless a vendor opts in."""
+    vendors = load_registry(registry_path=valid_registry_path)
+
+    assert_that(vendors[0].moved_from).is_equal_to(())
+    assert_that(vendors[0].retired).is_equal_to(())
+
+
+@pytest.mark.parametrize(
+    ("declaration", "message"),
+    [
+        pytest.param(
+            "    movedFrom: []\n",
+            "movedFrom must be a non-empty list",
+            id="moved-from-empty",
+        ),
+        pytest.param(
+            "    movedFrom:\n      - not-a-repo\n",
+            "movedFrom entries must be owner/name",
+            id="moved-from-malformed",
+        ),
+        pytest.param(
+            "    movedFrom:\n      - old/repo\n      - OLD/repo\n",
+            "movedFrom entries must be unique",
+            id="moved-from-duplicate",
+        ),
+        pytest.param(
+            "    movedFrom:\n      - Owner/Repository\n",
+            "movedFrom must not list the current repo",
+            id="moved-from-current-repo",
+        ),
+        pytest.param(
+            "    retired: {}\n",
+            "retired must be a non-empty mapping",
+            id="retired-empty",
+        ),
+        pytest.param(
+            "    retired:\n      Old_Plugin: Gone.\n",
+            "retired ids must be lowercase slugs",
+            id="retired-non-slug-id",
+        ),
+        pytest.param(
+            '    retired:\n      old-plugin: ""\n',
+            "retired must not be empty",
+            id="retired-blank-reason",
+        ),
+        pytest.param(
+            f"{_KEPT_PLUGIN}    retired:\n      kept-plugin: Gone.\n",
+            "retired id is still a plugin: kept-plugin",
+            id="retired-id-still-mapped",
+        ),
+    ],
+)
+def test_load_registry_rejects_invalid_moves_and_retirements(
+    valid_registry_path: Path,
+    declaration: str,
+    message: str,
+) -> None:
+    """Fail closed on malformed movedFrom and retired declarations."""
+    contents = valid_registry_path.read_text(encoding="utf-8")
+    valid_registry_path.write_text(
+        _replace_once(
+            contents=contents,
+            source=_HOMEPAGE_LINE,
+            replacement=f"{_HOMEPAGE_LINE}\n{declaration}",
+        ).rstrip("\n")
+        + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match=message):
+        load_registry(registry_path=valid_registry_path)
+
+
+def test_committed_registry_declares_claude_code_move_and_retirement() -> None:
+    """The claude-code vendor records its source move and the retired migration."""
+    vendors = load_registry(
+        registry_path=Path(__file__).resolve().parents[1] / "vendors.yaml",
+    )
+    vendor = next(item for item in vendors if item.id == "anthropics-claude-code")
+
+    assert_that(vendor.moved_from).is_equal_to(("anthropics/claude-code",))
+    assert_that(vendor.repo).is_equal_to("anthropics/claude-plugins-official")
+    assert_that(dict(vendor.retired)).contains_key("claude-opus-4-5-migration")
+    assert_that([plugin.id for plugin in vendor.plugins]).does_not_contain(
+        "claude-opus-4-5-migration",
+    )
+
+
 def test_discover_skills_filters_descendants_of_glob_roots() -> None:
     """Include all skill files below configured roots, including nested ones."""
     skills = discover_skills(
@@ -423,24 +552,25 @@ def test_render_notice_records_anthropic_document_skill_nuance() -> None:
     assert_that(notice).contains("Apache-2.0")
 
 
-def test_render_notice_records_claude_code_commercial_terms() -> None:
-    """Document Claude Code plugin skills under Anthropic commercial terms."""
+def test_render_notice_records_claude_plugins_official_license() -> None:
+    """Document Claude Code plugin skills under per-plugin Apache-2.0 licenses."""
     notice = render_notice(
         vendors=(
             Vendor(
                 id="anthropics-claude-code",
-                repo="anthropics/claude-code",
+                repo="anthropics/claude-plugins-official",
                 sha="0123456789abcdef0123456789abcdef01234567",
-                skill_roots=("plugins/*/skills",),
-                license="Commercial",
-                homepage="https://github.com/anthropics/claude-code",
+                skill_roots=("plugins/frontend-design/skills",),
+                license="Apache-2.0",
+                homepage="https://github.com/anthropics/claude-plugins-official",
             ),
         ),
     )
 
-    assert_that(notice).contains("anthropics/claude-code")
-    assert_that(notice).contains("Commercial")
-    assert_that(notice).contains("Commercial Terms of Service")
+    assert_that(notice).contains("anthropics/claude-plugins-official")
+    assert_that(notice).contains("`Apache-2.0`")
+    assert_that(notice).contains("each vendored")
+    assert_that(notice).does_not_contain("Commercial")
 
 
 def test_committed_claude_code_index_includes_frontend_design() -> None:
@@ -460,8 +590,15 @@ def test_committed_claude_code_index_includes_frontend_design() -> None:
         skills = {skill["name"]: skill["path"] for skill in payload["skills"]}
 
         assert_that(payload["vendor"]["id"]).is_equal_to("anthropics-claude-code")
+        assert_that(payload["vendor"]["repo"]).is_equal_to(
+            "anthropics/claude-plugins-official",
+        )
         assert_that(payload["vendor"]["skillRoots"]).is_equal_to(
-            ["plugins/*/skills"],
+            [
+                "plugins/frontend-design/skills",
+                "plugins/hookify/skills",
+                "plugins/plugin-dev/skills",
+            ],
         )
         assert_that(skills).contains_key("frontend-design")
         assert_that(skills["frontend-design"]).is_equal_to(
@@ -607,7 +744,6 @@ def test_committed_registry_declares_five_vendor_plugin_slices() -> None:
             "document-skills",
             "example-skills",
             "claude-api",
-            "claude-opus-4-5-migration",
             "claude-code-frontend-design",
             "hookify",
             "plugin-dev",

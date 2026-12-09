@@ -2,7 +2,14 @@ import type { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { loadBakedPlugin, loadBakedPlugins, loadBundles, loadVendors } from "./catalog.ts";
+import {
+  loadBakedPlugin,
+  loadBakedPlugins,
+  loadBundles,
+  loadVendors,
+  retiredPluginMessage,
+} from "./catalog.ts";
+import type { VendorRecord } from "./catalog.ts";
 import {
   agentProjector,
   agentSkillsRoot,
@@ -447,6 +454,7 @@ async function loadInstallCatalog(): Promise<{
   bakedById: Map<string, import("./catalog.ts").BakedPlugin>;
   bakedByVendor: Map<string, import("./catalog.ts").BakedPlugin[]>;
   vendorIds: Set<string>;
+  vendors: VendorRecord[];
 }> {
   const [bundles, baked, vendors] = await Promise.all([
     loadBundles(),
@@ -468,6 +476,7 @@ async function loadInstallCatalog(): Promise<{
     bakedById,
     bakedByVendor,
     vendorIds: new Set(vendors.vendors.map((vendor) => vendor.id)),
+    vendors: vendors.vendors,
   };
 }
 
@@ -486,7 +495,7 @@ function batchFromPluginId(
   if (baked) {
     return { pluginId, vendor: baked.vendor, skills: [...baked.skills] };
   }
-  throw new Error(`Unknown plugin: ${pluginId}`);
+  throw new Error(retiredPluginMessage(catalog.vendors, pluginId) ?? `Unknown plugin: ${pluginId}`);
 }
 
 /**
@@ -766,7 +775,10 @@ export async function install(
     }
     bakedPlugin = await loadBakedPlugin(pluginIdHint);
     if (!bakedPlugin || bakedPlugin.vendor !== vendor.id) {
-      throw new Error(`Unknown plugin for vendor ${vendor.id}: ${pluginIdHint}`);
+      throw new Error(
+        retiredPluginMessage(vendors.vendors, pluginIdHint, vendor.id) ??
+          `Unknown plugin for vendor ${vendor.id}: ${pluginIdHint}`,
+      );
     }
     const catalogSkills = bakedPlugin.skills;
     if (options.skills.length === 0) {
@@ -800,7 +812,10 @@ export async function install(
         const bundles = await loadBundles();
         const bundle = bundles.groups[options.bundle];
         if (!bundle) {
-          throw new Error(`Unknown plugin: ${options.bundle}`);
+          throw new Error(
+            retiredPluginMessage((await loadVendors()).vendors, options.bundle) ??
+              `Unknown plugin: ${options.bundle}`,
+          );
         }
         selectedOptions = {
           ...options,

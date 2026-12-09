@@ -897,6 +897,29 @@ def _vendor_for_dump(*, plugins: object) -> dict[str, object]:
     }
 
 
+def test_dump_registry_round_trips_moved_from_and_retired(tmp_path: Path) -> None:
+    """Rewriting the registry keeps source-move and retirement declarations."""
+    vendor = {
+        **_vendor_for_dump(plugins=[]),
+        "movedFrom": ["owner/previous"],
+        "retired": {"old-plugin": "Removed upstream; no replacement."},
+    }
+    text = manage_vendors._dump_registry(vendors=[vendor])
+    registry_path = tmp_path / "vendors.yaml"
+    registry_path.write_text(text, encoding="utf-8")
+    registry_path.with_name("bundles.yaml").write_text(
+        "---\ngroups: {}\n",
+        encoding="utf-8",
+    )
+
+    loaded = load_registry(registry_path=registry_path)
+
+    assert_that(loaded[0].moved_from).is_equal_to(("owner/previous",))
+    assert_that(loaded[0].retired).is_equal_to(
+        (("old-plugin", "Removed upstream; no replacement."),),
+    )
+
+
 def test_dump_registry_rejects_non_list_plugins() -> None:
     """Dumping must fail closed instead of coercing invalid plugin values."""
     with pytest.raises(TypeError, match="plugins must be a list"):

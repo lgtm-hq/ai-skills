@@ -45,6 +45,8 @@ _FIELD_ORDER = (
     "plugins",
     "license",
     "homepage",
+    "movedFrom",
+    "retired",
 )
 _PLUGIN_FIELD_ORDER = (
     "id",
@@ -164,6 +166,20 @@ def _dump_registry(*, vendors: list[dict[str, Any]]) -> str:
                 lines.extend(
                     f"      - {_scalar(value=str(root))}"
                     for root in vendor["skillRoots"]
+                )
+                continue
+            if field == "movedFrom":
+                lines.append(f"{prefix}movedFrom:")
+                lines.extend(
+                    f"      - {_scalar(value=str(repo))}"
+                    for repo in vendor["movedFrom"]
+                )
+                continue
+            if field == "retired":
+                lines.append(f"{prefix}retired:")
+                lines.extend(
+                    f"      {package_id}: {_scalar(value=str(reason))}"
+                    for package_id, reason in vendor["retired"].items()
                 )
                 continue
             if field == "plugins":

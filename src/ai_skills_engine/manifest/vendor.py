@@ -1,5 +1,6 @@
 """Pinned vendor import declaration."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from ai_skills_engine.manifest.mapping import VendorMapping
@@ -19,6 +20,8 @@ class Vendor(Record):
     branch: str | None = None
     license: str | None = None
     homepage: str | None = None
+    moved_from: tuple[str, ...] | None = None
+    retired: Mapping[str, str] | None = None
     mapping: VendorMapping | None = None
     include: tuple[str, ...] | None = None
     exclude: tuple[str, ...] | None = None

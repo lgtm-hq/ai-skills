@@ -412,6 +412,26 @@ uv run ai-skills-engine add owner/repo[@ref] [--include ID]... [--exclude ID]...
   export that matches nothing, or names content that is not imported, fails
   `validate`.
 
+### Vendor source moves and retired packages
+
+Two optional vendor fields keep installs working when upstream reorganizes
+(both carry through `vendors.yaml` and `npm/ai-skills/data/vendors.json`):
+
+- `movedFrom:` lists repositories (`owner/name`) the vendor used to be sourced
+  from. When the vendor's `repo` changes (a real move, same vendor id), add the
+  old repo here. `update` then accepts an install saved against it, refreshes
+  from the new source and rewrites the saved `repo`. Any other repo mismatch,
+  including the old repo saved against a different vendor, still fails the
+  source check with `Vendor is no longer available in the gateway registry`.
+- `retired:` maps a package id removed upstream with no replacement to the reason
+  shown to users. `install` reports the reason instead of `Unknown plugin`;
+  `update` of everything warns and skips an installed retired package (run
+  `remove` to uninstall it), and naming it explicitly fails with the reason.
+  A retired id must not also be a mapped package.
+
+When updating every plugin, one that cannot be refreshed (retired, or a source
+mismatch) is skipped with a warning; plugins named explicitly still fail loudly.
+
 ### Vendor plugin slices
 
 Each vendor may declare `plugins:` — reviewed bake slices, not runtime

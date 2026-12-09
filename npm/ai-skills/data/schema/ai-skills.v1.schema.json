@@ -338,6 +338,28 @@
           "type": "string",
           "minLength": 1
         },
+        "movedFrom": {
+          "description": "Repositories this vendor was previously sourced from (owner/name). Installs saved against one of these repos are migrated to the current repo on update instead of failing the source check. Declare only a real, same-vendor source move.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+          }
+        },
+        "retired": {
+          "description": "Package ids removed upstream with no replacement, mapped to the reason shown when someone installs or updates one. A retired id must not also be a mapped package.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "mapping": {
           "$ref": "#/$defs/mapping"
         },
