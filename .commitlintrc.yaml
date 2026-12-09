@@ -1,5 +1,12 @@
 ---
 # Self-contained rules: the CI image needs no project-local Node dependencies.
+# Inline header pattern so the Conventional Commits breaking marker
+# (`type(scope)!: subject`) parses without a preset package.
+parserPreset:
+  parserOpts:
+    headerPattern: '^(\w*)(?:\(([^)]*)\))?!?: (.*)$'
+    breakingHeaderPattern: '^(\w*)(?:\(([^)]*)\))?!: (.*)$'
+    headerCorrespondence: [type, scope, subject]
 rules:
   type-enum:
     - 2
