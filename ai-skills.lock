@@ -6,8 +6,8 @@
   "lockVersion": 1,
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
-    "digest": "sha256:6742b825ebcf3b268c69bd1a1858964a933f9bf26a7a1749d40832e23129ce28",
-    "inputsDigest": "sha256:58dce35408a8cb6e6b2db17c066782a2f6cb56738e72621f93944263c0c4edf6"
+    "digest": "sha256:4edfa16c39d6255ef75938ee80281a1bb8f9c2f02a1f65d0078f4edd0b298da8",
+    "inputsDigest": "sha256:14b6a11bb6096abb598c6980b8a56ca81ca56bcb11836bf0fee991454b626b6f"
   },
   "packages": [
     {
@@ -5395,7 +5395,7 @@
       "version": "0.33.0"
     },
     {
-      "artifactDigest": "sha256:0835511a837a6e7b7804b5701cb17255f33e8074b75d9691d243d7243ed15ab4",
+      "artifactDigest": "sha256:e85e942ea219b979f44db3aeb703a2bcb689bdbc348abf7c77ca0e8462e4cdcf",
       "capabilities": [
         {
           "closure": [
@@ -5413,7 +5413,7 @@
                   "path": "skills/engineering/ask-matt",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:95cf1f26e81db32ae02520c53257d576f730af3a88f912f7476008656f25d4eb"
                 },
@@ -5447,7 +5447,7 @@
                   "path": "skills/in-progress/chief-of-staff",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:11b8800549d5376067242e46ee841e087b9d2b089ad6deaa36a87746d5871d64"
                 },
@@ -5481,7 +5481,7 @@
                   "path": "skills/in-progress/claude-handoff",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:67572f22c17dcee517dd68f312a4dd03744efc47447960ddc86be759ae9358a0"
                 },
@@ -5515,7 +5515,7 @@
                   "path": "skills/engineering/code-review",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:715a2265bafc2e5c81213b11bf7c762c42570927d227acdf1a68f7faa2cdfed1"
                 },
@@ -5549,7 +5549,7 @@
                   "path": "skills/engineering/codebase-design",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:9a5090246388398bb8e2c03ca3f672acf4f50ae606c3168d5b805886538a57b7"
                 },
@@ -5583,7 +5583,7 @@
                   "path": "skills/engineering/diagnosing-bugs",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:f7d167daca7146bbf9f0670f80ffce03276da8b01cf1552a4a304f0f766ea8f9"
                 },
@@ -5617,7 +5617,7 @@
                   "path": "skills/engineering/domain-modeling",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:651804314a0687ec3f9b467df13178f8ca85079c034076c6ea894a510b06a67a"
                 },
@@ -5651,7 +5651,7 @@
                   "path": "skills/misc/git-guardrails-claude-code",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:134c2be1058edd655b2b2484ff7cc35ba764e58a0543c4bbeec0ae7061e8e511"
                 },
@@ -5685,7 +5685,7 @@
                   "path": "skills/productivity/grill-me",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:06fc5c025e01d311b77a4c760bfbd252a9ced5461c648296baf222e663bd299e"
                 },
@@ -5719,7 +5719,7 @@
                   "path": "skills/engineering/grill-with-docs",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:bd65ccdaee5b2c3dc9080ad6955008482f13f88a8e840d45e2f66026fbd0c1b5"
                 },
@@ -5753,9 +5753,9 @@
                   "path": "skills/productivity/grilling",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
-                  "treeDigest": "sha256:190eb8a4730d504fe8cf0ac5b3d7404332627a0b5c26b310edcf8b6f9438a599"
+                  "treeDigest": "sha256:521c80e86d19bf778de999a51dcbe913118c69e05f5cdbedf7a24b360db52700"
                 },
                 {
                   "id": "mattpocock/mattpocock-skills:skill/grilling",
@@ -5765,7 +5765,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:190eb8a4730d504fe8cf0ac5b3d7404332627a0b5c26b310edcf8b6f9438a599"
+                  "treeDigest": "sha256:521c80e86d19bf778de999a51dcbe913118c69e05f5cdbedf7a24b360db52700"
                 }
               ]
             }
@@ -5787,7 +5787,7 @@
                   "path": "skills/productivity/handoff",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:9ca96349f4f232b0e22991a62f8065da07abb82872150f397c28f614921b038c"
                 },
@@ -5821,7 +5821,7 @@
                   "path": "skills/engineering/implement",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:49023a89b67b4d4fa1b6af1356db7d7bf8198fe8fe2e81c5cd003a1910741602"
                 },
@@ -5855,7 +5855,7 @@
                   "path": "skills/engineering/implement-spec",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:b748e0c5ad9a60fc04f630d740aa0f57b288d4e7ec4579fd7dc0d1829ca11106"
                 },
@@ -5889,7 +5889,7 @@
                   "path": "skills/engineering/improve-codebase-architecture",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:36e3c9871cbc97bc6c56a2f22c581c896603912b3da73bd6f4606daa747c1e4e"
                 },
@@ -5923,7 +5923,7 @@
                   "path": "skills/in-progress/loop-me",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:5663de1316d2c3c95f66529e13fc23d0cc18ea0b3e4877d5353d3d330080d773"
                 },
@@ -5957,7 +5957,7 @@
                   "path": "skills/misc/migrate-to-shoehorn",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:0f5920771140f2994216d8f5664c8f6fd56078bc9ef1a96ca3bf01908c202de8"
                 },
@@ -5991,7 +5991,7 @@
                   "path": "skills/in-progress/perfect-docs",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:6d75c721b25eedfaa790f6ad3ab5c39d268f49dc14fc7f5ff16476c276cd60ea"
                 },
@@ -6025,7 +6025,7 @@
                   "path": "skills/engineering/pr",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [
                     "alias"
                   ],
@@ -6063,7 +6063,7 @@
                   "path": "skills/engineering/prototype",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:0eb08648d62bdbf5af71850b7885f3b13cce4c6d040839f44030a8c61b9176e8"
                 },
@@ -6097,7 +6097,7 @@
                   "path": "skills/engineering/research",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:2291005567b726b123c5a582ae0dfbafa982ad9e3d78855b98404ac808ce23a8"
                 },
@@ -6131,7 +6131,7 @@
                   "path": "skills/engineering/retro",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:070fde1a5af88041ded4a81924dae697afcc973967265fa9eaf310a3b0af07ac"
                 },
@@ -6165,7 +6165,7 @@
                   "path": "skills/misc/scaffold-exercises",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:de89bfb5394030a96d192b0a67f7d6d7a529e1dc294fa20e76a0d9d35d186aa7"
                 },
@@ -6199,7 +6199,7 @@
                   "path": "skills/engineering/setup-matt-pocock-skills",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:b7dc0d5b64e1889d9536204c9fdd5ea6a67be05157d9ab047967e2eec57c5531"
                 },
@@ -6233,7 +6233,7 @@
                   "path": "skills/misc/setup-pre-commit",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:68050bc4ba33e1f9cc91807dd4793e9a4548af4b3dc2c0bdf1603a8e5664d3cb"
                 },
@@ -6267,7 +6267,7 @@
                   "path": "skills/in-progress/setup-ts-deep-modules",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:57cfa7671cc3c5909ab1eb8bb7bc1a80d14ea2e81cdeab99340db0eb1034cab0"
                 },
@@ -6301,7 +6301,7 @@
                   "path": "skills/in-progress/software-factory",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:35c32e3bf13418fac6ff288da0b4937b37416116d254d00c29d0bf988e5947ca"
                 },
@@ -6335,7 +6335,7 @@
                   "path": "skills/engineering/tdd",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:94741754c47df6dcb31e5ee6944124f86c637689dfeb5410c368c96110956ad5"
                 },
@@ -6369,7 +6369,7 @@
                   "path": "skills/productivity/teach",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:31b38c62748cf4b270bd4febe193073a8389d1a9999de0e308bb4f6964b56540"
                 },
@@ -6403,7 +6403,7 @@
                   "path": "skills/productivity/to-questionnaire",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:bc6309fbd26e4054ece6b0811c2159b93293df779e56cf2781faf171384c3a99"
                 },
@@ -6437,7 +6437,7 @@
                   "path": "skills/engineering/to-spec",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:c8071b5f1cb6ce9e2bce6b2e1460d454d4c99320b2778b8443b6ae572d28b952"
                 },
@@ -6471,7 +6471,7 @@
                   "path": "skills/engineering/to-tickets",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:b648cefd3633d2e338e40cd78f76fd956da67f836788b5c7ee6d768b25894a7d"
                 },
@@ -6505,7 +6505,7 @@
                   "path": "skills/engineering/triage",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:7098528d46470e53cf6cbcfdb78a2933276ff945b54634d4f601bb97bb10967c"
                 },
@@ -6539,7 +6539,7 @@
                   "path": "skills/productivity/wait-what",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:f959b5c475aeee3b23b6be518ed949d5d287292b9fa3980b77602bbde13f32aa"
                 },
@@ -6573,7 +6573,7 @@
                   "path": "skills/engineering/wayfinder",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:c21d3641017950d21c1e67c59e9254ed3f42051bff3d35a00cfabd8652d54848"
                 },
@@ -6607,7 +6607,7 @@
                   "path": "skills/engineering/wizard",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:55d5132a4310bae4ea5815c48fb3fbb505f4bdcc997fdff07c784ccc9c046aa9"
                 },
@@ -6641,7 +6641,7 @@
                   "path": "skills/in-progress/writing-beats",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:c5ed18ce9c1aaf4be94e3edf8345180d52139267fb590ce8249675df802ec9dd"
                 },
@@ -6675,7 +6675,7 @@
                   "path": "skills/productivity/writing-for-agents",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:bd3b750bec49688eee52fa1558b6da1ecd3441d5ee97bfde437b4f11d5060c4a"
                 },
@@ -6709,7 +6709,7 @@
                   "path": "skills/in-progress/writing-fragments",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:6f97a748826c290bfe3e8c10b12f62c21c15538ddcba8c9c7edbfc2fb8fb005a"
                 },
@@ -6743,7 +6743,7 @@
                   "path": "skills/in-progress/writing-shape",
                   "publisher": "mattpocock",
                   "renamedFrom": null,
-                  "rev": "9169c92c5e536f285f006f878095963b4afc675e",
+                  "rev": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
                   "transforms": [],
                   "treeDigest": "sha256:aea62fddcc71d8ac61644113a1060e3ded4f54cc2b74469ce28dfe6e0a53b57a"
                 },
@@ -6764,8 +6764,8 @@
       ],
       "id": "mattpocock/mattpocock-skills",
       "resources": [],
-      "treeDigest": "sha256:4fcbe467e2b0345d44ca4502d2ce861fbd3ba0f4dec58551ca21620d9b29c94d",
-      "version": "9169c92"
+      "treeDigest": "sha256:6d2945823fb44cb35344c07ea20548d8dff52a6e97a5eb25067be368c5acae63",
+      "version": "1fffdf0"
     }
   ],
   "vendors": [
@@ -6816,8 +6816,8 @@
       },
       "id": "mattpocock",
       "repo": "mattpocock/skills",
-      "sha": "9169c92c5e536f285f006f878095963b4afc675e",
-      "sourceDigest": "sha256:37397fa3658fc3eee037ff3efbe1973f3e13671721d9c8a2f91ed9d8fefdc6d7"
+      "sha": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
+      "sourceDigest": "sha256:d76a11fc7a82b90096743a78fbda4f8f00a15aa8ec3f85b17a7b072f0a592c70"
     }
   ]
 }
