@@ -14,6 +14,12 @@ build-backend = "uv_build"
 [tool.uv.build-backend]
 module-name = "ai_skills_engine"
 
+[tool.uv]
+# PyYAML 6.0.4 regressed merge-key (`<<`) precedence for sequences
+# (yaml/pyyaml#953, #1013), which the lintro policy checker relies on. Lock-only
+# cap; drop it once a fixed release ships.
+constraint-dependencies = ["pyyaml<6.0.4"]
+
 [tool.mypy]
 strict = true
 files = ["src"]
@@ -27,7 +33,7 @@ dev = [
   # ci.yml's lintro-image override; this dependency is the canonical version pin.
   # The validate-lintro-version workflow fails the build if this drifts
   # from the pinned image, so local `uv run lintro chk` matches CI.
-  "lintro==0.178.1",
+  "lintro==0.184.0",
   "pytest-cov>=7.0.0",
   "pytest-timeout>=2.4.0",
   "pytest-xdist>=3.8.0",
