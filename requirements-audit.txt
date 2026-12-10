@@ -13,14 +13,14 @@ execnet==2.1.2
 h11==0.16.0
 httpcore==1.0.9
 httpx==0.29.0
-hypothesis==6.170.35
+hypothesis==6.170.37
 identify==2.6.20
 idna==3.21
 iniconfig==2.3.1
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 librt==0.17.0 ; platform_python_implementation != 'PyPy'
-lintro==0.184.1
+lintro==0.184.2
 loguru==0.8.0
 markdown-it-py==4.3.0
 mdurl==0.1.2
