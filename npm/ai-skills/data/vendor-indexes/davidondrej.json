@@ -93,6 +93,10 @@
       "path": "skills/fireflies-transcript"
     },
     {
+      "name": "five-sentences",
+      "path": "skills/five-sentences"
+    },
+    {
       "name": "gemini-review",
       "path": "skills/gemini-review"
     },
@@ -216,7 +220,7 @@
   "vendor": {
     "id": "davidondrej",
     "repo": "davidondrej/skills",
-    "sha": "a1d6e024212d5412d6582227e3750a7ae36bb7f1",
+    "sha": "e358988f76eb6b257efdcad51409e6003189383e",
     "skillRoots": [
       "skills"
     ]

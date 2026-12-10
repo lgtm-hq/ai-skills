@@ -40,7 +40,7 @@
   "vendor": {
     "id": "anthropics-claude-code",
     "repo": "anthropics/claude-plugins-official",
-    "sha": "97d48671a0c2549d39b604f82d76fbd4e73e9d6a",
+    "sha": "4e594c24ccc40b701c7e2966896132f353cb8503",
     "skillRoots": [
       "plugins/frontend-design/skills",
       "plugins/hookify/skills",
