@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import jsonata from "jsonata";
-import { parseAllDocuments } from "yaml";
+import { parseAllDocuments, parseDocument } from "yaml";
 
 import { CHECKOUT_ROOT } from "../lib/paths.ts";
 
@@ -15,12 +15,14 @@ interface CustomManager {
   customType: string;
   fileFormat?: string;
   datasourceTemplate?: string;
+  packageNameTemplate?: string;
   managerFilePatterns?: string[];
   matchStrings?: string[];
 }
 
 interface PackageRule {
   matchManagers?: string[];
+  matchFileNames?: string[];
   automerge?: boolean;
   description?: string;
 }
@@ -104,17 +106,26 @@ describe("renovate.json vendor pin manager", () => {
     const manager = vendorManager();
     expect(manager.fileFormat).toBe("yaml");
     expect(manager.datasourceTemplate).toBe("git-refs");
+    // Renovate looks each vendor up as a GitHub repository by its `repo`.
+    expect(manager.packageNameTemplate).toBe("https://github.com/{{{depName}}}");
     // Only the root catalog manifest; fixtures and consumer copies stay out.
     expect(manager.managerFilePatterns).toEqual(["/^ai-skills\\.yaml$/"]);
   });
 
   test("never automerges vendor digest updates", () => {
-    const rules = renovate.packageRules.filter(
+    const index = renovate.packageRules.findIndex(
       (rule) => rule.matchManagers?.includes("custom.jsonata") && "automerge" in rule,
     );
-    // The last matching rule wins over the org preset's digest automerge.
-    expect(rules.at(-1)?.automerge).toBe(false);
-    expect(rules.at(-1)?.description).toBeTruthy();
+    expect(index).toBeGreaterThanOrEqual(0);
+    const rule = renovate.packageRules[index];
+    // The rule must target the manifest the manager reads, or the org
+    // preset's digest automerge would still apply to vendor pins.
+    expect(rule?.matchFileNames).toEqual(["ai-skills.yaml"]);
+    expect(rule?.automerge).toBe(false);
+    expect(rule?.description).toBeTruthy();
+    // Later rules win in Renovate, so none may turn automerge back on.
+    const later = renovate.packageRules.slice(index + 1);
+    expect(later.filter((laterRule) => laterRule.automerge === true)).toEqual([]);
   });
 });
 
@@ -180,4 +191,45 @@ describe("vendor pin extraction from ai-skills.yaml", () => {
     expect(await extract(source)).toEqual(expected(vendors.slice(0, 1)));
     expect(vendorsWithoutBranch(vendors)).toEqual(["untracked"]);
   });
+});
+
+interface ScalarCase {
+  name: string;
+  field: string;
+  value: string;
+  version: string;
+  ambiguous: boolean;
+}
+
+const scalarCases = JSON.parse(
+  readFileSync(join(CHECKOUT_ROOT, "tests/fixtures/manifest/scalars.json"), "utf8"),
+) as ScalarCase[];
+
+/** Read one `field: value` line the way Renovate's YAML 1.2 parser does. */
+function parseScalar(item: ScalarCase, spelling: string): unknown {
+  const directive = item.version === "" ? "" : `%YAML ${item.version}\n---\n`;
+  const document = parseDocument(`${directive}${item.field}: ${spelling}\n`, {
+    prettyErrors: true,
+    strict: false,
+    uniqueKeys: true,
+  });
+  return (document.toJS() as Record<string, unknown> | null)?.[item.field];
+}
+
+// scalars.py rejects plain spellings that YAML 1.1 (PyYAML) and YAML 1.2 read
+// differently. Keep that case list honest against a real YAML 1.2 parser.
+describe("vendor sha and branch scalar cases (scalars.json)", () => {
+  test.each(scalarCases.map((item) => [item.name, item] as const))(
+    "%s: plain spelling diverges only when marked ambiguous",
+    (_name, item) => {
+      expect(parseScalar(item, item.value) !== item.value).toBe(item.ambiguous);
+    },
+  );
+
+  test.each(scalarCases.map((item) => [item.name, item] as const))(
+    "%s: the quoted spelling always reads as the exact string",
+    (_name, item) => {
+      expect(parseScalar(item, JSON.stringify(item.value))).toBe(item.value);
+    },
+  );
 });
