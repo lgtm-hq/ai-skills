@@ -2,7 +2,7 @@
 vendors:
   - id: mattpocock
     repo: mattpocock/skills
-    sha: "1fffdf0c54d934d4cde43044cdf7477ec5284dfd"
+    sha: "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e"
     branch: main
     displayRef: latest
     skillRoots:
@@ -60,7 +60,7 @@ vendors:
           - claude-api
   - id: anthropics-claude-code
     repo: anthropics/claude-plugins-official
-    sha: "4e594c24ccc40b701c7e2966896132f353cb8503"
+    sha: "60e6c443233dcc096fe1b0f571d009689815ad92"
     branch: main
     displayRef: latest
     skillRoots:
@@ -104,7 +104,7 @@ vendors:
         skills: "*"
   - id: davidondrej
     repo: davidondrej/skills
-    sha: "e358988f76eb6b257efdcad51409e6003189383e"
+    sha: "0977a37190acefe7069e9068833456636679e1cb"
     branch: main
     displayRef: latest
     skillRoots:

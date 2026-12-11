@@ -33,13 +33,13 @@ jobs:
       contents: read
       pull-requests: write
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-link-check.yml@800c22f2e8d8f992a0084c64db651975242425b9 # v0.119.2
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-link-check.yml@3323bedd7965d9e7bf5f3867d6a5ceca45534129 # v0.120.0
     with:
       egress-policy: block
       job-name: '🔗 Internal Link Check'
       file-extensions: md
       check-external: false
-      tooling-ref: '800c22f2e8d8f992a0084c64db651975242425b9' # v0.119.2
+      tooling-ref: '3323bedd7965d9e7bf5f3867d6a5ceca45534129' # v0.120.0
       # reusable-link-check hardens with inputs.allowed-endpoints before
       # checkout (append/preset resolve happens too late). Pass the full
       # github-tooling default list plus release-assets so Lychee can download
@@ -71,7 +71,7 @@ jobs:
       contents: read
       pull-requests: write
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-link-check.yml@800c22f2e8d8f992a0084c64db651975242425b9 # v0.119.2
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-link-check.yml@3323bedd7965d9e7bf5f3867d6a5ceca45534129 # v0.120.0
     with:
       job-name: '🔗 External Link Check'
       file-extensions: md
@@ -111,4 +111,4 @@ jobs:
         www.coderabbit.ai:443
         www.conventionalcommits.org:443
         www.greptile.com:443
-      tooling-ref: '800c22f2e8d8f992a0084c64db651975242425b9' # v0.119.2
+      tooling-ref: '3323bedd7965d9e7bf5f3867d6a5ceca45534129' # v0.120.0
