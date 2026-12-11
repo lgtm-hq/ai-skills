@@ -26,8 +26,9 @@ document:
   every generated value comes from manifest declarations. The `other` package
   preserves the old ungrouped selection without adding it to host marketplaces.
   Manifest loading also rejects comments immediately after quoted scalars
-  (`branch: "main"#comment`): PyYAML and Renovate's permissive YAML parser
-  accept those bytes, but YAML requires whitespace before the comment.
+  (`branch: "main"#comment`): PyYAML and permissive YAML 1.2 parsers (such
+  as Renovate's) accept those bytes, but YAML requires whitespace before the
+  comment.
   Validation and compatibility publication share this lexical check.
   Each `vendors[].sha` must appear directly as an unescaped 40-hex scalar,
   either plain or ordinary single/double quoted. Escape sequences, folded/block
@@ -202,11 +203,7 @@ implementation as `scripts/generate_marketplace.py --check`. Commands discover a
 repository by walking up from cwd for `pyproject.toml` and `skills/`, or accept
 `--repo-root PATH`. Relative file operands retain their cwd-relative meaning.
 Tests import and monkeypatch the real package modules, never the script shims.
-The ordinary Python suite needs neither Bun nor npm dependencies. The gateway
-gate runs `scripts/ci/npm/manifest_yaml_boundary_tests.py` explicitly after its
-locked Bun dependency install. That required offline comparison uses Renovate's
-real production YAML parser options (`strict: false`); missing dependencies fail
-the gate rather than skipping it.
+The ordinary Python suite needs neither Bun nor npm dependencies.
 `uv build` produces the typed wheel; runtime dependencies are separate from dev
 tooling. Consumer runtime bundling and install commands are subsequent work under
 ADR 0008.
@@ -603,10 +600,15 @@ revision; that revision is skipped and logged, and a newer revision proceeds.
 Only the 200 most recent closed PRs are read, and a full window prints a warning.
 
 Renovate tracks each manifest vendor's explicit `branch` (currently `main`
-for all five vendors). Its native YAML/JSONata manager discovers complete vendor
-records at any valid indentation and in any field order, including comments
-and indentless sequences. YAML decoding supplies repository and branch values,
-so an escaped repository spelling still identifies the decoded dependency.
+for all five vendors). Every vendor in this catalog's `ai-skills.yaml` must
+declare `branch`. The JSONata query skips records without a string `branch`,
+so `npm/ai-skills/test/renovate-manifest.test.ts` fails and names the vendor
+instead of letting its pin go stale silently. The v1 schema keeps `branch`
+optional for consumer manifests. Renovate's native YAML/JSONata manager
+discovers complete vendor records at any valid indentation and in any field
+order, including comments and indentless sequences. YAML decoding supplies
+repository and branch values, so an escaped repository spelling still
+identifies the decoded dependency.
 `manage_vendors.py add` and `update` accept `--branch` and preserve their stable
 writer ordering. Vendor pins follow the SHA source contract above.
 
@@ -622,16 +624,22 @@ uv run python scripts/manage_vendors.py update --id owner-skills \
 
 `--clear-branch` removes the `branch` key and is mutually exclusive with
 `--branch`. Omitting both flags preserves existing branch tracking, even when
-`--display-ref` changes.
+`--display-ref` changes. In this catalog, a vendor without `branch` fails the
+Renovate manifest test above. Clearing it here therefore first needs a decision
+on how Renovate should track the tag.
 
 The legacy registry still rejects branch names containing quotes, whitespace
 or control characters. Native discovery decodes complete YAML scalars without
 truncating them; manifest loading enforces YAML comment separation even though
-Renovate's production parser uses `strict: false`. The prepared gateway gate
-runs the byte-verified Renovate 44.206.2 extractor and updater snapshots in
-`tests/fixtures/manifest/renovate-runner.mjs`, with locked production dependency
-versions. Missing Bun or dependencies fail this gate; the Python-only suite
-does not require either runtime.
+Renovate's production parser uses `strict: false`.
+`npm/ai-skills/test/renovate-manifest.test.ts` (part of `bun test`) evaluates
+the `customType: "jsonata"` query from `renovate.json` against `ai-skills.yaml`
+with the `jsonata` and `yaml` packages. It asserts one dependency per vendor
+with the expected `repo`, `sha` and `branch`. It also checks that reordered and
+re-indented records are still found. Vendor digest PRs never automerge:
+a `custom.jsonata` package rule sets `automerge: false`, because vendor content
+is third-party agent instruction that needs human review
+([ADR 0011](docs/adr/0011-manifest-provenance-locks-artifacts-trust.md)).
 
 [`.github/workflows/vendor-pin-regen.yml`](.github/workflows/vendor-pin-regen.yml)
 refreshes generated data on same-repository `renovate/**` PRs authored by
