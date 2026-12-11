@@ -3,10 +3,10 @@
 # Refresh versions and reviewed installer hashes together; see CONTRIBUTING.md.
 
 # renovate: datasource=github-releases depName=astral-sh/uv
-UV_VERSION="0.13.13"
+UV_VERSION="0.13.14"
 # Checksum consumed by scripts sourcing this file.
 # shellcheck disable=SC2034
-UV_INSTALLER_SHA256="6a1d7a83617dc91eaf8a991bc49a9995582d729805fb49eccc4706e9066c0f4d"
+UV_INSTALLER_SHA256="ff643032562f2ad4a85b0553e8c00193521b244b8dfbabaa8b10d4a02b8969b7"
 # URL consumed by scripts sourcing this file.
 # shellcheck disable=SC2034
 UV_INSTALLER_URL="https://astral.sh/uv/${UV_VERSION}/install.sh"
