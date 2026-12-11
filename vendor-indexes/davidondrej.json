@@ -215,12 +215,16 @@
     {
       "name": "varied-search",
       "path": "skills/varied-search"
+    },
+    {
+      "name": "visual-options",
+      "path": "skills/visual-options"
     }
   ],
   "vendor": {
     "id": "davidondrej",
     "repo": "davidondrej/skills",
-    "sha": "e358988f76eb6b257efdcad51409e6003189383e",
+    "sha": "0977a37190acefe7069e9068833456636679e1cb",
     "skillRoots": [
       "skills"
     ]
