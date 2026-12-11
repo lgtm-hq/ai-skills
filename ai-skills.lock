@@ -6,12 +6,12 @@
   "lockVersion": 1,
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
-    "digest": "sha256:c5e3550d1ace0674f54fe38c93f625c025e357175b02f804bca2d703106dade5",
+    "digest": "sha256:b2bb2fec70e1533075592dc972ebcfbd6b1ffcb8f1b7cc914306cecd4309b910",
     "inputsDigest": "sha256:ad3e69cb39456bc6386bd8e9ec6de87f3e7665376308ffa5b48e76c3d6f4d8a0"
   },
   "packages": [
     {
-      "artifactDigest": "sha256:4ae311debff01bc65223cce7163713f8b11432d425528f1bf5e3304a07ec64ff",
+      "artifactDigest": "sha256:c0e3a55bf92dbb5cf790ef12c4de723fbdc3dccecea53b22cb3350f3ccf4eb8c",
       "capabilities": [
         {
           "closure": [
@@ -29,7 +29,7 @@
                   "path": "plugins/frontend-design/skills/frontend-design",
                   "publisher": "anthropics-claude-code",
                   "renamedFrom": null,
-                  "rev": "60e6c443233dcc096fe1b0f571d009689815ad92",
+                  "rev": "c976f697a0dd0ea98e9836908c6954f490674239",
                   "transforms": [
                     "alias"
                   ],
@@ -55,10 +55,10 @@
       "id": "anthropics-claude-code/claude-code-frontend-design",
       "resources": [],
       "treeDigest": "sha256:898c55cbcdfb821305f7c3011689a844895399638ca62f81cc07839899c55508",
-      "version": "60e6c44"
+      "version": "c976f69"
     },
     {
-      "artifactDigest": "sha256:6b405a2828f69ba9c647a9c3f43c54a948350f43410121a16a986802c995fb92",
+      "artifactDigest": "sha256:4cd250a7a2420685421bd5dbf9a3b104a14f4b7f9e555d34e8f670db7c2bf784",
       "capabilities": [
         {
           "closure": [
@@ -76,7 +76,7 @@
                   "path": "plugins/hookify/skills/writing-rules",
                   "publisher": "anthropics-claude-code",
                   "renamedFrom": null,
-                  "rev": "60e6c443233dcc096fe1b0f571d009689815ad92",
+                  "rev": "c976f697a0dd0ea98e9836908c6954f490674239",
                   "transforms": [],
                   "treeDigest": "sha256:a4e10afe5b645f11313d40248ac27087e667e66a3a7192f76f6ec31693a742ac"
                 },
@@ -98,10 +98,10 @@
       "id": "anthropics-claude-code/hookify",
       "resources": [],
       "treeDigest": "sha256:4dadb9924586a37679890009032196511587fe5ff472ace41c896938633f073f",
-      "version": "60e6c44"
+      "version": "c976f69"
     },
     {
-      "artifactDigest": "sha256:3e44092a18caafd4401fa7c6a97a323d9808ed5bfc11ce8a00a944f30ce6748a",
+      "artifactDigest": "sha256:3c97671f6eba0bd4ad54c7a46e9e75ebcdd76b1c84f6a0abdde5df110dd9f158",
       "capabilities": [
         {
           "closure": [
@@ -119,7 +119,7 @@
                   "path": "plugins/plugin-dev/skills/agent-development",
                   "publisher": "anthropics-claude-code",
                   "renamedFrom": null,
-                  "rev": "60e6c443233dcc096fe1b0f571d009689815ad92",
+                  "rev": "c976f697a0dd0ea98e9836908c6954f490674239",
                   "transforms": [],
                   "treeDigest": "sha256:20deed13c44a881c04af47046e50249a105da6f5a7a3e0e024a641e5815a1adb"
                 },
@@ -153,7 +153,7 @@
                   "path": "plugins/plugin-dev/skills/command-development",
                   "publisher": "anthropics-claude-code",
                   "renamedFrom": null,
-                  "rev": "60e6c443233dcc096fe1b0f571d009689815ad92",
+                  "rev": "c976f697a0dd0ea98e9836908c6954f490674239",
                   "transforms": [],
                   "treeDigest": "sha256:eb824ddcac37129d1c8a92c6374c5e470633eef2b564ae97eeb186ac1e8c9c26"
                 },
@@ -187,7 +187,7 @@
                   "path": "plugins/plugin-dev/skills/hook-development",
                   "publisher": "anthropics-claude-code",
                   "renamedFrom": null,
-                  "rev": "60e6c443233dcc096fe1b0f571d009689815ad92",
+                  "rev": "c976f697a0dd0ea98e9836908c6954f490674239",
                   "transforms": [],
                   "treeDigest": "sha256:4f455494d29b8878c856680051a0b4a0761c85641341e33f26e8a621786e6e14"
                 },
@@ -221,7 +221,7 @@
                   "path": "plugins/plugin-dev/skills/mcp-integration",
                   "publisher": "anthropics-claude-code",
                   "renamedFrom": null,
-                  "rev": "60e6c443233dcc096fe1b0f571d009689815ad92",
+                  "rev": "c976f697a0dd0ea98e9836908c6954f490674239",
                   "transforms": [],
                   "treeDigest": "sha256:0b3de5930ab80abdd4cc5c4c605513f373dc3f187bf803389c73fe2d887a8932"
                 },
@@ -255,7 +255,7 @@
                   "path": "plugins/plugin-dev/skills/plugin-settings",
                   "publisher": "anthropics-claude-code",
                   "renamedFrom": null,
-                  "rev": "60e6c443233dcc096fe1b0f571d009689815ad92",
+                  "rev": "c976f697a0dd0ea98e9836908c6954f490674239",
                   "transforms": [],
                   "treeDigest": "sha256:ab3bb6425bf710d491285b98ad294bd0d103a639919a4681bb7b4182af36cdc3"
                 },
@@ -289,7 +289,7 @@
                   "path": "plugins/plugin-dev/skills/plugin-structure",
                   "publisher": "anthropics-claude-code",
                   "renamedFrom": null,
-                  "rev": "60e6c443233dcc096fe1b0f571d009689815ad92",
+                  "rev": "c976f697a0dd0ea98e9836908c6954f490674239",
                   "transforms": [],
                   "treeDigest": "sha256:2d199867d337b35c942da6bccc6c1a8334ed160808c523727ca16c77dd61a9ca"
                 },
@@ -323,7 +323,7 @@
                   "path": "plugins/plugin-dev/skills/skill-development",
                   "publisher": "anthropics-claude-code",
                   "renamedFrom": null,
-                  "rev": "60e6c443233dcc096fe1b0f571d009689815ad92",
+                  "rev": "c976f697a0dd0ea98e9836908c6954f490674239",
                   "transforms": [],
                   "treeDigest": "sha256:a4488cc3388d089e1f353b118a578d22f2c23eb4356de61fe50435aa774da5dd"
                 },
@@ -345,7 +345,7 @@
       "id": "anthropics-claude-code/plugin-dev",
       "resources": [],
       "treeDigest": "sha256:9c8d15bc8e4150a5febbe39bbc7b4bedd039e138525411a7165a8e57aaa0e03a",
-      "version": "60e6c44"
+      "version": "c976f69"
     },
     {
       "artifactDigest": "sha256:ff0eba9f0ca303121ed390ebadb38569c26ff50bcad9b471522dff21d53a07a0",
@@ -6854,8 +6854,8 @@
       },
       "id": "anthropics-claude-code",
       "repo": "anthropics/claude-plugins-official",
-      "sha": "60e6c443233dcc096fe1b0f571d009689815ad92",
-      "sourceDigest": "sha256:fd738d1ff6f11c4d0480e63184c19e815d88f9b455b43aba8dc5b3c045b21322"
+      "sha": "c976f697a0dd0ea98e9836908c6954f490674239",
+      "sourceDigest": "sha256:d17b944183810368d9395213756ab688e0ac56d3cdae1b2ae87a37f0ac1433bc"
     },
     {
       "filters": {

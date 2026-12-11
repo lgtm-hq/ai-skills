@@ -61,7 +61,7 @@ vendors:
           - claude-api
   - id: anthropics-claude-code
     repo: anthropics/claude-plugins-official
-    sha: "60e6c443233dcc096fe1b0f571d009689815ad92"
+    sha: "c976f697a0dd0ea98e9836908c6954f490674239"
     branch: main
     displayRef: latest
     skillRoots:
