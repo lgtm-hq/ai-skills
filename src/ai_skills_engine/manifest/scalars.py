@@ -1,9 +1,11 @@
-"""Offline string boundaries of Renovate's pinned YAML scalar resolvers.
+"""Offline string boundaries between YAML 1.1 and YAML 1.2 scalar resolution.
 
-Renovate 44.206.2 calls yaml 2.9.1 with strict:false and the default 1.2 core
-schema, or yaml-1.1 when a document directive selects it. These are the complete
-implicit non-string resolver classes, not a list of known ambiguous values.
-The production differential gate exercises the actual pinned parser/updater.
+PyYAML resolves plain scalars with YAML 1.1 rules. YAML 1.2 tooling, such as
+Renovate's manifest discovery, uses the 1.2 core schema unless a document
+directive selects 1.1. These are the complete implicit non-string resolver
+classes for both, not a list of known ambiguous values. Vendor ``sha`` and
+``branch`` values that either schema would not read as the same string must be
+quoted, so every YAML 1.1 or 1.2 reader sees the same value.
 """
 
 import json
@@ -190,9 +192,10 @@ def quote_vendor_scalars(*, text: str, data: object) -> str:
             raw = text[start:end]
             if any(char in raw for char in "\x85\u2028\u2029"):
                 replacements[(start, end)] = re.sub(r"[\x85\u2028\u2029]", "\n", raw)
-    # PyYAML may emit NEL/LS/PS literally even in quoted strings. Renovate does
-    # not fold these YAML 1.1 line breaks. Escape only these vendor field tokens,
-    # using the original requested value rather than the already-folded node.
+    # PyYAML may emit NEL/LS/PS literally even in quoted strings. YAML 1.2
+    # parsers do not fold these YAML 1.1 line breaks. Escape only these vendor
+    # field tokens, using the original requested value rather than the
+    # already-folded node.
     vendors = data.get("vendors") if isinstance(data, dict) else None
     if isinstance(vendors, list):
         for index, field, node in vendor_scalar_nodes(root):
