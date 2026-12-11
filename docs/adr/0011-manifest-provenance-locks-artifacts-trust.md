@@ -30,12 +30,13 @@ replace exactly one vendor's SHA (owner decision, 2026-11-03,
 [#568](https://github.com/lgtm-hq/ai-skills/issues/568#issuecomment-6597021588)).
 
 Vendor `sha` and `branch` strings must be quoted whenever their plain spelling
-is read differently by our PyYAML loader and Renovate's pinned YAML parser.
-Writers preserve the semantic string and quote these values; validation rejects
-ambiguous unquoted source before compatibility publication, without writing any
-output, and names the field and quoted fix. This is a general parser-divergence
-rule, including scientific notation, YAML 1.2 octal and leading-zero decimal
-numbers; explicit YAML 1.1 directives also affect resolution. For example, use
+is read differently by our PyYAML (YAML 1.1) loader and a YAML 1.2 parser
+such as Renovate's. Writers preserve the semantic string and quote these
+values; validation rejects ambiguous unquoted source before compatibility
+publication, without writing any output, and names the field and quoted fix.
+This is a general parser-divergence rule, including scientific notation,
+YAML 1.2 octal and leading-zero decimal numbers; explicit YAML 1.1 directives
+also affect resolution. For example, use
 `sha: "1e11111111111111111111111111111111111111"` and `branch: "0o17"`.
 Writers escape Unicode line breaks in these fields to preserve the exact string
 across both parsers' different line folding rules.
@@ -43,6 +44,38 @@ Future divergence cases in these two fields are covered by the same rule.
 All other fields retain their existing validation rules (owner decision,
 2026-11-03,
 [#568](https://github.com/lgtm-hq/ai-skills/issues/568#issuecomment-6601721842)).
+
+#### Amendment: lightweight Renovate manifest test (2026-12-11)
+
+Owner decision, 2026-12-11, following a three-model council review
+([#670](https://github.com/lgtm-hq/ai-skills/issues/670)). This supersedes the
+requirement for proof with the actual pinned Renovate extractor and updater,
+which [#635](https://github.com/lgtm-hq/ai-skills/pull/635) and
+[#642](https://github.com/lgtm-hq/ai-skills/pull/642) implemented. That harness
+vendored Renovate source snapshots and held five development dependencies at
+Renovate's bundled versions. It blocked routine updates, including security
+fixes ([#672](https://github.com/lgtm-hq/ai-skills/pull/672)), and has been
+removed.
+
+- **Test:** a Bun test evaluates the `customType: "jsonata"` query from
+  `renovate.json` against `ai-skills.yaml` with ordinary, current `jsonata` and
+  `yaml` packages. It asserts exactly one dependency per vendor whose
+  `depName`, `currentDigest` and `currentValue` equal its `repo`, `sha` and
+  `branch`. Controls cover reordered fields, other indentation and a vendor
+  without `branch`. It also checks the automerge rule's target file, that no
+  later rule re-enables automerge, and that every `scalars.json` case marked
+  ambiguous really reads differently under a YAML 1.2 parser.
+- **Review:** vendor pin updates (`custom.jsonata` on `ai-skills.yaml`) never
+  automerge, because vendor skills are third-party agent instructions that need
+  human review.
+- **Branch:** every vendor in this catalog's own `ai-skills.yaml` must declare
+  `branch`, so Renovate cannot silently skip one; the Bun test fails and names
+  the vendor. The v1 schema keeps `branch` optional for consumer manifests, so
+  this is not a breaking schema change. Tag-pinned vendors (`add` without
+  `--branch`, `--clear-branch`) stay valid for consumers.
+- **Scalars:** the SHA source contract and the `sha`/`branch` quoting rule above
+  stay. They are YAML 1.1 versus 1.2 safety rules enforced by the Python loader,
+  not a claim about one pinned Renovate release.
 
 IDs are qualified and stable across path and display-name changes. They do not
 depend on content hashes. An identity change is a remove plus an add unless

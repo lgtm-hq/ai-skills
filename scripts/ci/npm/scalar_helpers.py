@@ -1,4 +1,4 @@
-"""Shared scalar contract inputs for source, wheel and production native gates."""
+"""Shared scalar contract inputs for the source and wheel manifest tests."""
 
 import json
 import re

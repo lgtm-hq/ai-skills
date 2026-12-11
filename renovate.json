@@ -63,6 +63,12 @@
       ]
     },
     {
+      "description": "Never automerge manifest vendor pins: vendor skills are third-party agent instructions that need human review (ADR 0011).",
+      "matchManagers": ["custom.jsonata"],
+      "matchFileNames": ["ai-skills.yaml"],
+      "automerge": false
+    },
+    {
       "description": "Keep pyproject lintro pin and workflow py-lintro digests in one PR (org preset also groups these; local rule documents the lockstep).",
       "groupName": "lintro",
       "groupSlug": "lintro",
