@@ -130,7 +130,7 @@ packages:
 vendors:
   - id: mattpocock
     repo: mattpocock/skills
-    sha: de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e
+    sha: 8497ce434abe59d36dc159ef47d46b4f84912c4f
     branch: main
     displayRef: latest
     license: MIT
