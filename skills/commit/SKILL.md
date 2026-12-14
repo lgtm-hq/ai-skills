@@ -11,8 +11,9 @@ Pre-commit workflow and commit guidelines.
 
 Before making ANY commit:
 
-1. Run the `lint` skill's workflow — all checks must pass with zero issues (abort if
-   any issues remain). Follow the `lint` skill — full check, no `--tools` filtering.
+1. Run the `lint` skill's workflow — the full check must exit 0 with zero in-scope
+   findings and no required failures, per `lint` triage (abort otherwise). Follow
+   the `lint` skill — full check, no `--tools` filtering.
 2. All tests must pass (`uv run lintro tst`)
 3. Where applicable, Docker builds pass
 
@@ -71,8 +72,9 @@ should be added):
 
 When asked to commit:
 
-1. Run the `lint` skill's workflow — abort if any issues remain (follow the `lint`
-   skill — full check, no `--tools` filtering)
+1. Run the `lint` skill's workflow — abort if the full check exits non-zero, any
+   in-scope finding remains, or any required check fails, per `lint` triage
+   (follow the `lint` skill — full check, no `--tools` filtering)
    - Raycast extensions: run `uv run lintro fmt/chk` first, then `npm run lint` per
      the `raycast` skill (Raycast rules take precedence)
    - Other projects without lintro: use the appropriate lint command from the
