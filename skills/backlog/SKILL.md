@@ -94,8 +94,19 @@ workflows here.
   unchanged.
 - **CodeRabbit rate limits do not block exit** — now the `babysit-pr` Step E
   default; no override needed.
-- **Releases**: follow the composed skills' release handling (1 PR = 1
-  release where that is the repo convention).
+- **Owner holds:** before dispatching a lane, check the issue, its parent epic,
+  and its milestone for a HOLD or freeze notice or a blocking label (`blocked`,
+  `blocked-*`, `blocked:*`, or `deferred`, which also covers deferred design
+  proposals per the `issue` skill). Apply only active holds that cover the
+  item, and respect explicit scope and exemptions. Skip covered items—or pause
+  and report any item whose hold scope is unclear—instead of implementing them.
+- **Releases:** follow each repository's documented release policy (for example
+  in `AGENTS.md`, `CONTRIBUTING.md`, or release workflow docs) and the composed
+  skills' release handling. Keep 1 PR = 1 release where that is the repo
+  convention; in repos that opt into daily batched releases, leave merged
+  changes for the repo's daily release while releasing urgent (`P0` /
+  `prio:critical`) or security fixes immediately. Never impose one cadence
+  across repos or change another repo's default.
 - **Sub-agents**: run lanes and babysitters as background sub-agents so the
   main thread stays free, where the harness supports it.
 

@@ -7,7 +7,7 @@
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
     "digest": "sha256:c5e3550d1ace0674f54fe38c93f625c025e357175b02f804bca2d703106dade5",
-    "inputsDigest": "sha256:64b3077b00ff6b56a390c7f738dd8d8d5e973bc742b6bf50fbd43ac8f8738945"
+    "inputsDigest": "sha256:5caf7a11e40765947583a9a77f848acf8ac4cdf219071ce9ec298318f7ed21cb"
   },
   "packages": [
     {
@@ -5253,7 +5253,7 @@
       "version": "0.33.0"
     },
     {
-      "artifactDigest": "sha256:91702544975258d2df251083ab9ba92d23d7508999e9e41998cb7e6646c51a6f",
+      "artifactDigest": "sha256:c9567e8ccf415ea70f1ea18a2a9aeb0f09b84b868101dcc3bd6211511a4495fc",
       "capabilities": [
         {
           "closure": [
@@ -5297,7 +5297,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:856a6b6fbe671ede0721fbf3f3b3ab7cc5063f1c6bac150171ef69260f45d8dc"
+                  "treeDigest": "sha256:956473d519ffc67383cda84e1957f8a9d311683801e64b266d11f1d8a82abfdf"
                 }
               ]
             }
@@ -5354,7 +5354,7 @@
       ],
       "id": "lgtm-hq/subagents",
       "resources": [],
-      "treeDigest": "sha256:eff20fe4278b1eb715789dafe4b987c3ea9c24d7d18cc8835a6df0077df091f1",
+      "treeDigest": "sha256:e464e1866af86b9341e4d7fd24567f08ae163044f331e67976b8a66aabe0753e",
       "version": "0.33.0"
     },
     {
