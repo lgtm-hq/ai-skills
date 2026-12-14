@@ -80,7 +80,10 @@ How to fix it (if known).
 ### Alternative: Acceptance-Criteria Structure
 
 Any issue (feature, bug, chore, docs) may use this structure instead of the
-feature or bug templates above:
+feature or bug templates above. Preserve applicable details from the original
+templates: for bugs include reproduction steps, expected vs actual results,
+environment, and available error evidence; for features include implementation
+notes, dependencies, and risks.
 
 ```markdown
 ## Summary
@@ -89,11 +92,13 @@ One paragraph describing the change and its value.
 
 ## Problem
 
-What is wrong or missing today?
+What is wrong or missing today? For bugs: steps to reproduce, actual vs expected
+results, error output, and environment.
 
 ## Proposed Solution
 
-What to change and how.
+What to change and how. For features: include implementation notes,
+dependencies, and risks where applicable.
 
 ## Acceptance Criteria
 
@@ -106,12 +111,14 @@ What to change and how.
 
 ## Roadmap Placement
 
-When the repository has a roadmap (an epic, milestone, or parent issue):
+When the repository has a roadmap (an epic, milestone, or parent issue), apply
+parent and milestone independently when each fits:
 
 - Link the new issue as a **native sub-issue** of its parent epic. A mention in
   the body or a task-list entry is not a substitute.
 - Place the issue in the **right milestone**.
-- If no epic or milestone fits, say so in the issue instead of guessing.
+- If either the parent epic or milestone does not fit, apply the one that does
+  and record whichever is missing in the issue instead of guessing.
 
 ## Labels
 
@@ -191,7 +198,20 @@ When asked to create an issue:
    )"
    ```
 
-4. **Add AI prompt comment** (for implementation issues, not deferred design
+4. **Apply roadmap placement** (when the repository has a roadmap — see Roadmap
+   Placement):
+
+   ```bash
+   # Set milestone (when one fits)
+   gh issue edit <issue-number> --milestone "<milestone-title>"
+
+   # Link as a native sub-issue of its parent epic (when one fits)
+   SUB_ID=$(gh api repos/<owner>/<repo>/issues/<issue-number> --jq '.id')
+   gh api repos/<owner>/<repo>/issues/<parent-number>/sub_issues \
+     --method POST -F sub_issue_id="$SUB_ID"
+   ```
+
+5. **Add AI prompt comment** (for implementation issues, not deferred design
    proposals):
 
    ```bash
@@ -202,7 +222,7 @@ When asked to create an issue:
    )"
    ```
 
-5. **Return the issue URL** to the user
+6. **Return the issue URL** to the user
 
 ## Backlog Stewardship
 
