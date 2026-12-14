@@ -120,27 +120,28 @@ user's message.
 - Pre-push AI review (lintro): follow the `lintro-review` skill
 - Per-repo standing context: see **Per-repo agent context** above
 
-## Pre-push review workflow
+## Pre-push & PR review workflow
 
-CLI review mirrors CI and catches issues before slow CI completes. Default: run
-**all three** Greptile, CodeRabbit, and lintro review where available (owner
-policy, 2026-08-02). When Greptile/CodeRabbit are rate-limited, do not wait — the
-lintro pass is the review of record for the push.
+**Run local review before push:** `lint → test → commit → [greptile ‖ coderabbit ‖ lintro-review] → pr`.
 
-**Short flow:**
+- Run available CLIs in parallel (`‖`). Do **not** wait on Greptile/CodeRabbit rate limits — `lintro-review` is the review of record for the push.
+- Fix valid local findings and optionally verify changed code. Never re-run any review CLI on unchanged code.
+- CI remains the merge-time confirmation.
 
-```text
-commit → [greptile ‖ coderabbit ‖ lintro-review] → pr
-```
+### PR review depth (path-based; trial policy — revisit after 2-week trial)
 
-**Explicit flow:**
+Apply trial depth only in opted-in repos; preserve stricter repo rules. Use the repo's own path map / agent context to classify paths (mixed or unclear scope takes the higher tier). Re-review material changes in either tier. A missing required review remains pending and never counts as success.
 
-```text
-lint → test → commit → [greptile ‖ coderabbit ‖ lintro-review] → pr
-```
+| PR change scope (per repo path map) | Required review rigor                                       | Re-review rule                                                                                                      |
+| ----------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **High-risk paths**                 | Automated review + independent cross-model pre-merge review | Re-review only when code changed since the last reviewed SHA; focus follow-up rounds on the delta and open findings |
+| **Standard / low-risk paths**       | Single automated review pass                                | Skip extra council rounds on trivial lint/typo follow-ups                                                           |
 
-Each step names the skill to follow.
+### AI review finding triage (separate discovery cost from merge cost)
 
-`‖` means run greptile, coderabbit, and lintro-review in parallel when possible. Fix
-findings, then optional verify pass. Do not re-run any CLI on unchanged code. CI
-remains the merge-time confirmation.
+| Finding provenance                                             | Required action                                                                                                                                                                                                             |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Introduced or materially worsened by this PR**               | Fix in this PR before merge                                                                                                                                                                                                 |
+| **Pre-existing, unrelated to this PR** (verified against base) | Reuse an existing issue or file a backlog issue (`issue` skill) when authorized, link it in the thread, resolve, and do **not** expand PR scope; without write authority, report the follow-up without posting or resolving |
+| **Disproved false positive**                                   | Verify against code, cite `file:line` evidence, and resolve                                                                                                                                                                 |
+| **Unverified or uncertain provenance**                         | Investigate and leave open until verified                                                                                                                                                                                   |

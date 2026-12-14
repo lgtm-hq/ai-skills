@@ -18,12 +18,13 @@ Standards for Python code (>= 3.11).
 
 ## Required Elements
 
-- Type hints on ALL function parameters
-- Return types on ALL functions
-- Docstrings in Google Style Guide format for:
-  - Modules
-  - Classes
-  - Functions/methods
+- Type hints on **all** function parameters and return values.
+- Google-style docstrings on **all** modules, classes, functions, and methods **except** qualifying `test_*` functions per the table below:
+
+| Test function kind                                                                   | Docstring rule                                                                                                                                             |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Non-obvious behavior, edge case, incident/regression guard, or complex fixture setup | **Required** — state the invariant or bug guarded (include issue reference when available)                                                                 |
+| Self-explanatory `test_*` name (docstring would only restate the name)               | **Optional** unless the repo's linter config (`ruff D` / `pydoclint`) enforces it — check `pyproject.toml`; never add `# noqa: D103` to bypass a repo rule |
 
 ## Docstring Format (Google Style)
 
@@ -55,7 +56,7 @@ def function_with_docstring(
   defaults
 - Choose based on the use case: typed record-like object (`dataclass`) vs map with
   default values (`defaultdict`)
-- Each dataclass should be in a separate file
+- Put each **public or shared** dataclass in its own file; cohesive **private/internal** helper dataclasses used only within one module or package may be co-located in the owning module
 - String Enums should use `StrEnum` with `auto()`
 - Use `auto()` with all Enums where it makes sense
 
@@ -192,9 +193,6 @@ subprocess.run(["validate.sh"])  # nosec
 subprocess.run(["validate.sh"])  # nosec B603 - fixed argv list; no shell
 ```
 
-Additional Python-specific note: docstrings are required even for tests — no
-exceptions.
-
 ## Testing (Pytest)
 
 - NEVER use unittest style or test classes
@@ -202,8 +200,7 @@ exceptions.
 - Leverage `conftest.py` for shared fixtures
 - Use fixtures for reusable setup/teardown
 - Use `@pytest.mark.parametrize` to reduce duplication
-- ALWAYS use `assertpy` for assertions — never bare `assert` statements.
-  Keep `pytest.raises` for exception contexts (assertpy does not replace it)
+- **ALWAYS use `assertpy` (`assert_that(...)`) for assertions — never bare `assert` statements.** Keep `pytest.raises` for exception contexts (`assertpy` does not replace it). If `assertpy` type stubs or mypy performance cause issues, address typing/config separately — never drop `assertpy`.
 
 ```python
 # Don't

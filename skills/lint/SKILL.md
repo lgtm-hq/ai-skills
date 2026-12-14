@@ -34,28 +34,23 @@ lintro — Raycast rules take precedence for extension-specific checks).
     developing or verifying that specific lintro tool (the `/lintro-add` and
     `/lintro-verify` workflows). Even then, a full `uv run lintro chk` is still
     required before committing.
-- Linting must produce **zero issues** before proceeding
-- **Fix ALL issues** — whether introduced in the current session or pre-existing
-- **Ignore policy** — suppressing a finding is not a fix:
-  1. **Fix the root cause first.** `# noqa`, `# type: ignore`, `# nosec`,
-     `# nosemgrep`, `# yamllint disable-line`, etc. are a LAST resort, only
-     when there is no reasonable fix.
-  2. **If suppression is genuinely required**, use the narrowest possible
-     ignore — specific rule code, single line — WITH an inline justification
-     comment (`# nosec B603 - fixed argv list, no shell`). Unjustified
-     ignores are rejected.
-  3. **Blanket or file-level ignores** (whole-file disables, config-wide
-     excludes) require a documented exception (e.g. in `CONTRIBUTING.md`).
+- **Before commit, the full check (Lintro, or native tools when Lintro is unavailable and not required) must exit 0 with zero in-scope findings. Before merge, all required gates must pass. Missing required verdicts block merge.**
+- **Triage findings by scope and risk:**
+
+| Situation                                                                                                            | Required action                                                                                                                |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **Introduced or worsened anywhere, or any finding in a touched file**                                                | Fix in this PR before merge (zero issues on touched files)                                                                     |
+| Finding in **unrelated files** blocking a **required gate / CI**                                                     | Fix in this PR or rebase onto clean `main` — never waive a failing required gate                                               |
+| Any **verified pre-existing advisory finding in unrelated files** (does not fail required gates, with base evidence) | Do **not** expand PR scope; track separately with path, rule code, and base evidence (link issue in PR; never leave untracked) |
+| **No reasonable root-cause fix** exists                                                                              | Use the narrowest inline ignore per the Ignore Policy below                                                                    |
+
+- **Ignore policy (last resort only):**
+  1. Fix the root cause first (`# noqa`, `# type: ignore`, `# nosec`, `# nosemgrep`, `# yamllint disable-line` are last resort).
+  2. Scope to one rule code on one line **with an inline justification** (`# nosec B603 - fixed argv list, no shell`). Unjustified ignores are rejected.
+  3. File-level or config-wide ignores require a documented exception (e.g., `CONTRIBUTING.md`). **Never expand a shrink-only ratchet or frozen baseline** (structural ruff baseline, `ignore_imports`, duplicate-code count) — those may only shrink.
 
 ## Usage
 
-When asked to lint or format code:
-
-1. Run `uv run lintro fmt` FIRST to auto-fix formatting issues across the ENTIRE
-   codebase (when lintro is available)
-2. Run `uv run lintro chk` to check for remaining issues (when lintro is available)
-3. If lintro is unavailable, use native tooling for the language and still aim for
-   zero issues
-4. Manually fix any issues found — do not leave issues unfixed
-5. Re-run the check command to verify all fixes
-6. Only as a last resort, add ignore comments WITH justification
+1. Run `uv run lintro fmt` (scope to touched paths if unrelated files would trigger out-of-scope rewrites; otherwise run repo-wide).
+2. Run full `uv run lintro chk` (or native tools if lintro is unavailable and not required).
+3. Triage every finding using the table above, then re-run the same full check until it exits 0 with zero in-scope findings before commit, and verify all required gates pass (no missing required verdicts) before merge.

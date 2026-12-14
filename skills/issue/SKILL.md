@@ -77,6 +77,42 @@ How to fix it (if known).
 - Links to related issues, docs, or resources
 ```
 
+### Alternative: Acceptance-Criteria Structure
+
+Any issue (feature, bug, chore, docs) may use this structure instead of the
+feature or bug templates above:
+
+```markdown
+## Summary
+
+One paragraph describing the change and its value.
+
+## Problem
+
+What is wrong or missing today?
+
+## Proposed Solution
+
+What to change and how.
+
+## Acceptance Criteria
+
+- [ ] Verifiable condition that must hold when the issue is done
+
+## References
+
+- Links to related issues, PRs, docs, or the parent epic
+```
+
+## Roadmap Placement
+
+When the repository has a roadmap (an epic, milestone, or parent issue):
+
+- Link the new issue as a **native sub-issue** of its parent epic. A mention in
+  the body or a task-list entry is not a substitute.
+- Place the issue in the **right milestone**.
+- If no epic or milestone fits, say so in the issue instead of guessing.
+
 ## Labels
 
 Apply appropriate labels based on issue type:
@@ -92,7 +128,12 @@ Apply appropriate labels based on issue type:
 
 ## AI Implementation Prompt
 
-For issues that involve code changes, add a comment with an AI implementation prompt:
+For issues that involve code changes, add a comment with an AI implementation prompt.
+
+**Exception: deferred design proposals.** Research or design-only issues, where
+the design is not yet signed off, get **no** `## AI Implementation Prompt`. State
+in the issue body that it is a deferred design proposal, and add the prompt only
+after the design is signed off.
 
 ````markdown
 ## AI Implementation Prompt
@@ -150,7 +191,8 @@ When asked to create an issue:
    )"
    ```
 
-4. **Add AI prompt comment** (for implementation issues):
+4. **Add AI prompt comment** (for implementation issues, not deferred design
+   proposals):
 
    ```bash
    gh issue comment <issue-number> --body "$(cat <<'EOF'
