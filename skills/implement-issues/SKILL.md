@@ -38,10 +38,14 @@ Hand-off to `babysit-pr` / `babysit-pr --merge` for shepherding and merge.
   `stand-*` skills.
 - Take issues from the args, or select from `gh issue list` favouring
   self-contained and file-disjoint work.
-- Every issue **must** carry an AI Implementation Prompt comment (per the `issue`
-  skill). Missing it means the issue is **not fan-out-ready** — write one first,
-  or run that issue as a single lane yourself. Do not hand a bare issue to a
-  sub-agent.
+- **Skip deferred design proposals.** If an issue is marked as a deferred design
+  proposal (research or design-only, not yet signed off — see the `issue` skill),
+  do **not** write an implementation prompt or implement it; skip it and report it
+  as awaiting design sign-off.
+- Every other issue **must** carry an AI Implementation Prompt comment (per the
+  `issue` skill). Missing it on a ready implementation issue means it is **not
+  fan-out-ready** — write one first, or run that issue as a single lane yourself.
+  Do not hand a bare issue to a sub-agent.
 - **Reproduce against current `main` before implementing** — specs can be stale.
   If the reported problem no longer exists, report back rather than fabricating a
   change.

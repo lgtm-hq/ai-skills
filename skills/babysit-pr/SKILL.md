@@ -33,9 +33,11 @@ review-limit stalls.
 1. **Never approve** the PR. **Never merge unless invoked with `--merge`** — the flag
    is the explicit authorization to merge; without it, only the human owner merges.
 2. **Lint before every commit** — read and follow the `lint` skill (`uv run lintro fmt`
-   then `uv run lintro chk`, zero issues). Do not use `--tools` filtering.
+   then `uv run lintro chk`, zero in-scope findings and no required failures, per `lint`
+   triage). Do not use `--tools` filtering.
 3. **Never push while CI is pending or running** on the PR head.
-4. **Minimal diffs** — fix only what the PR scope and valid review/CI feedback require.
+4. **Minimal diffs** — fix only what PR scope and valid review/CI feedback require;
+   triage unrelated pre-existing AI review findings per `stand-general`.
 5. **Never weaken CI/workflows** just to make checks pass; report instead if that seems
    necessary.
 6. **Never force-push**, amend pushed commits, or rewrite history unless the user

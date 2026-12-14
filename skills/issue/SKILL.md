@@ -77,6 +77,49 @@ How to fix it (if known).
 - Links to related issues, docs, or resources
 ```
 
+### Alternative: Acceptance-Criteria Structure
+
+Any issue (feature, bug, chore, docs) may use this structure instead of the
+feature or bug templates above. Preserve applicable details from the original
+templates: for bugs include reproduction steps, expected vs actual results,
+environment, and available error evidence; for features include implementation
+notes, dependencies, and risks.
+
+```markdown
+## Summary
+
+One paragraph describing the change and its value.
+
+## Problem
+
+What is wrong or missing today? For bugs: steps to reproduce, actual vs expected
+results, error output, and environment.
+
+## Proposed Solution
+
+What to change and how. For features: include implementation notes,
+dependencies, and risks where applicable.
+
+## Acceptance Criteria
+
+- [ ] Verifiable condition that must hold when the issue is done
+
+## References
+
+- Links to related issues, PRs, docs, or the parent epic
+```
+
+## Roadmap Placement
+
+When the repository has a roadmap (an epic, milestone, or parent issue), apply
+parent and milestone independently when each fits:
+
+- Link the new issue as a **native sub-issue** of its parent epic. A mention in
+  the body or a task-list entry is not a substitute.
+- Place the issue in the **right milestone**.
+- If either the parent epic or milestone does not fit, apply the one that does
+  and record whichever is missing in the issue instead of guessing.
+
 ## Labels
 
 Apply appropriate labels based on issue type:
@@ -92,7 +135,12 @@ Apply appropriate labels based on issue type:
 
 ## AI Implementation Prompt
 
-For issues that involve code changes, add a comment with an AI implementation prompt:
+For issues that involve code changes, add a comment with an AI implementation prompt.
+
+**Exception: deferred design proposals.** Research or design-only issues, where
+the design is not yet signed off, get **no** `## AI Implementation Prompt`. State
+in the issue body that it is a deferred design proposal, and add the prompt only
+after the design is signed off.
 
 ````markdown
 ## AI Implementation Prompt
@@ -150,7 +198,21 @@ When asked to create an issue:
    )"
    ```
 
-4. **Add AI prompt comment** (for implementation issues):
+4. **Apply roadmap placement** (when the repository has a roadmap — see Roadmap
+   Placement):
+
+   ```bash
+   # Set milestone (when one fits)
+   gh issue edit <issue-number> --milestone "<milestone-title>"
+
+   # Link as a native sub-issue of its parent epic (when one fits)
+   SUB_ID=$(gh api repos/<owner>/<repo>/issues/<issue-number> --jq '.id')
+   gh api repos/<owner>/<repo>/issues/<parent-number>/sub_issues \
+     --method POST -F sub_issue_id="$SUB_ID"
+   ```
+
+5. **Add AI prompt comment** (for implementation issues, not deferred design
+   proposals):
 
    ```bash
    gh issue comment <issue-number> --body "$(cat <<'EOF'
@@ -160,7 +222,7 @@ When asked to create an issue:
    )"
    ```
 
-5. **Return the issue URL** to the user
+6. **Return the issue URL** to the user
 
 ## Backlog Stewardship
 
