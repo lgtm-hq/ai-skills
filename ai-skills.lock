@@ -7,7 +7,7 @@
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
     "digest": "sha256:c5e3550d1ace0674f54fe38c93f625c025e357175b02f804bca2d703106dade5",
-    "inputsDigest": "sha256:db63550859ebdd8c7f10668cc431c84800af6cb3f22d6707b36f181b54196153"
+    "inputsDigest": "sha256:64b3077b00ff6b56a390c7f738dd8d8d5e973bc742b6bf50fbd43ac8f8738945"
   },
   "packages": [
     {
@@ -4971,7 +4971,7 @@
       "version": "0.33.0"
     },
     {
-      "artifactDigest": "sha256:906f63f2598103c0974ace40de0220b550e54c8adeb55347ec71e539464df166",
+      "artifactDigest": "sha256:97952fece459c984e63c9d913481f83d27a2037026144ba5a97748fdc01c57bf",
       "capabilities": [
         {
           "closure": [
@@ -5039,7 +5039,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:f75befacfe2027083b71117730e23a72033a9a624607308671e5289ba76939e2"
+                  "treeDigest": "sha256:5e548610d17a81d6a7faa23fba4e89b9ac80713196e19ff158f1d2b7a783f0e2"
                 }
               ]
             }
@@ -5096,11 +5096,11 @@
       ],
       "id": "lgtm-hq/review",
       "resources": [],
-      "treeDigest": "sha256:4f2b8d254afbf99fd4d73d2ac35f3feab99636dee4c628fb64b555c8ae59b548",
+      "treeDigest": "sha256:957c28ce4d716f711163220cf39602ab346488df4b03836df9c0945fb9955602",
       "version": "0.33.0"
     },
     {
-      "artifactDigest": "sha256:b8150b0eadffecab19bb6cc0e52490dba0f058b8c7454923032ca7b5261c610c",
+      "artifactDigest": "sha256:0712dad507479af458c7a4ef3a80936e22af0252ca6ddd5a55e1eba7863e8f34",
       "capabilities": [
         {
           "closure": [
@@ -5144,7 +5144,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:eaa23dba00d7fbf78937979af7a56358ebcc8c32d0332873c8102ab810a45f8e"
+                  "treeDigest": "sha256:e53373d586fe3af6f0b2b2d010576ea383bdbd155d9875c03a959db771fc8e8c"
                 }
               ]
             }
@@ -5192,7 +5192,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:347edfbad34edc02193e3a73f2a4db212f679ea66745e78148b237d0f447f5c7"
+                  "treeDigest": "sha256:27d24d0cd4eaca15270fb72046e3511c15fa5bfffc2ce32571b8ea5c95d027b6"
                 }
               ]
             }
@@ -5249,11 +5249,11 @@
       ],
       "id": "lgtm-hq/standards",
       "resources": [],
-      "treeDigest": "sha256:23ba13e53469c131806927b5415abefde47731f562eb6c4f3000067d561a2f19",
+      "treeDigest": "sha256:c9165c3c10beddfcba3d1a33bef06df2d9518d615dc53c6f1035e975ce8d8b39",
       "version": "0.33.0"
     },
     {
-      "artifactDigest": "sha256:deeb22a8263b38c80f2fccebe76f0a11aee54222af23eacf6233986bcf3c7d7d",
+      "artifactDigest": "sha256:91702544975258d2df251083ab9ba92d23d7508999e9e41998cb7e6646c51a6f",
       "capabilities": [
         {
           "closure": [
@@ -5273,7 +5273,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:301ef3ea482e397251c8339ac381f665a2e64b50fcb1f39d2e8cc7a91a908e25"
+                  "treeDigest": "sha256:84ddd49b518ae466bd9c974cfbc3fd40f519d21bba3f94f077255d38fce22260"
                 }
               ]
             }
@@ -5354,7 +5354,7 @@
       ],
       "id": "lgtm-hq/subagents",
       "resources": [],
-      "treeDigest": "sha256:16bd8984be753ae247b2df0782b1cbbcd8e87ecd69065f7f5b92846442d54e2d",
+      "treeDigest": "sha256:eff20fe4278b1eb715789dafe4b987c3ea9c24d7d18cc8835a6df0077df091f1",
       "version": "0.33.0"
     },
     {

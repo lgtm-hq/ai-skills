@@ -122,15 +122,21 @@ user's message.
 
 ## Pre-push & PR review workflow
 
-**Run local review before push:** `lint → test → commit → [greptile ‖ coderabbit ‖ lintro-review] → pr`.
+**Run local review before push:**
+`lint → test → commit → [greptile ‖ coderabbit ‖ lintro-review] → pr`.
 
-- Run available CLIs in parallel (`‖`). Do **not** wait on Greptile/CodeRabbit rate limits — `lintro-review` is the review of record for the push.
-- Fix valid local findings and optionally verify changed code. Never re-run any review CLI on unchanged code.
+- Run available CLIs in parallel (`‖`). Do **not** wait on Greptile/CodeRabbit rate
+  limits — `lintro-review` is the review of record for the push.
+- Fix valid local findings and optionally verify changed code. Never re-run any review
+  CLI on unchanged code.
 - CI remains the merge-time confirmation.
 
 ### PR review depth (path-based; trial policy — revisit after 2-week trial)
 
-Apply trial depth only in opted-in repos; preserve stricter repo rules. Use the repo's own path map / agent context to classify paths (mixed or unclear scope takes the higher tier). Re-review material changes in either tier. A missing required review remains pending and never counts as success.
+Apply trial depth only in opted-in repos; preserve stricter repo rules. Use the repo's
+own path map / agent context to classify paths (mixed or unclear scope takes the higher
+tier). Re-review material changes in either tier. A missing required review remains
+pending and never counts as success.
 
 | PR change scope (per repo path map) | Required review rigor                                       | Re-review rule                                                                                                      |
 | ----------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |

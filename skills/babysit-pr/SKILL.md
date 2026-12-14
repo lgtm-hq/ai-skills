@@ -36,7 +36,8 @@ review-limit stalls.
    then `uv run lintro chk`, zero in-scope findings and no required failures, per `lint`
    triage). Do not use `--tools` filtering.
 3. **Never push while CI is pending or running** on the PR head.
-4. **Minimal diffs** — fix only what PR scope and valid review/CI feedback require; triage unrelated pre-existing AI review findings per `stand-general`.
+4. **Minimal diffs** — fix only what PR scope and valid review/CI feedback require;
+   triage unrelated pre-existing AI review findings per `stand-general`.
 5. **Never weaken CI/workflows** just to make checks pass; report instead if that seems
    necessary.
 6. **Never force-push**, amend pushed commits, or rewrite history unless the user

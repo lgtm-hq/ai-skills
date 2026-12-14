@@ -34,7 +34,9 @@ lintro — Raycast rules take precedence for extension-specific checks).
     developing or verifying that specific lintro tool (the `/lintro-add` and
     `/lintro-verify` workflows). Even then, a full `uv run lintro chk` is still
     required before committing.
-- **Before commit, the full check (Lintro, or native tools when Lintro is unavailable and not required) must exit 0 with zero in-scope findings. Before merge, all required gates must pass. Missing required verdicts block merge.**
+- **Before commit, the full check (Lintro, or native tools when Lintro is unavailable
+  and not required) must exit 0 with zero in-scope findings. Before merge, all required
+  gates must pass. Missing required verdicts block merge.**
 - **Triage findings by scope and risk:**
 
 | Situation                                                                                                            | Required action                                                                                                                |
@@ -45,12 +47,20 @@ lintro — Raycast rules take precedence for extension-specific checks).
 | **No reasonable root-cause fix** exists                                                                              | Use the narrowest inline ignore per the Ignore Policy below                                                                    |
 
 - **Ignore policy (last resort only):**
-  1. Fix the root cause first (`# noqa`, `# type: ignore`, `# nosec`, `# nosemgrep`, `# yamllint disable-line` are last resort).
-  2. Scope to one rule code on one line **with an inline justification** (`# nosec B603 - fixed argv list, no shell`). Unjustified ignores are rejected.
-  3. File-level or config-wide ignores require a documented exception (e.g., `CONTRIBUTING.md`). **Never expand a shrink-only ratchet or frozen baseline** (structural ruff baseline, `ignore_imports`, duplicate-code count) — those may only shrink.
+  1. Fix the root cause first (`# noqa`, `# type: ignore`, `# nosec`, `# nosemgrep`,
+     `# yamllint disable-line` are last resort).
+  2. Scope to one rule code on one line **with an inline justification**
+     (`# nosec B603 - fixed argv list, no shell`). Unjustified ignores are rejected.
+  3. File-level or config-wide ignores require a documented exception (e.g.,
+     `CONTRIBUTING.md`). **Never expand a shrink-only ratchet or frozen baseline**
+     (structural ruff baseline, `ignore_imports`, duplicate-code count) — those may only
+     shrink.
 
 ## Usage
 
-1. Run `uv run lintro fmt` (scope to touched paths if unrelated files would trigger out-of-scope rewrites; otherwise run repo-wide).
+1. Run `uv run lintro fmt` (scope to touched paths if unrelated files would trigger
+   out-of-scope rewrites; otherwise run repo-wide).
 2. Run full `uv run lintro chk` (or native tools if lintro is unavailable and not required).
-3. Triage every finding using the table above, then re-run the same full check until it exits 0 with zero in-scope findings before commit, and verify all required gates pass (no missing required verdicts) before merge.
+3. Triage every finding using the table above, then re-run the same full check until it
+   exits 0 with zero in-scope findings before commit, and verify all required gates pass
+   (no missing required verdicts) before merge.
