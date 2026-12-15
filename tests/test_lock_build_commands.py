@@ -544,19 +544,14 @@ def test_build_cache_miss_creates_no_output_directory(
 
 @pytest.mark.parametrize("failing", ["", "--fetch", "--check", "build"])
 def test_ci_publish_and_validate_gate_on_the_lock(tmp_path: Path, failing: str) -> None:
-    """CI and publish fetch, check and build from the lock; any step fails closed."""
+    """Only the artifact release job builds tars. CI independently gates the lock."""
     import subprocess  # nosec B404 - fixed local gate script, no shell
 
     root = ENGINE.parents[1]
     publish = (root / ".github/workflows/publish-npm.yml").read_text()
-    steps = [
-        "run: uv run ai-skills-engine lock --fetch",
-        "run: uv run ai-skills-engine lock --check",
-        "run: uv run ai-skills-engine build",
-    ]
-    positions = [publish.index(step) for step in steps]
-    assert_that(positions).is_sorted()
-    assert_that(publish).does_not_contain("--fetch-vendors", "--write-digests")
+    assert_that(publish).contains("lock --check --inputs-only").does_not_contain(
+        "ai-skills-engine build", "--fetch-vendors", "--write-digests"
+    )
     jobs = yaml.safe_load((root / ".github/workflows/ci.yml").read_text())["jobs"]
     gate = jobs["lock-build"]["with"]
     assert_that(gate["script"]).is_equal_to("scripts/ci/lock_build_gate.sh")
