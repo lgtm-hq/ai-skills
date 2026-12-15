@@ -157,7 +157,7 @@ export const cursorDropAdapter: DestinationAdapter = {
       // for this package with the bytes it installed (or already identical).
       // An edited one, or one the receipt never gave this package (a
       // user-created Cursor manifest found on upgrade), is kept as it is.
-      if (!(await replaceableManifest(input, path, sha256(manifest)))) {
+      if (!(await replaceableManifest(input, path))) {
         manifestNotes.push(
           `kept ${path}: not recorded as this package's with its current bytes (left unclaimed)`,
         );
@@ -221,19 +221,17 @@ export const cursorDropAdapter: DestinationAdapter = {
  * manifest the receipt does not give this package is never claimed, even
  * when its bytes already match (a user's own copy stays theirs and survives
  * uninstall). Without any receipt (a legacy lock) only the Claude-compatible
- * manifest the lock always owned is rewritten.
+ * manifest the lock always owned is rewritten, whatever the other one holds.
  */
-async function replaceableManifest(
-  input: PlanInput,
-  path: string,
-  generated: string,
-): Promise<boolean> {
+async function replaceableManifest(input: PlanInput, path: string): Promise<boolean> {
   if (!(await existsNoFollow(input.fs, path))) {
     return true;
   }
   const current = await ownedPathHash(input.fs, path);
   if (input.options?.ownedHashes === undefined) {
-    return path.endsWith(`${sep}${PLUGIN_MANIFEST}`) || current === generated;
+    // A legacy lock only ever owned the Claude-compatible manifest; matching
+    // bytes never make a Cursor manifest the gateway's.
+    return path.endsWith(`${sep}${PLUGIN_MANIFEST}`);
   }
   return ownRecordedHash(input, path) === current;
 }

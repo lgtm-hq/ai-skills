@@ -59,16 +59,25 @@ export function cursorPluginsRoot(environment: {
 /**
  * Keep only gateway-owned plugin-tree paths so untracked dest files stay
  * out of the lock (and therefore out of hash-verified remove).
+ *
+ * A manifest is owned only when the gateway created it: `created` names the
+ * manifests this delivery wrote. By default that is the Claude-compatible
+ * manifest every drop has always written; a Cursor manifest found on disk
+ * (possibly the user's) is never owned because of its path alone.
  */
 export function ownedPluginTreeFiles(
   files: Record<string, string>,
   skillNames: string[],
+  created: Iterable<string> = [PLUGIN_MANIFEST],
 ): Record<string, string> {
   const names = new Set(skillNames);
+  const manifests = new Set(created);
   const owned: Record<string, string> = {};
   for (const [relative, digest] of Object.entries(files)) {
     if ((PLUGIN_MANIFESTS as readonly string[]).includes(relative)) {
-      owned[relative] = digest;
+      if (manifests.has(relative)) {
+        owned[relative] = digest;
+      }
       continue;
     }
     const match = /^skills\/([^/]+)\//.exec(relative);

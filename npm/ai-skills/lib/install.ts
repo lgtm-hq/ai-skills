@@ -1471,7 +1471,12 @@ function createLockEntries(
     if (projector === PROJECTOR_NATIVE && pluginsRoot) {
       // Ownership comes from the plan, before anything is applied.
       agents[agent] = {
-        files: ownedPluginTreeFiles(owned[agent]?.files ?? {}, options.skills),
+        files: ownedPluginTreeFiles(
+          owned[agent]?.files ?? {},
+          options.skills,
+          // The plan's own writes: exactly the manifests this delivery created.
+          Object.keys(owned[agent]?.files ?? {}),
+        ),
         projector,
         root: owned[agent]?.root ?? join(pluginsRoot, pluginId),
       };

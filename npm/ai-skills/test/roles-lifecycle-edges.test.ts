@@ -4,16 +4,17 @@
  * rollback functions.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { parse } from "yaml";
 
+import { ownedPluginTreeFiles } from "../lib/adapters/cursor/drop.ts";
 import { envelopeRoot } from "../lib/adapters/envelope.ts";
 import { nodeReadOnlyFs } from "../lib/adapters/fs.ts";
 import { ADAPTERS } from "../lib/adapters/index.ts";
 import type { ReadOnlyFs } from "../lib/adapters/types.ts";
 import { updateSkills } from "../lib/gateway-commands.ts";
-import { readReceipt, scopeStateDir } from "../lib/journal/receipts.ts";
+import { readReceipt, receiptView, scopeStateDir } from "../lib/journal/receipts.ts";
 import { rollbackGeneration } from "../lib/journal/rollback.ts";
 import { readExcludeBlock } from "../lib/modes/git-exclude.ts";
 import { findMarkerBlock } from "../lib/modes/marker-block.ts";
@@ -173,17 +174,71 @@ describe("a case-only rename retires the old spelling only when it is another fi
         const plan = await adapter.plan(input("guide", caseView(sensitive), owned));
         const removals = plan.ops.flatMap((op) => (op.kind === "remove-owned" ? [op.path] : []));
         const writes = plan.ops.flatMap((op) => (op.kind === "write-file" ? [op.path] : []));
-        if (sensitive) {
-          // Two files: the new spelling is written and the owned old one retires.
-          expect(removals).toEqual([join(rules, "Guide.mdc")]);
-          expect(writes).toEqual([join(rules, "guide.mdc")]);
-        } else {
-          // One file: the replacement is never deleted.
-          expect(removals).toEqual([]);
-        }
+        // Two files (case-sensitive): the new spelling is written and the
+        // owned old one retires. One file (case-insensitive): the owned entry
+        // is replaced in place, removed before the new spelling is written, so
+        // the replacement itself is never deleted.
+        expect(removals).toEqual([join(rules, "Guide.mdc")]);
+        expect(writes).toEqual([join(rules, "guide.mdc")]);
+        const order = plan.ops.flatMap((op) => (op.kind === "host-exec" ? [] : [op.kind]));
+        expect(order.indexOf("remove-owned")).toBeLessThan(order.indexOf("write-file"));
+        expect(sensitive || removals.length === 1).toBe(true);
       });
     });
   }
+});
+
+describe("another spelling of a destination already on disk is the same destination", () => {
+  test("someone else's Guide.mdc collides with guide.mdc on a case-sensitive volume", async () => {
+    await withWorld({}, async (world) => {
+      const rules = join(world.home, ".cursor/rules");
+      await mkdir(rules, { recursive: true });
+      await writeFile(join(rules, "Guide.mdc"), "someone else's rule\n");
+      const sensitiveView: ReadOnlyFs = {
+        ...nodeReadOnlyFs,
+        lstat: (path) =>
+          basename(path) === "guide.mdc"
+            ? Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))
+            : nodeReadOnlyFs.lstat(path),
+      };
+      const plan = ADAPTERS.forHost("cursor", "user-explode")!.plan({
+        env: { cwd: world.repo, home: world.home },
+        fs: sensitiveView,
+        host: "cursor",
+        kept: {
+          description: "",
+          items: [{ ...RULE, name: "guide" }],
+          pluginId: PLUGIN,
+          skills: [],
+          version: "1",
+        },
+        mode: "user-explode",
+        options: { ownedHashes: {}, ownerOf: {} },
+        owned: [],
+        role: "instruction",
+        scope: "user",
+      });
+      await expect(plan).rejects.toThrow(
+        `Destination collision with local or unowned content: ${join(rules, "Guide.mdc")}`,
+      );
+    });
+  });
+
+  test("a case-only rename on the real volume leaves one rule under the new name", async () => {
+    await withWorld({}, async (world) => {
+      const rules = join(world.repo, ".cursor/rules");
+      await installWith(world, { agents: ["cursor"], items: [{ ...RULE, name: "Guide" }] });
+      // A capability keeps its recorded destination, so the new spelling
+      // arrives as a new capability replacing the retired one.
+      await installWith(world, {
+        agents: ["cursor"],
+        items: [{ ...RULE, id: "guide", name: "guide" }],
+      });
+      expect((await readdir(rules)).sort()).toEqual(["guide.mdc"]);
+      await removeFrom(world);
+      expect(await readdir(rules).catch(() => [])).toEqual([]);
+    });
+  });
 });
 
 describe("organization policy and role-only installs", () => {
@@ -242,6 +297,38 @@ describe("an allowed instruction-only package refreshes under the same policy", 
       });
     });
   }
+});
+
+describe("a refresh is checked against every role the package keeps", () => {
+  test("a now-forbidden installed role blocks the refresh", async () => {
+    await withWorld({}, async (world) => {
+      const systemPath = join(world.root, "policy.yaml");
+      const policy = (roles: string) =>
+        writeFile(systemPath, `apiVersion: ai-skills.dev/policy/v1\nroles: {allow: [${roles}]}\n`);
+      await policy("skill, instruction");
+      await installWith(world, { agents: ["cursor"], items: [RULE], policy: "system" });
+      await policy("skill");
+      await ageReceipt(world);
+      const update = updateSkills(
+        { agents: [], global: false, project: true, skills: [], yes: true },
+        {
+          lockEnvironment: env(world),
+          policyInputs: {
+            cwd: world.repo,
+            env: {},
+            home: world.home,
+            profilePath: world.profile,
+            systemPath,
+          },
+          sourceRoot: null,
+          sourceSkills: world.sources,
+          warn: () => {},
+        },
+      );
+      await expect(update).rejects.toThrow("policy-blocked: role instruction");
+      expect(await readOrNull(join(world.repo, ".cursor/rules/conventions.mdc"))).not.toBeNull();
+    });
+  });
 });
 
 describe("Cursor plugin manifests are replaced only while they are ours", () => {
@@ -314,6 +401,71 @@ describe("an identical manifest the receipt never recorded stays the user's", ()
       );
       await removeUser(world);
       expect(await readOrNull(manifest)).toBe(bytes);
+    });
+  });
+});
+
+describe("a legacy lock never makes an identical Cursor manifest the gateway's", () => {
+  test("v2 lock migration, reinstall and uninstall leave the user's copy", async () => {
+    await withWorld({}, async (world) => {
+      await writeCatalog(world);
+      const native = { agents: ["cursor"], mode: "native-plugin" as const, scope: "user" as const };
+      await installWith(world, { ...native });
+      const pluginDir = join(world.home, ".cursor/plugins/local", PLUGIN);
+      const manifest = join(pluginDir, ".cursor-plugin/plugin.json");
+      // The user's own copy of the Claude manifest, as on base 90200d2c, which
+      // wrote only `.claude-plugin/plugin.json` and kept a v2 lock.
+      await writeFile(manifest, (await readOrNull(join(pluginDir, ".claude-plugin/plugin.json")))!);
+      const { dir } = await scopeStateDir("global", env(world));
+      const receipt = (await readReceipt("global", env(world)))!;
+      const lock = receiptView(receipt);
+      delete lock.plugins[PLUGIN]!.agents.cursor!.files[".cursor-plugin/plugin.json"];
+      await writeFile(join(world.home, ".ai-skills/lock.json"), JSON.stringify(lock));
+      await rm(join(dir, "receipt.json"));
+      expect(await readReceipt("global", env(world))).toBeNull();
+
+      await installWith(world, { ...native, items: [RULE], skills: ["zeta-alpha", "zeta-beta"] });
+      const after = (await readReceipt("global", env(world)))!;
+      expect(after.paths[manifest]).toBeUndefined();
+      expect(Object.keys(after.plugins[PLUGIN]!.agents.cursor!.files)).not.toContain(
+        ".cursor-plugin/plugin.json",
+      );
+      await removeUser(world);
+      expect(await readOrNull(manifest)).not.toBeNull();
+    });
+  });
+
+  test("ownedPluginTreeFiles owns only the manifests a delivery created", () => {
+    const files = {
+      ".claude-plugin/plugin.json": "a",
+      ".cursor-plugin/plugin.json": "b",
+      "skills/lint/SKILL.md": "c",
+    };
+    expect(ownedPluginTreeFiles(files, ["lint"])).toEqual({
+      ".claude-plugin/plugin.json": "a",
+      "skills/lint/SKILL.md": "c",
+    });
+    expect(
+      ownedPluginTreeFiles(
+        files,
+        ["lint"],
+        [".claude-plugin/plugin.json", ".cursor-plugin/plugin.json"],
+      ),
+    ).toEqual(files);
+  });
+});
+
+describe("an unreadable shared file stops an update instead of dropping ownership", () => {
+  test("invalid UTF-8 around an intact block fails the update, then removal still works", async () => {
+    await withWorld({}, async (world) => {
+      await installWith(world, { agents: ["codex"], items: [RULE], skills: [] });
+      const agents = join(world.repo, "AGENTS.md");
+      const original = await readFile(agents);
+      await writeFile(agents, Buffer.concat([original, Buffer.from([0xff])]));
+      await expect(updateIn(world)).rejects.toThrow("not valid UTF-8");
+      await writeFile(agents, original);
+      expect(await removeFrom(world)).toEqual(["plugin"]);
+      expect(await readOrNull(agents)).toBeNull();
     });
   });
 });

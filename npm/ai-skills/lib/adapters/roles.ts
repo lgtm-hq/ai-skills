@@ -438,6 +438,23 @@ export function roleSharedFiles(host: HostId, mode: Mode, base: string): string[
   return [...files].sort();
 }
 
+/**
+ * Directories each projected role's entries occupy inside a host's native
+ * plugin tree at `pluginDir` (supported native cells only).
+ */
+export function nativeRoleEntryRoles(
+  host: HostId,
+  scope: Scope,
+  pluginDir: string,
+): Array<{ role: ProjectedRole; dir: string }> {
+  return PROJECTED_ROLES.flatMap((role) => {
+    const cell = roleCell(hostRoles(host), role, "native-plugin", scope);
+    return cell.state === "supported" && cell.target?.kind === "directory"
+      ? [{ dir: join(pluginDir, cell.target.dir), role }]
+      : [];
+  });
+}
+
 /** Items of one role in the kept set. */
 export function keptItemsOf(input: PlanInput, role: string): KeptItem[] {
   return (input.kept.items ?? []).filter((item) => item.role === role);

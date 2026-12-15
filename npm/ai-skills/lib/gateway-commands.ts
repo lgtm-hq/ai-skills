@@ -33,7 +33,12 @@ import {
 import { resolveScope } from "./options.ts";
 import { getPackageVersion } from "./package-version.ts";
 import { nativeRoute } from "./adapters/hosts.ts";
-import { recordedFileRoles, roleEntryDirs, roleSharedFiles } from "./adapters/roles.ts";
+import {
+  nativeRoleEntryRoles,
+  recordedFileRoles,
+  roleEntryDirs,
+  roleSharedFiles,
+} from "./adapters/roles.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
 import { cliUninstallOp } from "./adapters/shared/native-cli.ts";
@@ -219,11 +224,15 @@ export async function updateSkills(
       const catalogSkills: Record<string, string[]> = {};
       for (const pluginId of updated) {
         const entry = selected[pluginId]!;
-        // The refresh delivers this skill list and no role inventory: origin
-        // and lineage always apply, the skill role only when skills remain.
+        // The refresh delivers this skill list and keeps the package's
+        // installed role entries: origin and lineage always apply, and every
+        // role the package will still deliver afterwards must be allowed now.
         const skills = await currentPluginSkills(pluginId, entry);
         catalogSkills[pluginId] = skills;
-        checkCatalogPackage(policy, sourceRepo(entry, vendors), skills.length > 0 ? ["skill"] : []);
+        checkCatalogPackage(policy, sourceRepo(entry, vendors), [
+          ...(skills.length > 0 ? ["skill"] : []),
+          ...retainedRoles(pluginId, entry, session.receipt, scope, environment),
+        ]);
         for (const agent of Object.keys(entry.agents)) {
           const locked = agentProjector(entry, agent);
           const deliveryScope = scopeFromState(scope);
@@ -1375,12 +1384,57 @@ async function liveRoleHosts(
 }
 
 /**
+ * Role types a package keeps through a refresh: the projected roles its
+ * receipt records entries or marker blocks for, on its file-mode hosts and
+ * inside its native plugin trees.
+ */
+function retainedRoles(
+  pluginId: string,
+  entry: import("./lockfile.ts").PluginLockEntry,
+  receipt: Receipt | null,
+  scope: "global" | "project",
+  environment: { cwd?: string; home?: string },
+): string[] {
+  if (!receipt) {
+    return [];
+  }
+  const roles = new Set<string>();
+  const mode = fileModeFor(scopeFromState(scope));
+  const base = resolve(
+    scope === "project" ? (environment.cwd ?? process.cwd()) : (environment.home ?? homedir()),
+  );
+  for (const [host, install] of Object.entries(entry.agents)) {
+    if (agentProjector(entry, host) === PROJECTOR_EXPLODE) {
+      for (const role of recordedFileRoles(host, mode, base, pluginId, receipt)) {
+        roles.add(role);
+      }
+      continue;
+    }
+    for (const role of nativeRoleEntryRoles(host, scopeFromState(scope), install.root)) {
+      if (
+        Object.entries(receipt.paths).some(
+          ([path, owned]) => owned.owner === pluginId && dirname(path) === role.dir,
+        )
+      ) {
+        roles.add(role.role);
+      }
+    }
+  }
+  return [...roles].sort();
+}
+
+/**
  * Whether `path` holds the managed block for `key`. A file with unbalanced
  * or repeated markers counts as holding it, so a damaged file never makes a
  * package look removed.
+ *
+ * @throws {Error} When the file exists but cannot be read or is not UTF-8.
  */
 async function hasMarkerBlock(path: string, key: string): Promise<boolean> {
-  const read = await readShared(nodeReadOnlyFs, path, "utf8").catch(() => null);
+  // A missing file reads as null; an unreadable or undecodable one throws
+  // and stops the update before anything commits, rather than reading as
+  // "removed" and dropping the package's ownership of a live block.
+  const read = await readShared(nodeReadOnlyFs, path, "utf8");
   if (read === null) {
     return false;
   }
@@ -1427,7 +1481,12 @@ async function rematerializePluginFiles(
     if (projector === PROJECTOR_NATIVE && nativeRoute(agent)?.kind === "tree") {
       agents[agent] = {
         ...install,
-        files: ownedPluginTreeFiles(owned[agent]?.files ?? {}, skillNames),
+        files: ownedPluginTreeFiles(
+          owned[agent]?.files ?? {},
+          skillNames,
+          // The plan's own writes: exactly the manifests this refresh created.
+          Object.keys(owned[agent]?.files ?? {}),
+        ),
         root: owned[agent]?.root ?? install.root,
       };
       continue;

@@ -209,12 +209,39 @@ export async function planProjectedFiles(
     assertInside(root, dest);
     kept.add(dest);
     const sourceTree = rendered ? false : (await input.fs.lstat(item.source)).isDirectory();
-    const exists = await existsNoFollow(input.fs, dest);
+    let exists = await existsNoFollow(input.fs, dest);
     // A converted entry is owned by the receipt path it was written to, and
     // only when the receipt gives that path to this package.
-    const ownsDest =
+    let ownsDest =
       owned.has(name) || (rendered !== null && ownRecordedHash(input, dest) !== undefined);
-    if (!exists) {
+    // Existing entries under another spelling of this name (`Guide.mdc` for
+    // `guide.mdc`) are the same destination, on any volume.
+    let target = dest;
+    let replacesVariant = false;
+    const variant = await foldedVariant(input.fs, root, entry);
+    if (variant !== null && !(exists && ownsDest)) {
+      const installed = ownRecordedHash(input, variant);
+      const sameFile = !(await distinctFiles(input.fs, variant, dest));
+      if (installed !== undefined && sameFile) {
+        // This package's own entry, the very file under its old spelling
+        // (a case-insensitive volume): it is replaced in place while intact.
+        if ((await ownedPathHash(input.fs, variant)) !== installed) {
+          throw new Error(`Refusing to replace ${variant}: it changed since it was installed`);
+        }
+        ops.push({ expectHash: installed, kind: "remove-owned", path: variant });
+        replacesVariant = true;
+        exists = false;
+      } else if (installed === undefined) {
+        // Someone else's entry under another spelling: the collision rules
+        // apply to it exactly as to the destination itself.
+        target = variant;
+        exists = true;
+        ownsDest = false;
+      }
+      // This package's entry as a distinct file (a case-sensitive volume) is
+      // a rename: the new spelling is written and the old one retires below.
+    }
+    if (!exists && !replacesVariant) {
       // A destination the receipt records but that is gone was deleted by the
       // user, not never installed: recreating it would undo that deletion.
       const recorded = Object.keys(input.options?.ownedHashes ?? {}).filter(
@@ -234,8 +261,8 @@ export async function planProjectedFiles(
         const wanted = rendered
           ? sha256(rendered.content)
           : await ownedPathHash(input.fs, item.source);
-        if ((await ownedPathHash(input.fs, dest)) === wanted) {
-          notes.push(`skipped identical ${dest} (not claiming ${item.id} on ${input.host})`);
+        if ((await ownedPathHash(input.fs, target)) === wanted) {
+          notes.push(`skipped identical ${target} (not claiming ${item.id} on ${input.host})`);
           // The host still delivers these bytes: their semantic loss is reported.
           if (rendered?.record) {
             records.push(rendered.record);
@@ -243,16 +270,16 @@ export async function planProjectedFiles(
           continue;
         }
         if (rule?.action === "keep" || rule?.action === "skip") {
-          notes.push(`${rule.action} ${dest}: overrides.collisions answer for ${item.id}`);
+          notes.push(`${rule.action} ${target}: overrides.collisions answer for ${item.id}`);
           continue;
         }
         // A tracked destination is the repository's, not a collision to answer.
-        const tracked = repo ? trackedAtOrUnder(repo, dest) : [];
+        const tracked = repo ? trackedAtOrUnder(repo, target) : [];
         if (tracked.length > 0) {
           blocked.push(...tracked);
           continue;
         }
-        unresolved.push(dest);
+        unresolved.push(target);
         continue;
       }
       const modified = await modifiedOwnedContent(input, dest);
@@ -349,6 +376,27 @@ async function retiredEntryOps(
     ops.push({ expectHash: installed, kind: "remove-owned", path });
   }
   return ops;
+}
+
+/**
+ * An existing entry of `root` whose name folds to `entry` but is spelled
+ * differently, or null. A missing directory has none.
+ */
+async function foldedVariant(fs: ReadOnlyFs, root: string, entry: string): Promise<string | null> {
+  let names: string[];
+  try {
+    names = (await fs.readdir(root)).map((item) => item.name);
+  } catch (error) {
+    if (nullIfAbsent(error) === null) {
+      return null;
+    }
+    throw error;
+  }
+  if (names.includes(entry)) {
+    return null;
+  }
+  const match = names.sort().find((name) => foldName(name) === foldName(entry));
+  return match === undefined ? null : join(root, match);
 }
 
 /**
