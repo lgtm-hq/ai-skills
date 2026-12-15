@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   batchesFromCart,
@@ -397,6 +400,58 @@ describe("completeInteractively", () => {
       dependencies,
     );
     expect(result.installBatches[0]?.skills).toEqual(reviewSkills);
+  });
+
+  test("rejects a named baked vendor bundle missing SKILL.md before agent prompts unless unmanaged", async () => {
+    const bakedRoot = mkdtempSync(join(tmpdir(), "ai-skills-baked-missing-"));
+    const previous = process.env.AI_SKILLS_PLUGINS_BAKED;
+    try {
+      mkdirSync(join(bakedRoot, ".claude-plugin"), { recursive: true });
+      mkdirSync(join(bakedRoot, "broken-baked", "skills", "broken-skill"), { recursive: true });
+      writeFileSync(
+        join(bakedRoot, ".claude-plugin", "marketplace.json"),
+        JSON.stringify({
+          plugins: [{ name: "broken-baked", version: "1.0.0", description: "Broken baked bundle" }],
+        }),
+      );
+      writeFileSync(
+        join(bakedRoot, "BAKE.json"),
+        JSON.stringify({
+          vendors: [
+            {
+              id: "anthropics",
+              repo: "anthropics/skills",
+              sha: "0000000",
+              plugins: [{ id: "broken-baked" }],
+            },
+          ],
+        }),
+      );
+      process.env.AI_SKILLS_PLUGINS_BAKED = bakedRoot;
+
+      await expect(
+        completeInteractively(
+          { ...blankOptions, bundle: "broken-baked" },
+          scriptedUi([]),
+          offlineDependencies,
+        ),
+      ).rejects.toThrow('No local artifact for "broken-baked"');
+
+      const result = await completeInteractively(
+        { ...blankOptions, bundle: "broken-baked", unmanaged: true },
+        scriptedUi([["cursor"], "global", false]),
+        offlineDependencies,
+      );
+      expect(result.installBatches[0]?.pluginId).toBe("broken-baked");
+      expect(result.installBatches[0]?.skills).toEqual(["broken-skill"]);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.AI_SKILLS_PLUGINS_BAKED;
+      } else {
+        process.env.AI_SKILLS_PLUGINS_BAKED = previous;
+      }
+      rmSync(bakedRoot, { recursive: true, force: true });
+    }
   });
 
   test("honors CLI vendor plugin without opening the checklist", async () => {

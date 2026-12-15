@@ -127,9 +127,15 @@ export async function completeInteractively(
   if (options.vendor || options.bundle || options.skills.length > 0) {
     const installBatches = await batchesFromCliOptions(options);
     if (!options.unmanaged) {
-      const missing = installBatches.find(
-        (batch) => !batch.vendor && !hasBundleSource(sourceRoot, batch.skills),
-      );
+      const bakedRoots = installBatches.some((batch) => batch.vendor)
+        ? new Map(
+            (await loadBakedPlugins()).plugins.map((plugin) => [plugin.id, plugin.pluginRoot]),
+          )
+        : null;
+      const missing = installBatches.find((batch) => {
+        const root = batch.vendor ? (bakedRoots?.get(batch.pluginId) ?? null) : sourceRoot;
+        return !hasBundleSource(root, batch.skills);
+      });
       if (missing) {
         throw new Error(unmanagedRequiredMessage(missing.pluginId));
       }
