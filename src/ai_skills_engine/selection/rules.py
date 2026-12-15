@@ -111,7 +111,11 @@ def select(
         key: (State.EXCLUDED, reason) for key, reason in excluded.items()
     }
     for identity in capability_ids:
-        if policy and policy.roles is not None and identity.role not in policy.roles:
+        if (
+            policy
+            and policy.allowed_roles is not None
+            and identity.role not in policy.allowed_roles
+        ):
             blocked[str(identity)] = (
                 State.UNSUPPORTED,
                 "role excluded by consumer policy.roles",

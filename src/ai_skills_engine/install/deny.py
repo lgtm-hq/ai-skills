@@ -2,7 +2,7 @@
 
 A deny matches an origin anywhere in any lineage chain: the first publisher,
 any intermediate re-exporter or the last hop. Later hops cannot clear an
-earlier match. Rules can come from any input (CLI, profile, and later org
+earlier match. Rules can come from any input (CLI, profile, and org
 policy); each carries its source for diagnostics.
 """
 
@@ -76,7 +76,11 @@ def lineage_origins(
 
 
 def denied(
-    chains: Sequence[Mapping[str, Any]], *, subject: str, rules: Iterable[DenyRule]
+    chains: Sequence[Mapping[str, Any]],
+    *,
+    subject: str,
+    rules: Iterable[DenyRule],
+    allows: tuple[tuple[str, tuple[str, ...]], ...] = (),
 ) -> DenyHit | None:
     """Find the first denied origin in a subject's lineage.
 
@@ -84,6 +88,7 @@ def denied(
         chains: Index ``lineage`` records.
         subject: Capability or resource ID.
         rules: Deny rules from every source.
+        allows: Every explicit allow-list must cover each hop.
 
     Returns:
         The first match in chain order, or None.
@@ -93,4 +98,12 @@ def denied(
         for rule in ordered:
             if origin_matches(origin, rule.origin):
                 return DenyHit(origin=origin, rule=rule)
+        for path, allowed in allows:
+            if not any(origin_matches(origin, item) for item in allowed):
+                return DenyHit(
+                    origin=origin,
+                    rule=DenyRule(
+                        origin=origin, source=f"outside {path} vendors.allow"
+                    ),
+                )
     return None

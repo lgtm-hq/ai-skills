@@ -1,0 +1,86 @@
+import { sha256 } from "../adapters/fs.ts";
+import type { Mode, Role } from "../adapters/types.ts";
+import type { PolicyDocument, Transport } from "./schema.ts";
+
+export interface PolicySource {
+  path: string;
+  document: PolicyDocument;
+}
+
+export interface Policy {
+  sources: string[];
+  modes: Map<string, Mode[]>;
+  modeSources: Map<string, string[]>;
+  roles?: Role[];
+  transports?: Transport[];
+  // A locator must match at least one selector in EACH list (prefixes can overlap).
+  vendorAllows: string[][];
+  vendorDenies: string[];
+  strict: boolean;
+  fingerprint: string | null;
+}
+
+function intersect<T extends string>(left: T[] | undefined, right: T[]): T[] {
+  return [...new Set(right.filter((item) => !left || left.includes(item)))].sort();
+}
+
+/** Neither source order nor an empty allow-list can erase a restriction. */
+export function mergePolicy(inputs: PolicySource[]): Policy {
+  const policy: Policy = {
+    modes: new Map(),
+    modeSources: new Map(),
+    sources: inputs.map(({ path }) => path),
+    vendorAllows: [],
+    vendorDenies: [],
+    strict: false,
+    fingerprint: null,
+  };
+  let output: string | undefined;
+  for (const { document: doc, path } of inputs) {
+    const restrict = (host: string, modes: Mode[]) => {
+      policy.modes.set(host, intersect(policy.modes.get(host), modes));
+      policy.modeSources.set(host, [...new Set([...(policy.modeSources.get(host) ?? []), path])]);
+    };
+    for (const [host, value] of Object.entries(doc.hosts ?? {})) restrict(host, value.modes);
+    for (const [host, value] of Object.entries(doc.modes ?? {})) restrict(host, [value]);
+    if (doc.roles) {
+      policy.roles = intersect(
+        policy.roles,
+        Array.isArray(doc.roles) ? doc.roles : doc.roles.allow,
+      );
+    }
+    if (doc.transports) {
+      const allowed = Array.isArray(doc.transports) ? doc.transports : doc.transports.allow;
+      policy.transports = intersect(
+        policy.transports,
+        allowed.map((kind) =>
+          kind === "offline" ? "file" : kind === "git-marketplace" ? "git" : kind,
+        ),
+      );
+    }
+    if (doc.vendors?.allow) policy.vendorAllows.push([...new Set(doc.vendors.allow)].sort());
+    policy.vendorDenies.push(...(doc.vendors?.deny ?? []), ...(doc.deny?.origins ?? []));
+    // Manifest provenance.mode controls build-time copy diagnostics. Only
+    // provenance.strict requires embedded lineage from a legacy install.
+    policy.strict ||= doc.provenance?.strict === true;
+    output = doc.repoMaterialize ?? output;
+  }
+  policy.vendorDenies = [...new Set(policy.vendorDenies)].sort();
+  if (inputs.length) {
+    // Bind effective restrictions, independent of home paths and YAML ordering.
+    policy.fingerprint =
+      "sha256:" +
+      sha256(
+        JSON.stringify({
+          modes: [...policy.modes].sort(),
+          roles: policy.roles,
+          transports: policy.transports,
+          allow: policy.vendorAllows.map((list) => JSON.stringify(list)).sort(),
+          deny: policy.vendorDenies,
+          strict: policy.strict,
+          output,
+        }),
+      );
+  }
+  return policy;
+}

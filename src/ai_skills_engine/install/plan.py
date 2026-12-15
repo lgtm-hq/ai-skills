@@ -5,6 +5,7 @@ profile entries, pins, digests, embedded metadata, closure and denies) is
 checked here, before the caller writes anything.
 """
 
+import os
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum, auto
@@ -16,7 +17,8 @@ from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.filter import FilterResult, filter_inventory
 from ai_skills_engine.install.inventory import merge_indexes
 from ai_skills_engine.install.legacy import select_packages
-from ai_skills_engine.install.profile import Profile, load_profile
+from ai_skills_engine.install.policy import load_policy
+from ai_skills_engine.install.profile import MODES, Profile, load_profile
 from ai_skills_engine.install.selectors import DenyRule, Selector, SelectorKind
 from ai_skills_engine.install.verify import (
     LOCK_FILENAME,
@@ -64,6 +66,9 @@ class Request:
     skills: tuple[str, ...] = ()
     bundle: str | None = None
     vendor: str | None = None
+    agents: tuple[str, ...] = ()
+    mode: str | None = None
+    scope: str | None = None
 
 
 @dataclass(frozen=True)
@@ -188,6 +193,28 @@ def plan(request: Request) -> Plan:
         InstallError: For any refused input.
     """
     profile = load_profile(request.profile_path)
+    policy = load_policy(
+        repo_root=request.repo_root,
+        profile_path=request.profile_path,
+        profile=profile.policy,
+        env=os.environ,
+    )
+    # This entry point reads local artifact directories only. Future transports
+    # must pass this same check before opening their source.
+    policy.require_transport("file")
+    candidates = set(MODES)
+    if request.scope:
+        candidates.discard(
+            "user-explode" if request.scope == "project" else "repo-materialize"
+        )
+    if request.mode:
+        candidates.intersection_update([request.mode])
+        if not candidates:
+            raise InstallError(
+                f"{request.mode} cannot deliver to {request.scope} scope"
+            )
+    for host in request.agents:
+        policy.require_modes(host, candidates)
     catalog = load_catalog(request.artifacts)
     if request.frozen and (request.excludes or request.denies or request.digests):
         raise InstallError(
@@ -213,18 +240,21 @@ def plan(request: Request) -> Plan:
         merge_indexes(item.index for item in verified),
         excludes=(*profile.exclude, *request.excludes),
         denies=rules,
+        policy=policy,
     )
     following = Profile(
         artifacts={**profile.artifacts, **{item.id: item.digest for item in verified}},
         exclude=tuple(sorted(set(profile.exclude) | set(request.excludes))),
         deny=tuple(sorted(set(profile.deny) | set(request.denies))),
         modes=dict(profile.modes),
+        policy=profile.policy,
     )
     current = Profile(
         artifacts=dict(profile.artifacts),
         exclude=tuple(sorted(set(profile.exclude))),
         deny=tuple(sorted(set(profile.deny))),
         modes=dict(profile.modes),
+        policy=profile.policy,
     )
     return Plan(
         packages=verified,

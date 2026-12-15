@@ -16,6 +16,7 @@ import { PACKAGE_ROOT } from "../lib/paths.ts";
 // its delivery `mode` and `scope` (project-scope explode is repo-materialize).
 // Round 2 of #581: a project-scope remove also releases the unmodified skill
 // store with its last consumer, so the store files no longer remain.
+// #582 separates cache schema 2 capability and marker facts in doctor output.
 for (const mode of ["source", "dist"]) {
   test(`legacy CLI golden parity (${mode})`, () => {
     const result = spawnSync(

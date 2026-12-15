@@ -20,7 +20,7 @@
       ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
       ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
       ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
-      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n",
+      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": {\n        \"capability\": \"explode\",\n        \"source\": \"probe\",\n        \"version\": \"n/a\"\n      },\n      \"markers\": {\n        \"names\": [],\n        \"removes\": [],\n        \"source\": \"none\",\n        \"version\": \"1\"\n      }\n    }\n  },\n  \"schemaVersion\": 2\n}\n",
       ".codex/skills/coderabbit": "symlink:<HOME>/.agents/skills/coderabbit",
       ".codex/skills/greptile": "symlink:<HOME>/.agents/skills/greptile",
       ".codex/skills/lint": "symlink:<HOME>/.agents/skills/lint",
@@ -41,7 +41,7 @@
       ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
       ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
       ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
-      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n",
+      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": {\n        \"capability\": \"explode\",\n        \"source\": \"probe\",\n        \"version\": \"n/a\"\n      },\n      \"markers\": {\n        \"names\": [],\n        \"removes\": [],\n        \"source\": \"none\",\n        \"version\": \"1\"\n      }\n    }\n  },\n  \"schemaVersion\": 2\n}\n",
       ".codex/skills/coderabbit": "symlink:<HOME>/.agents/skills/coderabbit",
       ".codex/skills/greptile": "symlink:<HOME>/.agents/skills/greptile",
       ".codex/skills/lint": "symlink:<HOME>/.agents/skills/lint",
@@ -51,7 +51,7 @@
   },
   {
     "args": ["doctor", "-y", "--project", "-a", "codex"],
-    "stdout": "host\tcodex\texplode\tprobe\tn/a\nplugin\treview\tcodex\texplode\t\n",
+    "stdout": "host\tcodex\tcapability=repo-materialize\tsource=probe\tversion=n/a\tmarkers=none\tmarker-source=none\teffective=repo-materialize\tscope=project\tpolicy=none\nplugin\treview\tcodex\texplode\t\n",
     "stderr": "note: --project is deprecated; use --scope project\n",
     "status": 0,
     "calls": [],
@@ -62,7 +62,7 @@
       ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
       ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
       ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
-      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n",
+      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": {\n        \"capability\": \"explode\",\n        \"source\": \"probe\",\n        \"version\": \"n/a\"\n      },\n      \"markers\": {\n        \"names\": [],\n        \"removes\": [],\n        \"source\": \"none\",\n        \"version\": \"1\"\n      }\n    }\n  },\n  \"schemaVersion\": 2\n}\n",
       ".codex/skills/coderabbit": "symlink:<HOME>/.agents/skills/coderabbit",
       ".codex/skills/greptile": "symlink:<HOME>/.agents/skills/greptile",
       ".codex/skills/lint": "symlink:<HOME>/.agents/skills/lint",
@@ -83,7 +83,7 @@
       ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
       ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
       ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
-      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n",
+      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": {\n        \"capability\": \"explode\",\n        \"source\": \"probe\",\n        \"version\": \"n/a\"\n      },\n      \"markers\": {\n        \"names\": [],\n        \"removes\": [],\n        \"source\": \"none\",\n        \"version\": \"1\"\n      }\n    }\n  },\n  \"schemaVersion\": 2\n}\n",
       ".codex/skills/coderabbit": "symlink:<HOME>/.agents/skills/coderabbit",
       ".codex/skills/greptile": "symlink:<HOME>/.agents/skills/greptile",
       ".codex/skills/lint": "symlink:<HOME>/.agents/skills/lint",
@@ -99,7 +99,7 @@
     "calls": [],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n"
+      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": {\n        \"capability\": \"explode\",\n        \"source\": \"probe\",\n        \"version\": \"n/a\"\n      },\n      \"markers\": {\n        \"names\": [],\n        \"removes\": [],\n        \"source\": \"none\",\n        \"version\": \"1\"\n      }\n    }\n  },\n  \"schemaVersion\": 2\n}\n"
     }
   },
   {
@@ -110,7 +110,7 @@
     "calls": [],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n"
+      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": {\n        \"capability\": \"explode\",\n        \"source\": \"probe\",\n        \"version\": \"n/a\"\n      },\n      \"markers\": {\n        \"names\": [],\n        \"removes\": [],\n        \"source\": \"none\",\n        \"version\": \"1\"\n      }\n    }\n  },\n  \"schemaVersion\": 2\n}\n"
     }
   },
   {
@@ -145,7 +145,7 @@
     ],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n",
+      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": {\n        \"capability\": \"explode\",\n        \"source\": \"probe\",\n        \"version\": \"n/a\"\n      },\n      \"markers\": {\n        \"names\": [],\n        \"removes\": [],\n        \"source\": \"none\",\n        \"version\": \"1\"\n      }\n    }\n  },\n  \"schemaVersion\": 2\n}\n",
       ".codex/skills/coderabbit/SKILL.md": "# coderabbit\nfixture upstream output\n",
       ".codex/skills/greptile/SKILL.md": "# greptile\nfixture upstream output\n",
       ".codex/skills/lint/SKILL.md": "# lint\nfixture upstream output\n",
@@ -161,7 +161,7 @@
     "calls": [],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n",
+      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": {\n        \"capability\": \"explode\",\n        \"source\": \"probe\",\n        \"version\": \"n/a\"\n      },\n      \"markers\": {\n        \"names\": [],\n        \"removes\": [],\n        \"source\": \"none\",\n        \"version\": \"1\"\n      }\n    }\n  },\n  \"schemaVersion\": 2\n}\n",
       ".codex/skills/coderabbit/SKILL.md": "# coderabbit\nfixture upstream output\n",
       ".codex/skills/greptile/SKILL.md": "# greptile\nfixture upstream output\n",
       ".codex/skills/lint/SKILL.md": "# lint\nfixture upstream output\n",
@@ -177,7 +177,7 @@
     "calls": [],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n",
+      ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": {\n        \"capability\": \"explode\",\n        \"source\": \"probe\",\n        \"version\": \"n/a\"\n      },\n      \"markers\": {\n        \"names\": [],\n        \"removes\": [],\n        \"source\": \"none\",\n        \"version\": \"1\"\n      }\n    }\n  },\n  \"schemaVersion\": 2\n}\n",
       ".codex/skills/coderabbit/SKILL.md": "# coderabbit\nfixture upstream output\n",
       ".codex/skills/greptile/SKILL.md": "# greptile\nfixture upstream output\n",
       ".codex/skills/lint/SKILL.md": "# lint\nfixture upstream output\n",

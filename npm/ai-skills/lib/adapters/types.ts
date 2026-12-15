@@ -414,8 +414,18 @@ export type NativeRoute =
       versionBinary: string;
     };
 
+/** Separately sourced host restrictions. */
+export interface PolicyMarkers {
+  names: string[];
+  removes: Mode[];
+  source: string;
+  version: string;
+}
+
 /** The adapter contract. */
 export interface DestinationAdapter {
+  /** Independent observations can veto delivery but never grant it. */
+  detectPolicyMarkers?(env: Record<string, string | undefined>): PolicyMarkers;
   readonly id: AdapterId;
   readonly hosts: readonly HostId[];
   /** Delivery modes this adapter plans; `support()` decides each cell. */

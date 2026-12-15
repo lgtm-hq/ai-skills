@@ -175,7 +175,7 @@ describe("ensureHostCapability", () => {
         version: "9.9.9",
       });
       const cached = JSON.parse(await readFile(doctorCachePath(home), "utf8"));
-      expect(cached.hosts["claude-code"].capability).toBe("native");
+      expect(cached.hosts["claude-code"].capability.capability).toBe("native");
       calls.length = 0;
       const second = await ensureHostCapability("claude-code", {
         exec,
@@ -244,7 +244,7 @@ describe("ensureHostCapability", () => {
         version: "0.1",
       });
       const cache = await readDoctorCache({ home });
-      expect(cache.hosts["claude-code"]!.source).toBe("prompt");
+      expect(cache.hosts["claude-code"]!.capability.source).toBe("prompt");
     } finally {
       await rm(home, { force: true, recursive: true });
     }
@@ -466,7 +466,7 @@ describe("runDoctor", () => {
           log: (line) => lines.push(line),
         },
       );
-      expect(lines.some((line) => line.startsWith("host\tcursor\texplode"))).toBe(true);
+      expect(lines.some((line) => line.startsWith("host\tcursor\tcapability="))).toBe(true);
       expect(lines).toContain("plugin\treview\tcursor\texplode\tMISSING");
       expect(
         lines.some((line) => line.startsWith("orphan\tcursor\t") && line.endsWith("orphan-skill")),
@@ -1156,9 +1156,11 @@ describe("runDoctor", () => {
         },
       );
       expect(result.migrated).toEqual(["jira"]);
-      expect(lines.some((line) => line.startsWith("host\tclaude-code\tambiguous\terror"))).toBe(
-        true,
-      );
+      expect(
+        lines.some((line) =>
+          line.startsWith("host\tclaude-code\tcapability=ambiguous\tsource=error"),
+        ),
+      ).toBe(true);
       await expect(access(explodeFile)).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -1863,4 +1865,68 @@ describe("runDoctor", () => {
       await rm(home, { force: true, recursive: true });
     }
   });
+});
+
+test("schema 1 re-probes the same version and markers refresh independently", async () => {
+  const home = await mkdtemp(join(tmpdir(), "ai-skills-policy-doctor-"));
+  try {
+    await mkdir(join(home, ".cursor/plugins/local"), { recursive: true });
+    const systemPath = join(home, "policy.yaml");
+    await writeFile(
+      systemPath,
+      "apiVersion: ai-skills.dev/policy/v1\nhosts: {cursor: {modes: [repo-materialize, native-plugin]}}",
+    );
+    await writeDoctorCache(
+      {
+        schemaVersion: 1,
+        hosts: {
+          cursor: { capability: "explode", source: "prompt", version: "project:present:1" },
+        },
+      },
+      { home },
+    );
+    const lines: string[] = [];
+    const env = { AI_SKILLS_CURSOR_ALLOW_LOCAL_PLUGIN_IMPORTS: "false" };
+    const report = () =>
+      runDoctor(
+        {
+          agents: ["cursor"],
+          global: false,
+          migrate: null,
+          project: true,
+          repair: false,
+          yes: true,
+        },
+        {
+          exec: async () => ({ status: 0, stderr: "", stdout: "1" }),
+          lockEnvironment: { home, cwd: home },
+          policyInputs: { env, systemPath },
+          log: (line) => lines.push(line),
+        },
+      );
+    await report();
+    const cache = await readDoctorCache({ home });
+    expect(cache.schemaVersion).toBe(2);
+    expect(cache.hosts.cursor?.capability).toMatchObject({
+      capability: "native",
+      source: "probe",
+      version: "project:present:1",
+    });
+    expect(cache.hosts.cursor?.markers).toMatchObject({
+      names: ["local-plugin-import-disabled"],
+      source: "AI_SKILLS_CURSOR_ALLOW_LOCAL_PLUGIN_IMPORTS",
+      version: "1",
+    });
+    expect(lines[0]).toContain("capability=native-plugin");
+    expect(lines[0]).toContain("markers=local-plugin-import-disabled");
+    expect(lines[0]).toContain("effective=repo-materialize");
+    expect(lines[0]).toContain(`policy=${systemPath}`);
+    env.AI_SKILLS_CURSOR_ALLOW_LOCAL_PLUGIN_IMPORTS = "true";
+    lines.length = 0;
+    await report();
+    expect(lines[0]).toContain("markers=none");
+    expect((await readDoctorCache({ home })).hosts.cursor?.markers.removes).toEqual([]);
+  } finally {
+    await rm(home, { force: true, recursive: true });
+  }
 });

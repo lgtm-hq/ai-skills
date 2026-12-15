@@ -1475,12 +1475,15 @@ describe("native projectors", () => {
         {
           hosts: {
             cursor: {
-              capability: "explode" as const,
-              source: "probe" as const,
-              version: "project:present:nocli",
+              capability: {
+                capability: "explode",
+                source: "probe",
+                version: "project:present:nocli",
+              },
+              markers: { names: [], removes: [], source: "unobserved", version: "1" },
             },
           },
-          schemaVersion: 1,
+          schemaVersion: 2,
         },
         { home: cwd },
       );

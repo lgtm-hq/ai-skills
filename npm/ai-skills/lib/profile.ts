@@ -3,8 +3,8 @@
  *
  * The profile (`~/.config/ai-skills/selection.yaml`, or under an absolute
  * `$XDG_CONFIG_HOME`) belongs to the engine: pins, excludes and denies are
- * written by `src/ai_skills_engine/install/profile.py`. The gateway reads and
- * writes only its `modes:` mapping (host ID to delivery mode) and keeps every
+ * written by `src/ai_skills_engine/install/profile.py`. The gateway reads policy
+ * and writes only the `modes:` mapping (host ID to delivery mode), keeping every
  * other key exactly as parsed.
  */
 import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
@@ -14,7 +14,43 @@ import { parseDocument } from "yaml";
 import { isKnownHost } from "./adapters/hosts.ts";
 import type { Mode } from "./adapters/types.ts";
 import { isCode, writeDurable } from "./journal/durable.ts";
+import { parsePolicy } from "./policy/schema.ts";
+import type { PolicyDocument } from "./policy/schema.ts";
 import { isMode } from "./modes/plan.ts";
+
+/** The profile's policy is consumer-authored. Recorded modes are preferences. */
+export async function readProfilePolicy(path: string): Promise<PolicyDocument | undefined> {
+  const document = await loadDocument(path);
+  // loadPolicy has already lstat'ed the file. A missing target here is
+  // a broken link or a concurrent removal and must not drop restrictions.
+  if (!document) throw new Error(`${path}: cannot read profile policy`);
+  if (document.warnings.length) throw new Error(`${path}: ${document.warnings[0]!.message}`);
+  const value = document.toJS() as Record<string, unknown> | null;
+  if (!value) throw new Error(`${path}: expected a profile mapping`);
+  for (const key of Object.keys(value)) {
+    if (!["apiVersion", "artifacts", "exclude", "deny", "modes", "policy"].includes(key)) {
+      throw new Error(`${path}: unknown profile key ${key}`);
+    }
+  }
+  parseModes(value.modes, path);
+  const policy = "policy" in value ? parsePolicy(value.policy, path) : undefined;
+  if (value.deny == null) return policy;
+  if (!Array.isArray(value.deny)) throw new Error(`${path}: invalid profile deny`);
+  const origins = value.deny.map((entry: unknown) => {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      Object.keys(entry).length !== 1 ||
+      !("origin" in entry) ||
+      typeof entry.origin !== "string" ||
+      !/^\S+$/.test(entry.origin)
+    ) {
+      throw new Error(`${path}: invalid profile origin`);
+    }
+    return entry.origin;
+  });
+  return origins.length ? { ...policy, deny: { origins } } : policy;
+}
 
 /** Profile schema identifier, shared with the engine. */
 export const PROFILE_API_VERSION = "ai-skills.dev/selection/v1";
@@ -214,7 +250,7 @@ export async function withProfileLock<T>(
 async function loadDocument(path: string): Promise<ReturnType<typeof parseDocument> | null> {
   let text: string;
   try {
-    text = await readFile(path, "utf8");
+    text = new TextDecoder("utf-8", { fatal: true }).decode(await readFile(path));
   } catch (error) {
     if (isCode(error, "ENOENT")) {
       return null;

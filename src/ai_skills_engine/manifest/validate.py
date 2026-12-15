@@ -14,6 +14,7 @@ from jsonschema import Draft202012Validator, ValidationError, validators
 
 from ai_skills_engine.manifest.diagnostic import Diagnostic
 from ai_skills_engine.manifest.identity import parse_id
+from ai_skills_engine.manifest.policy_schema import policy_registry
 from ai_skills_engine.registry.ingest_checks import (
     parse_allow,
     parse_limits,
@@ -123,7 +124,7 @@ def validate_document(
             "/" + "/".join(str(part) for part in error.absolute_path),
             safe_diagnostic(error.message),
         )
-        for error in _Validator(schema).iter_errors(data)
+        for error in _Validator(schema, registry=policy_registry()).iter_errors(data)
     ]
     if findings:
         return findings

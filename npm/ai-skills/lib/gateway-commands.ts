@@ -62,7 +62,15 @@ import {
   parseMarkerConfigKey,
   removeMarkerBlock,
 } from "./modes/marker-block.ts";
-import { aliasKey } from "./modes/plan.ts";
+import {
+  checkCatalogPackage,
+  detectPolicyMarkers,
+  requireMode,
+  requireTransport,
+} from "./policy/evaluate.ts";
+import { loadPolicy } from "./policy/load.ts";
+import type { PolicyInputs } from "./policy/load.ts";
+import { aliasKey, modeFromProjector, scopeFromState } from "./modes/plan.ts";
 import {
   finalizeRepoPlans,
   guardTrackedRemovals,
@@ -118,6 +126,7 @@ export async function updateSkills(
     ) => Promise<{ status: number; stderr: string; stdout: string }>;
     hash?: typeof import("./lockfile.ts").hashFile;
     isInstalled?: Parameters<typeof pruneMissingLockEntries>[1];
+    policyInputs?: PolicyInputs;
     journal?: JournalHooks;
     lockEnvironment?: Parameters<typeof reconcileLock>[1];
     now?: () => Date;
@@ -135,6 +144,12 @@ export async function updateSkills(
   const hash = dependencies.hash ?? hashFile;
   const warn = dependencies.warn ?? ((message) => console.warn(message));
   const environment = dependencies.lockEnvironment ?? {};
+  const policy = await loadPolicy({
+    ...dependencies.policyInputs,
+    cwd: environment.cwd,
+    home: environment.home,
+  });
+  requireTransport(policy, "file");
   return withStateSession(
     {
       env: environment,
@@ -187,6 +202,22 @@ export async function updateSkills(
       }
       if (updated.length === 0 && pruned.length === 0) {
         return { pruned, updated };
+      }
+      for (const pluginId of updated) {
+        const entry = selected[pluginId]!;
+        checkCatalogPackage(policy, sourceRepo(entry, vendors));
+        for (const agent of Object.keys(entry.agents)) {
+          const locked = agentProjector(entry, agent);
+          const deliveryScope = scopeFromState(scope);
+          requireMode(
+            policy,
+            agent,
+            deliveryScope,
+            locked,
+            detectPolicyMarkers(agent, dependencies.policyInputs?.env),
+            modeFromProjector(locked, deliveryScope),
+          );
+        }
       }
       const catalogSkills: Record<string, string[]> = {};
       const owned: Record<
@@ -350,7 +381,9 @@ export async function updateSkills(
                 ...session.receipt?.fingerprints.adapters,
                 ...adapterFingerprints(plans),
               },
-              policy: session.receipt?.fingerprints.policy ?? null,
+              policy: updated.length
+                ? policy.fingerprint
+                : (session.receipt?.fingerprints.policy ?? null),
             },
             ...delivery,
             plugins: stampDelivery(plugins, prunedLock.scope),

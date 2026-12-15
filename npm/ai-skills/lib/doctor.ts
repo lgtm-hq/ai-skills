@@ -28,7 +28,14 @@ import { spawnExec, uninstallCliPlugin } from "./adapters/shared/native-cli.ts";
 import { removeExplodedFiles } from "./adapters/shared/skill-explode.ts";
 import { resolveScope } from "./options.ts";
 
-export const DOCTOR_CACHE_SCHEMA = 1;
+import type { PolicyMarkers } from "./adapters/types.ts";
+import { candidateModes, detectPolicyMarkers, requireMode } from "./policy/evaluate.ts";
+import { loadPolicy } from "./policy/load.ts";
+import type { PolicyInputs } from "./policy/load.ts";
+import type { Policy } from "./policy/merge.ts";
+import { modeFromProjector, projectorFor, scopeFromState } from "./modes/plan.ts";
+
+export const DOCTOR_CACHE_SCHEMA = 2;
 
 export const DOCTOR_CACHE_RELATIVE = join(".ai-skills", "doctor.json");
 
@@ -65,7 +72,7 @@ export async function readDoctorCache(
  * Persist the host-capability cache.
  */
 export async function writeDoctorCache(
-  cache: DoctorCache,
+  cache: DoctorCache | { schemaVersion: 1; hosts: Record<string, HostCapability> },
   environment: {
     home?: string;
     mkdir?: typeof mkdir;
@@ -133,6 +140,7 @@ export async function ensureHostCapability(
   environment: {
     access?: (path: string) => Promise<boolean>;
     cache?: DoctorCache;
+    policyInputs?: PolicyInputs;
     write?: typeof writeFile;
     warn?: (message: string) => void;
     cwd?: string;
@@ -145,20 +153,26 @@ export async function ensureHostCapability(
 ): Promise<HostCapability> {
   const cache = environment.cache ?? (await readDoctorCache(environment));
   const version = await hostVersion(agent, environment);
-  const cached = cache.hosts[agent];
+  const cached = cache.hosts[agent]?.capability;
+  const markers = detectPolicyMarkers(agent, environment.policyInputs?.env);
+  async function remember(capability: HostCapability): Promise<HostCapability> {
+    cache.hosts[agent] = { capability, markers };
+    await persistDoctorCache(cache, environment);
+    return capability;
+  }
   if (
     cached &&
     cached.version === version &&
     (cached.capability === PROJECTOR_NATIVE || cached.capability === PROJECTOR_EXPLODE)
   ) {
-    return cached;
+    return JSON.stringify(cache.hosts[agent]?.markers) === JSON.stringify(markers)
+      ? cached
+      : remember(cached);
   }
   const probed = await probeHost(agent, { ...environment, version });
   if (probed.capability === PROJECTOR_NATIVE || probed.capability === PROJECTOR_EXPLODE) {
     const entry: HostCapability = { capability: probed.capability, source: "probe", version };
-    cache.hosts[agent] = entry;
-    await persistDoctorCache(cache, environment);
-    return entry;
+    return remember(entry);
   }
   if (environment.yes) {
     throw new Error(
@@ -168,9 +182,7 @@ export async function ensureHostCapability(
   const prompt = environment.prompt ?? defaultCapabilityPrompt;
   const capability = await prompt(agent);
   const entry: HostCapability = { capability, source: "prompt", version };
-  cache.hosts[agent] = entry;
-  await persistDoctorCache(cache, environment);
-  return entry;
+  return remember(entry);
 }
 
 /**
@@ -243,6 +255,7 @@ export async function runDoctor(
     scope,
     yes: options.yes,
   };
+  const policy = await loadPolicy({ ...environment, ...dependencies.policyInputs });
   if (options.repair) {
     // Finish or undo any transaction a crash left behind before judging state.
     const recovered = await recoverState(
@@ -255,12 +268,50 @@ export async function runDoctor(
   }
   const hosts = doctorHosts(options.agents);
   for (const agent of hosts) {
+    const markers = detectPolicyMarkers(agent, dependencies.policyInputs?.env);
+    const deliveryScope = scopeFromState(scope);
+    const markerFields = [
+      `markers=${markers.names.join(",") || "none"}`,
+      `marker-source=${markers.source}`,
+    ];
+    const policyFields = [
+      `scope=${deliveryScope}`,
+      `policy=${(policy.modeSources.get(agent) ?? policy.sources).join(",") || "none"}`,
+    ];
     try {
       const capability = await ensureHostCapability(agent, environment);
-      log(["host", agent, capability.capability, capability.source, capability.version].join("\t"));
+      const effective = candidateModes(
+        policy,
+        agent,
+        deliveryScope,
+        capability.capability,
+        markers,
+      )[0];
+      log(
+        [
+          "host",
+          agent,
+          `capability=${modeFromProjector(capability.capability, deliveryScope)}`,
+          `source=${capability.source}`,
+          `version=${capability.version}`,
+          ...markerFields,
+          `effective=${effective ?? "policy-blocked"}`,
+          ...policyFields,
+        ].join("\t"),
+      );
     } catch (error) {
       if (options.migrate !== agent && isAmbiguousCapabilityError(error)) {
-        log(["host", agent, "ambiguous", "error", ""].join("\t"));
+        log(
+          [
+            "host",
+            agent,
+            "capability=ambiguous",
+            "source=error",
+            ...markerFields,
+            "effective=unknown",
+            ...policyFields,
+          ].join("\t"),
+        );
         continue;
       }
       throw error;
@@ -291,7 +342,7 @@ export async function runDoctor(
   }
   if (options.migrate) {
     return {
-      migrated: await migrateHost(options.migrate, options, environment, dependencies),
+      migrated: await migrateHost(options.migrate, options, environment, policy, dependencies),
       repaired: [],
     };
   }
@@ -547,7 +598,7 @@ async function repairMissing(
           dependencies.run,
           dependencies.now,
           dependencies.lockEnvironment,
-          dependencies.installExtras,
+          { policyInputs: dependencies.policyInputs, ...dependencies.installExtras },
         );
         didRepair = true;
       } catch (error) {
@@ -576,18 +627,28 @@ async function migrateHost(
   host: string,
   options: Parameters<typeof runDoctor>[0],
   environment: Parameters<typeof ensureHostCapability>[1],
+  policy: Policy,
   dependencies: Parameters<typeof runDoctor>[1] = {},
 ): Promise<string[]> {
   if (!isKnownHost(host)) {
     throw new Error(`Unknown agent: ${host}`);
   }
-  const target = await ensureHostCapability(host, environment);
+  const probed = await ensureHostCapability(host, environment);
+  const target = projectorFor(
+    requireMode(
+      policy,
+      host,
+      scopeFromState(resolveScope(options)),
+      probed.capability,
+      detectPolicyMarkers(host, dependencies.policyInputs?.env),
+    ),
+  );
   const readLock = dependencies.readLock ?? readInstallState;
   const warn = dependencies.warn ?? ((message) => console.warn(message));
   const scope = resolveScope(options);
   const lock = await readLock(scope, dependencies.lockEnvironment);
   const toMigrate = Object.entries(lock.plugins).filter(
-    ([, entry]) => entry.agents[host] && agentProjector(entry, host) !== target.capability,
+    ([, entry]) => entry.agents[host] && agentProjector(entry, host) !== target,
   );
   if (toMigrate.length === 0) {
     return [];
@@ -595,7 +656,7 @@ async function migrateHost(
   if (!options.yes) {
     const confirm = dependencies.confirm ?? defaultMigrateConfirm;
     const accepted = await confirm(
-      `Migrate ${host} from its locked projector to ${target.capability} for ${toMigrate.length} plugin(s)? [y/N] `,
+      `Migrate ${host} from its locked projector to ${target} for ${toMigrate.length} plugin(s)? [y/N] `,
     );
     if (!accepted) {
       throw new Error("Migrate cancelled");
@@ -607,7 +668,7 @@ async function migrateHost(
 
   const failed: string[] = [];
   for (const [pluginId, entry] of toMigrate) {
-    if (entry.vendor && entry.vendor !== "lgtm-hq" && target.capability === PROJECTOR_NATIVE) {
+    if (entry.vendor && entry.vendor !== "lgtm-hq" && target === PROJECTOR_NATIVE) {
       warn(`skipping vendor plugin ${pluginId}: native migrate is first-party only`);
       continue;
     }
@@ -622,7 +683,7 @@ async function migrateHost(
           global: options.global,
           onConflict: "overwrite",
           project: options.project,
-          projector: target.capability,
+          projector: target,
           skills: identity.skills,
           vendor: identity.vendor,
           yes: true,
@@ -630,7 +691,7 @@ async function migrateHost(
         dependencies.run,
         dependencies.now,
         dependencies.lockEnvironment,
-        dependencies.installExtras,
+        { policyInputs: dependencies.policyInputs, ...dependencies.installExtras },
       );
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -828,6 +889,6 @@ export interface HostCapability {
 }
 
 export interface DoctorCache {
-  hosts: Record<string, HostCapability>;
+  hosts: Record<string, { capability: HostCapability; markers: PolicyMarkers }>;
   schemaVersion: number;
 }
