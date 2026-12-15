@@ -78,7 +78,6 @@ def generation(tmp_path: Path) -> Path:
     """
     artifacts = tmp_path / "dist/artifacts"
     artifacts.mkdir(parents=True)
-    (artifacts / "index.json").write_text("{}")
     packages, subjects = [], []
     for package in ("one", "two"):
         name = f"fixture--{package}.tar"
@@ -90,6 +89,9 @@ def generation(tmp_path: Path) -> Path:
             {"id": f"fixture/{package}", "artifactDigest": f"sha256:{digest}"}
         )
         subjects.append({"name": name, "digest": {"sha256": digest}})
+    (artifacts / "index.json").write_text(
+        json.dumps({"packages": [{"id": p["id"]} for p in packages]})
+    )
     (tmp_path / "ai-skills.lock").write_text(json.dumps({"packages": packages}))
     payload = base64.b64encode(json.dumps({"subject": subjects}).encode()).decode()
     (tmp_path / "bundle").write_text(json.dumps({"dsseEnvelope": {"payload": payload}}))
@@ -115,7 +117,18 @@ def generation(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize(
-    "damage", ["none", "tar", "checksum", "lock", "subject", "later-asset"]
+    "damage",
+    [
+        "none",
+        "tar",
+        "checksum",
+        "lock",
+        "subject",
+        "missing-index",
+        "malformed-index",
+        "mismatched-index",
+        "later-asset",
+    ],
 )
 def test_verify_before_upload_and_never_clobber(generation: Path, damage: str) -> None:
     """Even a bad final package prevents the first upload. Retries cannot replace."""
@@ -129,6 +142,12 @@ def test_verify_before_upload_and_never_clobber(generation: Path, damage: str) -
         (generation / "ai-skills.lock").write_text('{"packages":[]}')
     if damage == "subject":
         (generation / "bundle").write_text("{}")
+    if damage == "missing-index":
+        (files / "index.json").unlink()
+    if damage == "malformed-index":
+        (files / "index.json").write_text("{bad json")
+    if damage == "mismatched-index":
+        (files / "index.json").write_text('{"packages":[{"id":"fixture/one"}]}')
     if damage == "later-asset":
         (generation / "published/fixture--two.tar.sigstore.json").write_text("prior")
 

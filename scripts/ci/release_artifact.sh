@@ -34,6 +34,10 @@ upload)
     assets+=("$tar" "$tar.sha256" "$tar.sigstore.json")
   done
   # Publish the discovery index only after all referenced files are available.
+  jq -se '
+      (.[0] | type == "object" and (.packages | type == "array")) and
+      ([.[0].packages[].id] | sort) == ([.[1].packages[].id] | sort)
+    ' dist/artifacts/index.json ai-skills.lock >/dev/null
   assets+=(dist/artifacts/index.json)
   jq -e --argjson count "${#assets[@]}" '
       (.packages | length) * 3 + 1 == $count' ai-skills.lock >/dev/null
