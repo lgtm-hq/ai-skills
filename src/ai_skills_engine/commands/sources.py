@@ -147,7 +147,6 @@ def materialize_sources(
                 data = canonical_snapshot(
                     tree=explicit.pop(alias),
                     vendor=vendor,
-                    skip_unsafe_links=True,
                 )
                 digest = cache.store(
                     data=data,
@@ -164,10 +163,11 @@ def materialize_sources(
                     vendor=vendor,
                     dest=destination,
                     fetcher=acquire,
-                    skip_unsafe_links=True,
                     expected=expected,
                 )
-            materialize_file_links(root=destination, vendor=vendor)
+            materialize_file_links(
+                root=destination, vendor=vendor, mapping=entry.get("mapping")
+            )
             roots[alias] = destination
             records.append(
                 LockedVendor(

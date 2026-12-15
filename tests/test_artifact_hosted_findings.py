@@ -203,15 +203,13 @@ def test_alias_components_at_input_and_pinned_public_build_boundaries(
             f"vendor={vendor}",
         ]
     )
-    if target.startswith("../../"):
-        # The private lock checkout skips escapes. Direct inspection above
-        # still rejects them, even when the path re-enters the original tree.
-        assert_that(result).is_zero()
+    # Only the private checkout drops unusable navigation links. Direct
+    # inspection above still rejects malformed or escaping targets.
+    assert_that(result).is_zero()
+    if not accepted:
         assert_that(capsys.readouterr().err).contains(
             "skipping symlink navigation/alias"
         )
-    else:
-        assert_that(result).is_equal_to(0 if accepted else 1)
     assert_that(_snapshot(vendor)).is_equal_to(before)
     assert_that(alias.readlink().as_posix()).is_equal_to(target)
 

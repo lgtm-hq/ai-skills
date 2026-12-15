@@ -82,7 +82,9 @@ def cached_sources(
                     ),
                 )
                 materialize(cache=cache, vendor=vendor, dest=destination, fetcher=None)
-                materialize_file_links(root=destination, vendor=vendor)
+                materialize_file_links(
+                    root=destination, vendor=vendor, mapping=entry.get("mapping")
+                )
             except (OSError, ValueError, SourceCacheError) as error:
                 findings.append(
                     Finding(

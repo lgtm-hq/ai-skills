@@ -187,13 +187,13 @@ JSON as build output. Settled _why_ lives in
   `davidondrej/skills`, full trees at a **commit SHA** (Renovate bumps SHAs).
   Discovery uses baked indexes shipped inside the npm package — no GitHub API at
   install time.
-- `lock` and `repin` follow relative file symlinks such as
-  `AGENTS.md -> CLAUDE.md` inside a private copy of each vendor checkout.
-  They warn and skip links that point outside the checkout, form a cycle,
-  name a missing file, or point to a directory. The original checkout stays
-  unchanged. A required resource still fails if its file was skipped.
-  Local snapshots also fail if `..` would hide a missing, symlinked, or
-  non-directory parent in a target path.
+- `lock` and `repin` resolve standalone relative file aliases such as
+  `AGENTS.md -> CLAUDE.md` inside a private checkout. They warn and skip
+  optional links that escape the checkout, are malformed, dangle, form a
+  cycle or point to a directory. Required files must still resolve.
+  [ADR 0006](./docs/adr/0006-vendor-bake-safety.md) applies to ingested
+  folders. A link inside or on the way to a skill or other payload tree
+  fails the operation, even when its target is in the checkout.
 - **Licenses:** see root [`NOTICE.md`](./NOTICE.md) and `vendors.yaml`.
 - **Resolution lock:** the committed [`ai-skills.lock`](./ai-skills.lock)
   records vendor source digests and capability artifact digests so

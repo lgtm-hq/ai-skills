@@ -11,12 +11,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import shutil
 import sys
 import tarfile
 from collections.abc import Mapping
-from fnmatch import fnmatchcase
 from http.client import HTTPException, HTTPSConnection
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -54,7 +52,7 @@ from ai_skills_engine.registry.plugin_report import (
     render_coverage_report,
 )
 from ai_skills_engine.registry.plugin_version import plugin_version
-from ai_skills_engine.registry.registry import is_within_skill_roots, load_registry
+from ai_skills_engine.registry.registry import load_registry
 from ai_skills_engine.registry.safe_tree import (
     _reject_leftover_backup,
     find_skill_markdown,
@@ -64,6 +62,7 @@ from ai_skills_engine.registry.safe_tree import (
     walk_files,
 )
 from ai_skills_engine.registry.vendor import Vendor
+from ai_skills_engine.registry.vendor_links import symlink_is_content_bearing
 from ai_skills_engine.registry.vendor_plugin import (
     PLUGIN_ROOT_RESERVED_NAMES,
     VendorPlugin,
@@ -495,78 +494,38 @@ def _drop_content_free_symlinks(*, vendor: Vendor, root: Path) -> None:
         *vendor.skill_roots,
         *(plugin.skills_root for plugin in vendor.plugins),
         *(extra for plugin in vendor.plugins for extra in plugin.extra_skills),
+        *(extra for plugin in vendor.plugins for extra in plugin.extra_files),
+        *(f"agents/{name}.md" for plugin in vendor.plugins for name in plugin.agents),
     )
-    for dirpath, dirnames, filenames in os.walk(top=root, followlinks=False):
-        for name in (*dirnames, *filenames):
-            candidate = Path(dirpath) / name
+    for directory, _, filenames in root.walk():
+        for name in filenames:
+            candidate = directory / name
             if not candidate.is_symlink():
                 continue
             relative = candidate.relative_to(root).as_posix()
-            if _symlink_is_content_bearing(
+            if symlink_is_content_bearing(
                 relative=relative,
                 protected_roots=protected_roots,
             ):
                 continue
-            if name in dirnames:
-                dirnames.remove(name)
             print(
                 safe_diagnostic(
                     f"bake: {vendor.id}: dropped non-skill symlink "
-                    f"{relative} -> {os.readlink(path=candidate)}"
+                    f"{relative} -> {candidate.readlink()}"
                 ),
             )
             candidate.unlink()
 
 
-def _symlink_is_content_bearing(
-    *,
-    relative: str,
-    protected_roots: tuple[str, ...],
-) -> bool:
-    """Return whether a symlink sits inside or on the way to a root.
-
-    A link is protected when it is at or below a root, or when it is a
-    strict ancestor of a root pattern (a directory link named by the
-    fixed prefix of a globbed ``skillsRoot``). Unlinking an ancestor
-    would silently shrink which directories a glob matches, so ancestor
-    links fail closed in ``validate_tree`` instead of being dropped.
-
-    Args:
-        relative: Symlink path relative to the vendor tree root.
-        protected_roots: Ingested-tree paths or globs from the registry.
-
-    Returns:
-        Whether the link must be kept (and validated) rather than dropped.
-    """
-    parts = PurePosixPath(relative).parts
-    for skill_root in protected_roots:
-        root_parts = PurePosixPath(skill_root).parts
-        if not root_parts:
-            continue
-        if is_within_skill_roots(
-            path=relative,
-            skill_roots=(skill_root,),
-            require_descendant=False,
-        ):
-            return True
-        if len(parts) < len(root_parts) and all(
-            fnmatchcase(name=part, pat=root_part)
-            for part, root_part in zip(
-                parts,
-                root_parts,
-                strict=False,
-            )
-        ):
-            return True
-    return False
-
-
-def _fetch_vendor_tree(*, vendor: Vendor, dest: Path) -> None:
+def _fetch_vendor_tree(*, vendor: Vendor, dest: Path) -> dict[str, str]:
     """Download the pinned GitHub tarball into ``dest``.
 
     Args:
         vendor: Vendor whose ``repo`` and ``sha`` identify the archive.
         dest: Empty directory that will receive the unpacked tree.
+
+    Returns:
+        Original targets for the cache. Staged links cannot redirect writes.
 
     Raises:
         RuntimeError: If GitHub cannot return a complete tarball.
@@ -582,13 +541,15 @@ def _fetch_vendor_tree(*, vendor: Vendor, dest: Path) -> None:
         vendor_id=vendor.id,
         limits=vendor.ingest_limits,
     )
+    targets: dict[str, str] = {}
     extract_tarball(
         payload=payload,
         dest=dest,
         vendor=vendor.id,
         limits=vendor.ingest_limits,
-        skip_unsafe_links=True,
+        link_targets=targets,
     )
+    return targets
 
 
 def _require_allowed_fetch_host(*, host: str) -> str:

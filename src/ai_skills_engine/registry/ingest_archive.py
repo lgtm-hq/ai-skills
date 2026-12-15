@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import errno
 import gzip
 import io
 import posixpath
@@ -19,7 +18,6 @@ from ai_skills_engine.registry.ingest_checks import (
     safe_diagnostic,
 )
 from ai_skills_engine.registry.ingest_limits import IngestLimits
-from ai_skills_engine.registry.vendor_links import warn_skipped_link
 
 
 def _tarinfo_type(*, vendor: str, limits: IngestLimits) -> type[tarfile.TarInfo]:
@@ -175,17 +173,13 @@ class _BoundedInflater:
         return data
 
 
-class _ExternalLink(ValueError):
-    """An archive link target lies outside the stripped vendor root."""
-
-
 def extract_tarball(
     *,
     payload: bytes,
     dest: Path,
     vendor: str,
     limits: IngestLimits,
-    skip_unsafe_links: bool = False,
+    link_targets: dict[str, str] | None = None,
 ) -> None:
     """Preflight a bounded archive and then extract with the data filter.
 
@@ -196,9 +190,10 @@ def extract_tarball(
     Args:
         payload: Gzip-compressed bytes.
         dest: Unpacked tree destination.
+        link_targets: For cache acquisition, retain original link metadata
+            separately and extract only inert self-links through the data filter.
         vendor: Vendor alias.
         limits: Effective limits.
-        skip_unsafe_links: Warn and omit external or cyclic links on vendor fetch.
 
     Raises:
         ValueError: On an unsafe header, mode, path or exceeded limit.
@@ -217,7 +212,6 @@ def extract_tarball(
     # runtime's documented no-member-cache API without disabling type checks.
     open_archive = cast(Callable[..., tarfile.TarFile], tarfile.open)
     archive_root: str | None = None
-    skipped: set[int] = set()
     try:
         with TemporaryFile() as spool:
             with gzip.GzipFile(fileobj=io.BytesIO(payload), mode="rb") as compressed:
@@ -261,14 +255,12 @@ def extract_tarball(
                                 )
                             )
                         parts = PurePosixPath(member.name).parts
-                        try:
-                            rewrite_tarball_member(
-                                member=member, vendor=vendor, archive_root=archive_root
-                            )
-                        except _ExternalLink:
-                            if not skip_unsafe_links:
-                                raise
-                            skipped.add(seen)
+                        rewrite_tarball_member(
+                            member=member,
+                            vendor=vendor,
+                            archive_root=archive_root,
+                            capture_links=link_targets is not None,
+                        )
                         if archive_root is None:
                             archive_root = parts[0]
                 # Tar EOF does not imply gzip EOF. Bound padding and trailing
@@ -295,39 +287,25 @@ def extract_tarball(
                         _require_header_checks(
                             tarinfo=checked, seen=seen, vendor=vendor
                         )
-                        if seen in skipped:
-                            warn_skipped_link(
-                                vendor=vendor,
-                                name=member.name,
-                                reason="outside the checkout",
-                            )
-                            continue
+                        original_target = member.linkname
                         rewritten = rewrite_tarball_member(
-                            member=member, vendor=vendor, archive_root=archive_root
+                            member=member,
+                            vendor=vendor,
+                            archive_root=archive_root,
+                            capture_links=link_targets is not None,
                         )
                         if rewritten is not None:
+                            if rewritten.issym() and link_targets is not None:
+                                link_targets[rewritten.name] = original_target
                             if rewritten.isfile():
                                 rewritten.mode = normalized_mode(
                                     mode=rewritten.mode,
                                     vendor=vendor,
                                     path=rewritten.name,
                                 )
-                            try:
-                                archive.extract(
-                                    member=rewritten, path=staged, filter="data"
-                                )
-                            except OSError as error:
-                                if not (
-                                    skip_unsafe_links
-                                    and rewritten.issym()
-                                    and error.errno == errno.ELOOP
-                                ):
-                                    raise
-                                warn_skipped_link(
-                                    vendor=vendor,
-                                    name=rewritten.name,
-                                    reason="cyclic target",
-                                )
+                            archive.extract(
+                                member=rewritten, path=staged, filter="data"
+                            )
                 if dest.exists(follow_symlinks=False):
                     install_directory(source=staged, destination=dest)
                 else:
@@ -346,6 +324,7 @@ def rewrite_tarball_member(
     member: tarfile.TarInfo,
     vendor: str = "unknown",
     archive_root: str | None = None,
+    capture_links: bool = False,
 ) -> tarfile.TarInfo | None:
     """Strip the GitHub root prefix and reject path escapes.
 
@@ -353,6 +332,7 @@ def rewrite_tarball_member(
         member: Archive member as stored by GitHub.
         vendor: Consumer vendor alias when available.
         archive_root: Common archive root established during preflight, if any.
+        capture_links: Stage inert links for the canonical source cache.
 
     Returns:
         The member with a dest-relative name, or ``None`` to skip the
@@ -390,7 +370,13 @@ def rewrite_tarball_member(
     ):
         msg = f"path escape rejected: {member.name}"
         raise ValueError(msg)
-    if member.issym():
+    if member.issym() and capture_links:
+        # Never let a downloaded target redirect a later archive write. Keep
+        # its name and type for limits, collision checks and payload validation.
+        if not member.linkname or "\x00" in member.linkname:
+            raise ValueError(safe_diagnostic(f"invalid symlink: {member.name}"))
+        member.linkname = relative.name
+    elif member.issym():
         # Resolve in the archive's original coordinates, then relocate both
         # ends. The data filter still checks the actual staged symlink graph.
         target = PurePosixPath(
@@ -401,12 +387,14 @@ def rewrite_tarball_member(
                 )
             )
         )
-        if not member.linkname or "\\" in member.linkname or "\x00" in member.linkname:
+        if (
+            not member.linkname
+            or member.linkname.startswith("/")
+            or "\\" in member.linkname
+            or "\x00" in member.linkname
+            or not target.is_relative_to(PurePosixPath(parts[0]))
+        ):
             raise ValueError(
-                safe_diagnostic(f"vendor {vendor}: {member.name}: invalid symlink")
-            )
-        if not target.is_relative_to(PurePosixPath(parts[0])):
-            raise _ExternalLink(
                 safe_diagnostic(
                     f"vendor {vendor}: {member.name}: symlink path escape rejected"
                 )

@@ -3,6 +3,7 @@
 import io
 import json
 import tarfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from repin_helpers import (
 
 from ai_skills_engine import cli
 from ai_skills_engine.bake import vendor_plugins
+from ai_skills_engine.commands import add
 from ai_skills_engine.lockfile import read_lock
 from ai_skills_engine.registry.vendor_links import materialize_file_links
 from ai_skills_engine.repin.run import vendor_record
@@ -56,7 +58,9 @@ def _require_instructions(document: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize("fetch", [False, True], ids=["snapshot", "archive"])
-@pytest.mark.parametrize("case", ["internal", "outside", "cycle", "dangling"])
+@pytest.mark.parametrize(
+    "case", ["internal", "outside", "cycle", "dangling", "malformed"]
+)
 def test_lock_and_repin_symlink_vendor(
     symlink_vendor: Path,
     tmp_path: Path,
@@ -73,6 +77,8 @@ def test_lock_and_repin_symlink_vendor(
         if case == "outside":
             (tmp_path / "outside.md").write_text("Private.\n")
             link.symlink_to("../outside.md")
+        elif case == "malformed":
+            link.symlink_to("missing/../CLAUDE.md")
         elif case == "cycle":
             link.symlink_to("second.md")
             (vendor / "second.md").symlink_to("AGENTS.md")
@@ -87,12 +93,7 @@ def test_lock_and_repin_symlink_vendor(
         _require_instructions(document)
     write_consumer(root=root, document=document)
     supplied = ["--vendor-root", f"example={vendor}"]
-    archive = io.BytesIO()
-    with tarfile.open(fileobj=archive, mode="w:gz", compresslevel=0) as tar:
-        tar.add(vendor, arcname="repo-sha")
-    monkeypatch.setattr(
-        vendor_plugins, "_http_get_bytes", lambda **_: archive.getvalue()
-    )
+    _serve_archive(vendor, monkeypatch)
     if fetch:
         supplied = []
     args = ["--repo-root", str(root)]
@@ -168,7 +169,7 @@ def test_skipped_required_resource_cannot_be_published(
     link.symlink_to("../outside.md")
     assert_that(cli.main([*args, "lock", *supplied])).is_equal_to(1)
     assert_that(capsys.readouterr().err).contains(
-        "skipping symlink", "selection.required-missing"
+        "symlink rejected in payload", "AGENTS.md"
     )
     lock = root / "ai-skills.lock"
     assert_that(lock.exists()).is_false()
@@ -181,5 +182,131 @@ def test_skipped_required_resource_cannot_be_published(
     link.symlink_to("../outside.md")
     command = ["repin", "--vendor", "example", "--revision", NEW_SHA]
     assert_that(cli.main([*args, *command, *supplied])).is_equal_to(1)
-    assert_that(capsys.readouterr().err).contains("skipping symlink", "AGENTS.md")
+    assert_that(capsys.readouterr().err).contains(
+        "symlink rejected in payload", "AGENTS.md"
+    )
     assert_that(lock.read_bytes()).is_equal_to(baseline)
+
+
+def _serve_archive(vendor: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Serve the vendor checkout through the bounded GitHub download path.
+
+    Args:
+        vendor: Synthetic pinned tree.
+        monkeypatch: Replace HTTP only.
+    """
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz", compresslevel=0) as tar:
+        tar.add(vendor, arcname="repo-sha")
+    monkeypatch.setattr(
+        vendor_plugins, "_http_get_bytes", lambda **_: archive.getvalue()
+    )
+
+
+@pytest.mark.parametrize("fetch", [False, True], ids=["snapshot", "archive"])
+@pytest.mark.parametrize("target", ["../../../outside.md", "missing", ".", "SKILL.md"])
+def test_skill_link_rejected_by_lock_repin_and_bake(
+    symlink_vendor: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    fetch: bool,
+    target: str,
+) -> None:
+    """ADR 0006 forbids dropping or following a link in an ingested skill."""
+    root = tmp_path / "consumer"
+    vendor = symlink_vendor
+    document = consumer_document()
+    write_consumer(root=root, document=document)
+    args = ["--repo-root", str(root)]
+    supplied = ["--vendor-root", f"example={vendor}"]
+    assert_that(cli.main([*args, "lock", *supplied])).is_zero()
+    baseline = (root / "ai-skills.lock").read_bytes()
+    (vendor / "skills/alpha/ref.md").symlink_to(target)
+    _serve_archive(vendor, monkeypatch)
+    if fetch:
+        supplied = []
+    command = ["repin", "--vendor", "example", "--revision", NEW_SHA]
+    assert_that(cli.main([*args, *command, *supplied])).is_equal_to(1)
+    assert_that(capsys.readouterr().err).contains("symlink", "skills/alpha/ref.md")
+    assert_that((root / "ai-skills.lock").read_bytes()).is_equal_to(baseline)
+    other = tmp_path / "other"
+    write_consumer(root=other, document=consumer_document(sha=NEW_SHA))
+    assert_that(cli.main(["--repo-root", str(other), "lock", *supplied])).is_equal_to(1)
+    assert_that(capsys.readouterr().err).contains("symlink", "skills/alpha/ref.md")
+    assert_that((other / "ai-skills.lock").exists()).is_false()
+    record = replace(
+        vendor_record(document["vendors"][0]),
+        sha=NEW_SHA,
+        skill_roots=("skills",),
+    )
+    # Both a previously fetched pin and a fresh bake must see the rejected link.
+    for cache in ("cache", "cold-bake"):
+        monkeypatch.setenv("AI_SKILLS_CACHE", str(tmp_path / cache))
+        with pytest.raises(ValueError, match="symlink.*ref.md"):
+            vendor_plugins._materialize_vendor_tree(
+                vendor=record,
+                trees={},
+                temporary_root=tmp_path / f"bake-{cache}",
+            )
+
+
+@pytest.mark.parametrize("target", ["missing", "skills", "missing/../CLAUDE.md"])
+def test_lock_after_add_matches_fresh_fetch(
+    symlink_vendor: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    target: str,
+) -> None:
+    """A ref cached by add must reproduce the same pin on another machine."""
+    vendor = symlink_vendor
+    (vendor / "optional.md").symlink_to(target)
+    _serve_archive(vendor, monkeypatch)
+    root = tmp_path / "consumer"
+    document = consumer_document()
+    write_consumer(root=root, document=document)
+    add.fetch(
+        alias="example",
+        repo="owner/example",
+        sha=OLD_SHA,
+        destination=tmp_path / "add",
+    )
+    args = ["--repo-root", str(root), "lock"]
+    assert_that(cli.main(args)).is_zero()
+    assert_that(capsys.readouterr().err).contains("skipping symlink optional.md")
+    warm = (root / "ai-skills.lock").read_bytes()
+    monkeypatch.setenv("AI_SKILLS_CACHE", str(tmp_path / "cold"))
+    assert_that(cli.main([*args, "--fetch"])).is_zero()
+    assert_that(cli.main([*args, "--check"])).is_zero()
+    assert_that((root / "ai-skills.lock").read_bytes()).is_equal_to(warm)
+
+
+@pytest.mark.parametrize("folder", ["skills/alpha", "assets", "examples"])
+def test_upstream_payload_links_rejected_before_alias_edits(
+    symlink_vendor: Path,
+    folder: str,
+) -> None:
+    """An upstream manifest protects its own capability and resource trees."""
+    root = symlink_vendor
+    (root / "ai-skills.yaml").write_text("""apiVersion: ai-skills.dev/v1
+publisher: {id: example}
+packages:
+  - id: tools
+    capabilities: [{id: alpha, path: skills/alpha}]
+    resources: [{id: assets, path: assets}]
+    artifactResources:
+      version: 1
+      resources: [{id: examples, path: examples}]
+      bindings: {skill/alpha: [examples]}
+""")
+    link = root / folder / "ref.md"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to("missing")
+    with pytest.raises(ValueError, match="symlink rejected in payload: .*ref.md"):
+        materialize_file_links(
+            root=root,
+            vendor=vendor_record(consumer_document()["vendors"][0]),
+        )
+    assert_that((root / "AGENTS.md").is_symlink()).is_true()
+    assert_that(link.is_symlink()).is_true()
