@@ -17,7 +17,7 @@ import {
 } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { hostname } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { nodeReadOnlyFs, ownedPathHash, sha256, walkTree } from "../adapters/fs.ts";
 import {
@@ -27,7 +27,7 @@ import {
   spawnExec,
 } from "../adapters/shared/native-cli.ts";
 import type { ExecResult } from "../adapters/shared/native-cli.ts";
-import type { Op, Scope, WriteFileOp } from "../adapters/types.ts";
+import type { FsStat, Op, StateScope as Scope, WriteFileOp } from "../adapters/types.ts";
 import type { PluginLockEntry } from "../lockfile.ts";
 import {
   appendDurable,
@@ -72,6 +72,12 @@ export interface TxnOp {
   /** Declared roots the op must stay inside (no symlinked directory on the way). */
   roots: string[];
   /**
+   * Trusted project directory for repository output: every directory from it
+   * down to the op's parent, the declared root included, must be a real
+   * directory, so a symlink swapped in anywhere on the way is refused.
+   */
+  base?: string;
+  /**
    * Content hash the path had when the transaction opened (`null`: absent).
    * Set only for the first op touching a path; roll-forward requires it to still hold.
    */
@@ -83,6 +89,12 @@ export interface NextState {
   plugins: Record<string, PluginLockEntry>;
   artifactDigest: string | null;
   fingerprints: Receipt["fingerprints"];
+  /** Destination aliases after commit; omitted keeps the base receipt's. */
+  aliases?: Receipt["aliases"];
+  /** Keys owned by key (marker blocks) after commit; omitted keeps the base receipt's. */
+  configKeys?: Receipt["configKeys"];
+  /** Owned paths whose owner changes at commit (path to new owner), hashes kept. */
+  transfer?: Record<string, string>;
   /** Rollback only: the receipt to restore (generation 0 when none existed). */
   restore?: Receipt;
 }
@@ -248,7 +260,7 @@ export class JournalTxn {
     root: string;
     base: Intent["base"];
     baseState: { receipt: Receipt | null; plugins: Record<string, PluginLockEntry> };
-    ops: Array<{ op: JournalOp; origin: OpOrigin; roots: string[] }>;
+    ops: Array<{ op: JournalOp; origin: OpOrigin; roots: string[]; base?: string }>;
     planned: boolean;
     next: NextState;
     keepGenerations: number;
@@ -271,6 +283,7 @@ export class JournalTxn {
           op: storeOp(item.op),
           origin: item.origin,
           roots: item.roots,
+          ...(item.base === undefined ? {} : { base: item.base }),
           ...(expectations[index] === undefined ? {} : { expect: expectations[index] }),
         });
       }
@@ -455,9 +468,10 @@ export class JournalTxn {
     origin: OpOrigin,
     roots: string[],
     hooks: ApplyHooks = {},
+    base?: string,
   ): Promise<Extract<LogRecord, { phase: "done" }>> {
     const index = this.ops.length;
-    const item: TxnOp = { op: storeOp(op), origin, roots };
+    const item: TxnOp = { op: storeOp(op), origin, roots, ...(base ? { base } : {}) };
     this.ops.push(item);
     this.dynamicSeen = true;
     if (op.kind === "write-file") {
@@ -656,7 +670,7 @@ export class JournalTxn {
     try {
       const op = item.op;
       if (op.kind !== "host-exec") {
-        await assertInsideRoots(op.path, op.kind, item.roots);
+        await assertInsideRoots(op.path, op.kind, item.roots, item.base);
       }
       switch (op.kind) {
         case "mkdir": {
@@ -670,6 +684,13 @@ export class JournalTxn {
           const info = await lstatOrNull(op.path);
           if (info && !info.isFile()) {
             throw new Error(`Refusing to overwrite a non-file with write-file: ${op.path}`);
+          }
+          if (!resume && op.expectHash !== undefined) {
+            // A shared edit was computed from an earlier read: never
+            // overwrite what the user changed in between.
+            if ((await currentHash(op.path)) !== op.expectHash) {
+              throw new Error(`Refusing to write ${op.path}: it changed after it was planned`);
+            }
           }
           const content = await this.content(index, op);
           await begin({
@@ -787,6 +808,11 @@ export class JournalTxn {
     const op = item.op;
     const io = withDefaults(hooks.io);
     const { staging, trash } = this.tempPaths(index);
+    if (item.base !== undefined && op.kind !== "host-exec") {
+      // A project directory swapped for a symlink since the op ran would
+      // redirect the undo outside the project: refuse before touching it.
+      await assertRealDirectories(resolve(item.base), dirname(resolve(op.path)), "compensation");
+    }
     switch (op.kind) {
       case "mkdir": {
         await removeCreatedDirs(begin.missing ?? [], io, report);
@@ -1058,6 +1084,8 @@ export async function assertInsideRoots(
   path: string,
   kind: string,
   roots: string[],
+  base?: string,
+  replaced: (dir: string) => boolean = () => false,
 ): Promise<void> {
   const resolved = resolve(path);
   const root = roots
@@ -1066,6 +1094,10 @@ export async function assertInsideRoots(
   if (root === undefined || path.includes("\0")) {
     throw new Error(`Refusing ${kind} outside the plan's declared roots: ${path}`);
   }
+  if (base !== undefined) {
+    await assertRealDirectories(resolve(base), dirname(resolved), kind, replaced);
+    return;
+  }
   if (resolved === root) {
     return;
   }
@@ -1073,11 +1105,55 @@ export async function assertInsideRoots(
   let current = root;
   for (const part of parts) {
     current = join(current, part);
+    if (replaced(current)) {
+      break;
+    }
     const info = await lstatOrNull(current);
     if (!info) {
       break;
     }
     if (info.isSymbolicLink()) {
+      throw new Error(`Refusing ${kind} through a symlinked directory: ${current}`);
+    }
+  }
+}
+
+/**
+ * Refuse unless every existing directory strictly below `base` down to `dir`
+ * (inclusive) is a real directory, and `dir` lies inside `base`. Directories
+ * `replaced` says an earlier op of the same plan removes are skipped (they
+ * are recreated as real directories before anything is written below them).
+ *
+ * @throws {Error} Naming the symlinked directory or the escaping path.
+ */
+export async function assertRealDirectories(
+  base: string,
+  dir: string,
+  kind: string,
+  replaced: (dir: string) => boolean = () => false,
+  lstatPath: (path: string) => Promise<FsStat | null> = lstatOrNull,
+): Promise<void> {
+  const offset = relative(base, dir);
+  if (offset === ".." || offset.startsWith(`..${sep}`) || isAbsolute(offset)) {
+    throw new Error(`Refusing ${kind} outside the project: ${dir}`);
+  }
+  // The project directory itself must still be a real directory: swapped
+  // for a symlink, every path below it would resolve somewhere else.
+  const top = await lstatPath(base);
+  if (top && (top.isSymbolicLink() || !top.isDirectory())) {
+    throw new Error(`Refusing ${kind} through a symlinked directory: ${base}`);
+  }
+  let current = base;
+  for (const part of offset.split(sep).filter(Boolean)) {
+    current = join(current, part);
+    if (replaced(current)) {
+      return;
+    }
+    const info = await lstatPath(current);
+    if (!info) {
+      return;
+    }
+    if (info.isSymbolicLink() || !info.isDirectory()) {
       throw new Error(`Refusing ${kind} through a symlinked directory: ${current}`);
     }
   }

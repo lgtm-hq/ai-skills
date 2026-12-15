@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
+import { lstat } from "node:fs/promises";
 import type { rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import {
   loadBakedPlugin,
@@ -24,17 +25,20 @@ import {
   PROJECTOR_NATIVE,
   reconcileLock,
   skillNamesFromFiles,
+  stampDelivery,
 } from "./lockfile.ts";
 import type { LockEnvironment } from "./lockfile.ts";
 import { gatewayVersion, singleSkillNote } from "./help.ts";
 import { resolveScope } from "./options.ts";
 import { getPackageVersion } from "./package-version.ts";
+import { defaultProfilePath, readProfileModes, writeProfileModes } from "./profile.ts";
 import { resolveDoctorCapabilities, removeLockedAgentProjection } from "./doctor.ts";
 import { assertProjectorSupported, resolveProjector } from "./adapters/defaults.ts";
 import { hostPluginsRoot, nativeRoute } from "./adapters/hosts.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
-import type { AdapterPlan } from "./adapters/types.ts";
+import { nodeReadOnlyFs } from "./adapters/fs.ts";
+import type { AdapterPlan, Mode } from "./adapters/types.ts";
 import { defaultStoreRoot, resolveExplodeSourceSkills } from "./adapters/shared/skill-explode.ts";
 import {
   adapterFingerprints,
@@ -42,9 +46,14 @@ import {
   composeInstallPlans,
   formatPlans,
   irreversibleEffects,
+  receiptDelivery,
 } from "./install-plan.ts";
+import { aliasKey, modeScopeGate, projectorFor, scopeFromState } from "./modes/plan.ts";
+import { hiddenOutputCheck, managedExcludePaths, readRepoContext } from "./modes/repo.ts";
+import type { GitRunner } from "./modes/repo.ts";
 import type { InstallComposition } from "./install-plan.ts";
-import { readInstallState } from "./journal/receipts.ts";
+import { readInstallState, readReceipt } from "./journal/receipts.ts";
+import type { Receipt } from "./journal/receipts.ts";
 import { withStateSession } from "./journal/recover.ts";
 import type { JournalHooks, StateSession } from "./journal/recover.ts";
 import {
@@ -771,6 +780,13 @@ export async function install(
     onConflict: string | null;
     project: boolean;
     projector?: "native" | "explode" | null;
+    /**
+     * Explicit delivery mode (`--mode`, or a mapped `--projector`). It must
+     * match the scope, and it is persisted per host in the consumer profile.
+     */
+    mode?: Mode | null;
+    /** `--allow-marker-block`: shared single files may get a managed block. */
+    allowMarkerBlock?: boolean;
     skills: string[];
     unmanaged?: boolean;
     vendor: string | null;
@@ -801,10 +817,19 @@ export async function install(
     sourceSkills?: Record<string, string>;
     storeRoot?: string;
     warn?: (message: string) => void;
+    /** Reads the project's repository (`repo-materialize`); injectable for tests. */
+    git?: GitRunner;
+    /** Consumer profile path; defaults to the engine's location under the home. */
+    profilePath?: string;
   } = {},
 ): Promise<{ alreadyPresent: number; installed: number; repaired: number }> {
   lockEnvironment = lockEnvironment ?? {};
   extras = extras ?? {};
+  if (options.mode) {
+    // An explicit mode decides the projector lanes; the scope check follows
+    // once the scope is resolved, and never changes the scope.
+    options = { ...options, projector: projectorFor(options.mode) };
+  }
   if (options.onConflict && options.onConflict !== "overwrite") {
     throw new Error(
       `--on-conflict=${options.onConflict} is unsupported: upstream skills CLI has no conflict policy. Omit the flag, use overwrite, or remove the existing skill first.`,
@@ -888,6 +913,14 @@ export async function install(
     global: scope === "global",
     project: scope === "project",
   };
+  if (scopedOptions.mode) {
+    const reason = modeScopeGate(scopedOptions.mode, scopeFromState(scope));
+    if (reason) {
+      throw new Error(
+        `--mode ${scopedOptions.mode} cannot deliver to ${scopeFromState(scope)} scope: ${reason}`,
+      );
+    }
+  }
   if (scopedOptions.unmanaged) {
     if (extras.dryRun) {
       // A dry run never executes anything, including the unmanaged handoff.
@@ -908,18 +941,39 @@ export async function install(
   };
   const warn = extras.warn ?? ((message: string) => console.warn(message));
   const environment = lockEnvironment;
+  const profilePath = extras.profilePath ?? defaultProfilePath(process.env, env.home);
   const proceed = async (
     lock: import("./lockfile.ts").GatewayLock,
     session: StateSession | null,
+    receipt: Receipt | null,
   ): Promise<{ alreadyPresent: number; installed: number; repaired: number }> => {
     const pluginId = resolvePluginId(scopedOptions, vendor);
     const existing = lock.plugins[pluginId];
-    const agentsToInstall = await agentsNeedingInstall(
+    // The repository policy is read first: an install is only current when
+    // its output already has the form the policy asks for.
+    const projectRepo = scope === "project" ? await readRepoContext(env.cwd, extras.git) : null;
+    const current = await agentsNeedingInstall(
       existing,
       scopedOptions.agents,
       scopedOptions.skills,
       environment,
       scopedOptions.projector,
+      (agent, skill) => receipt?.aliases[aliasKey(pluginId, agent, "skill", skill)] ?? skill,
+    );
+    // Committed output must be copies: links left from excluded output (or a
+    // policy switch) are moved to copies by reinstalling those hosts.
+    // So must copies an earlier excluded install hid: while the managed block
+    // still lists them they are not committable, and the reinstall releases
+    // those patterns (or refuses when another worktree still needs them).
+    const linked =
+      projectRepo?.output === "committed" && existing
+        ? [
+            ...(await agentsWithLinkedOutput(existing, scopedOptions.agents)),
+            ...(await agentsWithExcludedOutput(existing, scopedOptions.agents, projectRepo)),
+          ]
+        : [];
+    const agentsToInstall = [...new Set([...current, ...linked])].filter((agent) =>
+      scopedOptions.agents.includes(agent),
     );
     const alreadyPresent = scopedOptions.agents.length - agentsToInstall.length;
     const repaired = existing
@@ -929,12 +983,19 @@ export async function install(
     if (agentsToInstall.length === 0 && !extras.dryRun) {
       return { alreadyPresent, installed, repaired };
     }
-    const doctorCapabilities =
+    // A host's persisted profile mode sits between its locked record and
+    // doctor: it picks native or file delivery, and the scope picks the file mode.
+    const profileProjectors =
       vendor || scopedOptions.projector
         ? {}
+        : await profileProjectorsFor(agentsToInstall, existing, profilePath);
+    const probed = agentsToInstall.filter((agent) => !profileProjectors[agent]);
+    const doctorCapabilities = {
+      ...(vendor || scopedOptions.projector
+        ? {}
         : extras.dryRun
-          ? await cachedCapabilities(agentsToInstall, existing, extras.hostCapabilities, env.home)
-          : await resolveDoctorCapabilities(agentsToInstall, existing, {
+          ? await cachedCapabilities(probed, existing, extras.hostCapabilities, env.home)
+          : await resolveDoctorCapabilities(probed, existing, {
               cwd: environment.cwd,
               exec: extras.exec,
               home: environment.home,
@@ -942,7 +1003,9 @@ export async function install(
               prompt: extras.prompt,
               scope,
               yes: scopedOptions.yes,
-            });
+            })),
+      ...profileProjectors,
+    };
     const lanes = partitionProjectorLanes(
       agentsToInstall,
       scopedOptions.projector,
@@ -996,7 +1059,14 @@ export async function install(
       }
       throw new Error(unmanagedRequiredMessage(pluginId));
     }
+    // Project-scope file delivery is repo-materialize: read the repository
+    // (tracked paths, exclude file, its ai-skills.yaml policy) before planning.
+    const repo = lanes.explode.length > 0 ? projectRepo : null;
     const composition: InstallComposition = {
+      allowMarkerBlock: Boolean(scopedOptions.allowMarkerBlock),
+      publisher: vendor?.id ?? "lgtm-hq",
+      receipt,
+      repo,
       copy: scopedOptions.copy,
       description: await pluginDescription(pluginId, vendor, bakedPlugin),
       destRoots: allAgentSkillRoots(scope, environment, lock),
@@ -1037,6 +1107,7 @@ export async function install(
     for (const effect of irreversibleEffects(plans)) {
       warn(`note: ${effect} is not undone by rollback`);
     }
+    const verifyHidden = hiddenOutputCheck(repo, extras.git);
     try {
       await session.transact({
         hooks: extras.journal,
@@ -1049,9 +1120,13 @@ export async function install(
             adapters: { ...session.receipt?.fingerprints.adapters, ...adapterFingerprints(plans) },
             policy: session.receipt?.fingerprints.policy ?? null,
           },
-          plugins: mergeLockEntries(lock, entries).plugins,
+          ...receiptDelivery(session.receipt, plans),
+          plugins: stampDelivery(mergeLockEntries(lock, entries).plugins, scope),
         },
         ops: planOps(plans),
+        // Excluded output must really be hidden: a `.gitignore` negation can
+        // override the exclude file, so check git's view before committing.
+        ...(verifyHidden ? { verify: verifyHidden } : {}),
       });
     } catch (error) {
       if (error instanceof PlanApplyError) {
@@ -1073,10 +1148,15 @@ export async function install(
     return { alreadyPresent, installed, repaired };
   };
   if (extras.dryRun) {
-    // A dry run never takes the lock, recovers or writes.
-    return proceed(await readInstallState(scope, lockEnvironment), null);
+    // A dry run never takes the lock, recovers or writes, but it plans against
+    // the same receipt (ownership, aliases, blocks) the install would.
+    return proceed(
+      await readInstallState(scope, lockEnvironment),
+      null,
+      await readReceipt(scope, lockEnvironment),
+    );
   }
-  return withStateSession(
+  const counts = await withStateSession(
     {
       env: lockEnvironment,
       hooks: extras.exec ? { exec: extras.exec } : {},
@@ -1086,8 +1166,104 @@ export async function install(
       report: warn,
       scope,
     },
-    (session) => proceed(session.view, session),
+    (session) => proceed(session.view, session, session.receipt),
   );
+  if (scopedOptions.mode) {
+    // The explicit choice becomes the mode of every requested host, including
+    // hosts that were already installed and needed no change.
+    try {
+      await writeProfileModes(
+        profilePath,
+        Object.fromEntries(scopedOptions.agents.map((agent) => [agent, scopedOptions.mode!])),
+      );
+    } catch (error) {
+      warn(
+        `installed, but could not record the delivery mode in ${profilePath}: ` +
+          (error instanceof Error ? error.message : String(error)),
+      );
+    }
+  }
+  return counts;
+}
+
+/**
+ * Agents whose recorded file output still includes a symlinked destination.
+ */
+async function agentsWithLinkedOutput(
+  existing: import("./lockfile.ts").PluginLockEntry,
+  agents: string[],
+): Promise<string[]> {
+  const linked: string[] = [];
+  for (const agent of agents) {
+    const install = existing.agents[agent];
+    if (
+      !install ||
+      install.root.startsWith("cli:") ||
+      agentProjector(existing, agent) !== "explode"
+    ) {
+      continue;
+    }
+    for (const name of skillNamesFromFiles(install.files)) {
+      const info = await lstat(join(install.root, name)).catch(() => null);
+      if (info?.isSymbolicLink()) {
+        linked.push(agent);
+        break;
+      }
+    }
+  }
+  return linked;
+}
+
+/**
+ * Agents whose recorded destinations the repository's managed exclude block
+ * still lists (output an earlier excluded install hid).
+ */
+async function agentsWithExcludedOutput(
+  existing: import("./lockfile.ts").PluginLockEntry,
+  agents: string[],
+  repo: import("./adapters/types.ts").RepoContext,
+): Promise<string[]> {
+  const listed = await managedExcludePaths(repo, nodeReadOnlyFs);
+  if (listed.size === 0) {
+    return [];
+  }
+  return agents.filter((agent) => {
+    const install = existing.agents[agent];
+    if (!install || install.root.startsWith("cli:")) {
+      return false;
+    }
+    return [...skillNamesFromFiles(install.files)].some((name) => {
+      const offset = relative(repo.top, join(install.root, name));
+      return listed.has(offset.split(sep).join("/"));
+    });
+  });
+}
+
+/**
+ * Projectors the consumer profile's `modes:` picks for agents without a
+ * locked record. Native entries for hosts without a native route are ignored.
+ *
+ * @throws {Error} When the profile is malformed.
+ */
+async function profileProjectorsFor(
+  agents: string[],
+  existing: import("./lockfile.ts").PluginLockEntry | undefined,
+  profilePath: string,
+): Promise<Record<string, "native" | "explode">> {
+  const modes = await readProfileModes(profilePath);
+  const projectors: Record<string, "native" | "explode"> = {};
+  for (const agent of agents) {
+    const mode = modes[agent];
+    if (!mode || existing?.agents?.[agent]) {
+      continue;
+    }
+    const projector = projectorFor(mode);
+    if (projector === PROJECTOR_NATIVE && nativeRoute(agent) === null) {
+      continue;
+    }
+    projectors[agent] = projector;
+  }
+  return projectors;
 }
 
 /**
@@ -1215,6 +1391,7 @@ async function agentsNeedingInstall(
   requestedSkills: string[],
   lockEnvironment?: LockEnvironment,
   projectorOverride?: "native" | "explode" | null,
+  destinationOf: (agent: string, skill: string) => string = (_agent, skill) => skill,
 ): Promise<string[]> {
   if (!existing) {
     return requestedAgents;
@@ -1243,7 +1420,11 @@ async function agentsNeedingInstall(
     if (!healthy.has(agent)) {
       return true;
     }
-    return !agentCoversSkills(locked, requestedSkills);
+    // A renamed destination (receipt alias) covers its capability.
+    return !agentCoversSkills(
+      locked,
+      requestedSkills.map((skill) => destinationOf(agent, skill)),
+    );
   });
 }
 

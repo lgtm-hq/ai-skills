@@ -72,7 +72,7 @@ export function isAdapterDryRun(
  * Run the wrapper command.
  */
 export async function runCli(argv: string[]): Promise<void> {
-  const { command, options, display } = parseArguments(argv);
+  const { command, display, notices, options } = parseArguments(argv);
   if (display) {
     console.log(
       display === "version"
@@ -80,6 +80,9 @@ export async function runCli(argv: string[]): Promise<void> {
         : formatHelp(argv[0] === command ? command : undefined),
     );
     return;
+  }
+  for (const notice of notices) {
+    console.warn(`note: ${notice}`);
   }
   if (isAdapterDryRun(command, options.engine)) {
     console.log(await dryRunInstall(options));

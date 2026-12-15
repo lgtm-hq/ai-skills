@@ -5,6 +5,6 @@ export const CLAUDE_CODE_HOST: HostDefinition = {
   id: "claude-code",
   label: "Claude Code (plugin CLI)",
   skillDir: ".claude/skills",
-  defaultMode: "native",
+  defaultMode: "native-plugin",
   native: { kind: "cli", adapter: "claude-cli", binary: "claude" },
 };

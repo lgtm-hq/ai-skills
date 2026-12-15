@@ -4,6 +4,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { hostSkillPaths } from "./adapters/hosts.ts";
+import type { Mode, Scope } from "./adapters/types.ts";
+import { isMode, isScope, modeFromProjector, scopeFromState } from "./modes/plan.ts";
 import { getPackageVersion } from "./package-version.ts";
 
 export const LOCKFILE_VERSION = 2;
@@ -318,6 +320,39 @@ export function skillNamesFromFiles(files: Record<string, string>): Set<string> 
 }
 
 /**
+ * Stamp every agent record with the delivery mode and scope it was installed
+ * with, derived from its projector and the state scope (project-scope file
+ * delivery is `repo-materialize`).
+ */
+export function withDelivery(
+  entry: PluginLockEntry,
+  stateScope: "global" | "project",
+): PluginLockEntry {
+  const scope = scopeFromState(stateScope);
+  const agents: Record<string, AgentInstall> = {};
+  for (const [agent, install] of Object.entries(entry.agents)) {
+    agents[agent] = {
+      ...install,
+      mode: modeFromProjector(projectorOf(install, entry.projector), scope),
+      scope,
+    };
+  }
+  return { ...entry, agents };
+}
+
+/**
+ * `withDelivery` for every plugin record of one scope.
+ */
+export function stampDelivery(
+  plugins: Record<string, PluginLockEntry>,
+  stateScope: "global" | "project",
+): Record<string, PluginLockEntry> {
+  return Object.fromEntries(
+    Object.entries(plugins).map(([pluginId, entry]) => [pluginId, withDelivery(entry, stateScope)]),
+  );
+}
+
+/**
  * Projector recorded for one agent, falling back to the plugin-level value.
  */
 export function agentProjector(entry: PluginLockEntry, agent: string): "native" | "explode" {
@@ -464,6 +499,13 @@ function isValidAgentInstall(install: unknown): boolean {
   ) {
     return false;
   }
+  // Records written before #581 carry neither field; newer ones carry both.
+  if (
+    (record.mode !== undefined || record.scope !== undefined) &&
+    !(isMode(record.mode) && isScope(record.scope))
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -606,10 +648,13 @@ function mergeAgentInstalls(previous: AgentInstall, incoming: AgentInstall): Age
     (previous.projector !== undefined &&
       incoming.projector !== undefined &&
       previous.projector !== incoming.projector);
+  const mode = incoming.mode ?? previous.mode;
+  const scope = incoming.scope ?? previous.scope;
   return {
     files: replaceFiles ? { ...incoming.files } : { ...previous.files, ...incoming.files },
     root: incoming.root,
     ...(projector === PROJECTOR_NATIVE || projector === PROJECTOR_EXPLODE ? { projector } : {}),
+    ...(mode && scope ? { mode, scope } : {}),
   };
 }
 
@@ -659,6 +704,10 @@ export interface AgentInstall {
   files: Record<string, string>;
   projector?: "native" | "explode";
   root: string;
+  /** Delivery mode this record was installed with (#581; absent on older records). */
+  mode?: Mode;
+  /** Install scope this record was installed at (#581; absent on older records). */
+  scope?: Scope;
 }
 
 export interface PluginLockEntry {

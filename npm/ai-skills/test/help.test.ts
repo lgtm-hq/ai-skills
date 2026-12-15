@@ -20,6 +20,16 @@ async function output(args: string[]): Promise<string> {
 }
 
 describe("gateway help and version", () => {
+  test("install help lists the delivery mode and scope flags", async () => {
+    const help = await output(["install", "--help"]);
+    expect(help).toContain("--scope <scope>");
+    expect(help).toContain("--mode <mode>");
+    expect(help).toContain("native-plugin, user-explode or repo-materialize");
+    expect(help).toContain("--allow-marker-block");
+    expect(help).toContain("Deprecated: --scope user");
+    expect(parseArguments(["install", "--mode", "user-explode", "--help"]).display).toBe("help");
+  });
+
   test.each(["-h", "--help"])(
     "%s explains managed bundles and individual updates",
     async (flag) => {

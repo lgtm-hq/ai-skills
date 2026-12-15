@@ -1,8 +1,9 @@
+import { projectorFor } from "../modes/plan.ts";
+import type { Projector } from "../modes/plan.ts";
 import { HOST_DEFINITIONS, defaultHostMode, nativeRoute } from "./hosts.ts";
-import type { Mode } from "./types.ts";
 
-const NATIVE: Mode = "native";
-const EXPLODE: Mode = "explode";
+const NATIVE: Projector = "native";
+const EXPLODE: Projector = "explode";
 
 /**
  * Hosts that can receive a native plugin (tree drop or CLI).
@@ -14,11 +15,11 @@ export const NATIVE_PROJECTOR_AGENTS: ReadonlySet<string> = new Set(
 /**
  * Default projector when doctor has no cache yet (issue #376).
  *
- * Read from each host definition. Install consults ``sk doctor``'s host cache
- * before this default.
+ * Read from each host definition's default delivery mode. Install consults
+ * ``sk doctor``'s host cache before this default.
  */
-export const DEFAULT_PROJECTOR_BY_AGENT: Readonly<Record<string, Mode>> = Object.fromEntries(
-  HOST_DEFINITIONS.map((host) => [host.id, host.defaultMode]),
+export const DEFAULT_PROJECTOR_BY_AGENT: Readonly<Record<string, Projector>> = Object.fromEntries(
+  HOST_DEFINITIONS.map((host) => [host.id, projectorFor(host.defaultMode)]),
 );
 
 /**
@@ -30,21 +31,19 @@ export const DEFAULT_PROJECTOR_BY_AGENT: Readonly<Record<string, Mode>> = Object
  */
 export function resolveProjector(
   agent: string,
-  override?: Mode | null,
+  override?: Projector | null,
   options: { vendor?: boolean } = {},
-): Mode {
+): Projector {
   if (options.vendor) {
     if (override === NATIVE) {
-      throw new Error(
-        "--projector native is first-party only; omit --vendor or use --projector explode",
-      );
+      throw new Error("--mode native-plugin is first-party only; omit --vendor or use a file mode");
     }
     return EXPLODE;
   }
   if (override === NATIVE || override === EXPLODE) {
     return override;
   }
-  return defaultHostMode(agent);
+  return projectorFor(defaultHostMode(agent));
 }
 
 /**
@@ -52,11 +51,12 @@ export function resolveProjector(
  *
  * @throws {Error} When native is requested for an explode-only host.
  */
-export function assertProjectorSupported(agent: string, projector: Mode): void {
+export function assertProjectorSupported(agent: string, projector: Projector): void {
   if (projector !== NATIVE || nativeRoute(agent) !== null) {
     return;
   }
   throw new Error(
-    `Native projector is not supported for agent "${agent}". Use --projector explode.`,
+    `Native plugin delivery is not supported for agent "${agent}". Use --mode user-explode ` +
+      "(user scope) or --mode repo-materialize (project scope).",
   );
 }

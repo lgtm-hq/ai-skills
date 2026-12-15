@@ -33,10 +33,10 @@ function input(host: string, overrides: Partial<PlanInput> = {}, extra = {}): Pl
       skills: ["lint", "test"].map((name) => ({ name, source: `${CATALOG}/${name}` })),
       version: "1.2.3",
     },
-    mode: "explode",
+    mode: "user-explode",
     owned: [],
     role: "skill",
-    scope: "global",
+    scope: "user",
     ...overrides,
   };
 }
@@ -113,7 +113,7 @@ describe("plan() purity", () => {
     const plan = await skillExplodeAdapter.plan(
       input(
         "cursor",
-        { options: { copy: true }, owned: ["lint"], scope: "project" },
+        { mode: "repo-materialize", options: { copy: true }, owned: ["lint"], scope: "project" },
         {
           [`${CWD}/.cursor/skills/lint/SKILL.md`]: "# old lint\n",
         },
@@ -143,7 +143,7 @@ describe("plan() purity", () => {
       skillExplodeAdapter.plan(
         input("codex", {}, { [`${HOME}/.codex/skills/lint/SKILL.md`]: "# someone else\n" }),
       ),
-    ).rejects.toThrow("Explode collision");
+    ).rejects.toThrow("Destination collision with local or unowned content");
   });
 
   test("cursor-drop replaces owned skills and leaves untracked files alone", async () => {
@@ -151,7 +151,7 @@ describe("plan() purity", () => {
     const plan = await cursorDropAdapter.plan(
       input(
         "cursor",
-        { mode: "native", owned: ["lint", "retired"] },
+        { mode: "native-plugin", owned: ["lint", "retired"] },
         {
           [`${root}/skills/retired/SKILL.md`]: "# retired\n",
           [`${root}/skills/lint/SKILL.md`]: "# old lint\n",
@@ -173,7 +173,7 @@ describe("plan() purity", () => {
       cursorDropAdapter.plan(
         input(
           "cursor",
-          { mode: "native" },
+          { mode: "native-plugin" },
           {
             [`${HOME}/.cursor/plugins/local/review/README.md`]: "someone else\n",
           },
@@ -188,7 +188,7 @@ describe("plan() purity", () => {
   ] as const)(
     "%#: CLI adapters render a local envelope and register only that directory",
     async (adapter, host, binary) => {
-      const plan = await adapter.plan(input(host, { mode: "native" }));
+      const plan = await adapter.plan(input(host, { mode: "native-plugin" }));
       assertBuiltinPlan(plan);
       const envelope = `${HOME}/.ai-skills/native/${host}`;
       expect(plan.roots).toEqual([envelope]);
@@ -234,7 +234,7 @@ describe("plan() purity", () => {
     const plan = await claudeCliAdapter.plan(
       input(
         "claude-code",
-        { mode: "native" },
+        { mode: "native-plugin" },
         {
           [`${envelope}/.claude-plugin/marketplace.json`]: JSON.stringify({
             plugins: [{ name: "git-pr", source: "./git-pr" }, { name: "review" }],
@@ -266,7 +266,7 @@ describe("skill names at plan time", () => {
         skills: [{ name: "../escape", source: `${CATALOG}/lint` }],
         version: "1.2.3",
       },
-      mode: host === "codex" ? "explode" : "native",
+      mode: host === "codex" ? "user-explode" : "native-plugin",
     });
 
   test.each([
@@ -290,7 +290,9 @@ describe("envelope marketplace index", () => {
 
   test("fails the plan closed on a malformed index instead of dropping other plugins", async () => {
     await expect(
-      claudeCliAdapter.plan(input("claude-code", { mode: "native" }, { [index]: "{not json" })),
+      claudeCliAdapter.plan(
+        input("claude-code", { mode: "native-plugin" }, { [index]: "{not json" }),
+      ),
     ).rejects.toThrow(`Refusing to rewrite malformed marketplace index ${index}`);
   });
 
@@ -314,7 +316,7 @@ describe("envelope marketplace index", () => {
       },
     });
     await expect(
-      claudeCliAdapter.plan({ ...input("claude-code", { mode: "native" }), fs: unreadable }),
+      claudeCliAdapter.plan({ ...input("claude-code", { mode: "native-plugin" }), fs: unreadable }),
     ).rejects.toThrow("EACCES");
   });
 });
@@ -323,9 +325,9 @@ describe("support reports", () => {
   const request = (host: string, overrides: Partial<SupportRequest> = {}): SupportRequest => ({
     host,
     localSource: true,
-    mode: "native",
+    mode: "native-plugin",
     role: "skill",
-    scope: "global",
+    scope: "user",
     ...overrides,
   });
   const ids = (adapter: typeof claudeCliAdapter, req: SupportRequest) =>
@@ -370,12 +372,17 @@ describe("support reports", () => {
   });
 
   test("refuse other modes, roles and hosts", () => {
-    expect(skillExplodeAdapter.support(request("codex")).reason).toContain("mode explode");
+    expect(skillExplodeAdapter.support(request("codex")).reason).toContain("not native-plugin");
     expect(
-      skillExplodeAdapter.support(request("codex", { mode: "explode", role: "workflow" })).reason,
+      skillExplodeAdapter.support(request("codex", { mode: "user-explode", scope: "project" }))
+        .reason,
+    ).toContain("project scope uses repo-materialize");
+    expect(
+      skillExplodeAdapter.support(request("codex", { mode: "user-explode", role: "workflow" }))
+        .reason,
     ).toContain("#583");
     expect(claudeCliAdapter.support(request("cursor")).route).toBe("unavailable");
-    expect(skillExplodeAdapter.support(request("codex", { mode: "explode" })).route).toBe(
+    expect(skillExplodeAdapter.support(request("codex", { mode: "user-explode" })).route).toBe(
       "available",
     );
   });

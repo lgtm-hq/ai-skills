@@ -460,7 +460,7 @@ describe("native CLI projector", () => {
     const home = await mkdtemp(join(tmpdir(), "ai-skills-cli-port-"));
     await mkdir(join(home, "catalog/review"), { recursive: true });
     await writeFile(join(home, "catalog/review/SKILL.md"), "# review\n");
-    const plan = await adapterFor(agent, PROJECTOR_NATIVE).plan({
+    const plan = await adapterFor(agent, "native-plugin").plan({
       env: { cwd: home, home },
       fs: nodeReadOnlyFs,
       host: agent,
@@ -470,10 +470,10 @@ describe("native CLI projector", () => {
         skills: [{ name: "review", source: join(home, "catalog/review") }],
         version: "0.23.0",
       },
-      mode: PROJECTOR_NATIVE,
+      mode: "native-plugin",
       owned: [],
       role: "skill",
-      scope: "global",
+      scope: "user",
     });
     try {
       return {
@@ -634,7 +634,7 @@ describe("native CLI projector", () => {
 
   test("rejects native delivery on explode-only hosts", () => {
     expect(() => assertProjectorSupported("codex", PROJECTOR_NATIVE)).toThrow(
-      'Native projector is not supported for agent "codex"',
+      'Native plugin delivery is not supported for agent "codex"',
     );
     expect(() => assertProjectorSupported("cursor", PROJECTOR_NATIVE)).not.toThrow();
   });

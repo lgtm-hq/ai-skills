@@ -1,8 +1,9 @@
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 
 import { JournalTxn, PlanApplyError, assertInsideRoots } from "../journal/journal.ts";
 import type { ApplyHooks, ExecFn, JournalIo } from "../journal/journal.ts";
 import type { PlannedOp } from "../journal/recover.ts";
+import { stateScopeFor } from "../modes/plan.ts";
 import { existsNoFollow, isAbsent, nodeReadOnlyFs, sha256 } from "./fs.ts";
 import type { AdapterPlan, Op, ReadOnlyFs, VerifyResult } from "./types.ts";
 
@@ -39,14 +40,24 @@ export interface Transaction {
 
 /**
  * Journal ops for composed plans, in application order, each tagged with its
- * plan's owner and declared roots.
+ * plan's owner and declared roots. Shared-file edits (exclude and marker
+ * blocks) carry no owner, so the receipt never records those files as owned.
  */
 export function planOps(plans: AdapterPlan[]): PlannedOp[] {
   return plans.flatMap((plan) =>
     plan.ops.map((op) => ({
       op,
-      origin: { adapter: plan.adapter, host: plan.host, owner: plan.pluginId },
+      origin: {
+        adapter: plan.adapter,
+        host: plan.host,
+        owner: op.kind === "write-file" && op.shared ? "" : plan.pluginId,
+      },
       roots: plan.roots,
+      // Shared files (the exclude file may live outside the work tree) are
+      // resolved separately and never take the project base.
+      ...(plan.base && !(op.kind === "write-file" && op.shared && !op.confined)
+        ? { base: plan.base }
+        : {}),
     })),
   );
 }
@@ -59,9 +70,20 @@ export function planOps(plans: AdapterPlan[]): PlannedOp[] {
  */
 export async function assertPlansInsideRoots(plans: AdapterPlan[]): Promise<void> {
   for (const plan of plans) {
+    // A path an earlier op removes is recreated as a real directory before
+    // anything lands below it (a link replaced by a copy, for example); the
+    // journal checks those directories again when each op is applied.
+    const removed: string[] = [];
+    const replaced = (dir: string) =>
+      removed.some((path) => dir === path || dir.startsWith(`${path}${sep}`));
     for (const op of plan.ops) {
-      if (op.kind !== "host-exec") {
-        await assertInsideRoots(op.path, op.kind, plan.roots);
+      if (op.kind === "host-exec") {
+        continue;
+      }
+      const base = op.kind === "write-file" && op.shared && !op.confined ? undefined : plan.base;
+      await assertInsideRoots(op.path, op.kind, plan.roots, base, replaced);
+      if (op.kind === "remove-owned") {
+        removed.push(resolve(op.path));
       }
     }
   }
@@ -91,7 +113,7 @@ export async function applyPlan(plan: AdapterPlan, options: ExecuteOptions): Pro
     ops: planOps([plan]),
     planned: true,
     root: options.journalRoot,
-    scope: plan.scope,
+    scope: stateScopeFor(plan.scope),
     scopeDir: options.journalRoot,
   });
   const hooks: ApplyHooks = {

@@ -248,21 +248,21 @@ describe("sk rollback", () => {
       const { dir } = await scopeStateDir("project", environment(world));
       await runWorldCommand(world, "update");
 
-      const dry = sk(world, ["rollback", "--project", "--dry-run"]);
+      const dry = sk(world, ["rollback", "--scope", "project", "--dry-run"]);
       expect(dry.stderr).toBe("");
       expect(dry.status).toBe(0);
       expect(dry.stdout).toStartWith("rollback\tproject\tgeneration 2 -> 1\n");
       expect(dry.stdout).toContain("op\twrite-file\t./.agents/skills/zeta-alpha/SKILL.md\t");
       expect((await readReceipt("project", environment(world)))?.generation).toBe(2);
 
-      const applied = sk(world, ["rollback", "--project", "-y"]);
+      const applied = sk(world, ["rollback", "--scope", "project", "-y"]);
       expect(applied.stderr).toBe("");
       expect(applied.status).toBe(0);
       expect(applied.stdout).toEndWith("rolled back\tgeneration 2 -> 1\n");
       expect(await deliveredTree(world)).toEqual(v1);
       expect(await readdir(join(dir, "generations"))).toEqual([]);
 
-      const again = sk(world, ["rollback", "--project"]);
+      const again = sk(world, ["rollback", "--scope", "project"]);
       expect(again.status).toBe(1);
       expect(again.stderr).toContain("its preimages are no longer kept");
     });

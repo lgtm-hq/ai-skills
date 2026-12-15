@@ -32,7 +32,7 @@ Native projectors are the default for Cursor, Claude Code, and GitHub
 Copilot when the doctor cache
 (`~/.ai-skills/doctor.json`) says native — install probes and writes that
 cache on a miss. Ambiguous Claude Code / Copilot probes ask once; `-y`
-fails closed without writing the cache (`--projector explode` still
+fails closed without writing the cache (`--mode user-explode` still
 writes skill directories). Codex stays exploded. If you previously
 used the skills CLI or a per-skill gateway cart, wipe and reinstall, or
 switch to a host plugin marketplace command below.
@@ -79,13 +79,13 @@ ln -s "$(pwd)/ai-skills" ~/.cursor/plugins/local/ai-skills
 
 ```bash
 bun add -g @lgtm-hq/ai-skills@0.33.0
-sk install -y --global -a cursor --bundle review
+sk install -y --scope user -a cursor --bundle review
 ```
 
 `skill` is an alias for `sk`. For a pinned, install-free run:
 
 ```bash
-bunx --package=@lgtm-hq/ai-skills@0.33.0 sk install -y --global \
+bunx --package=@lgtm-hq/ai-skills@0.33.0 sk install -y --scope user \
   -a cursor --bundle review
 ```
 
@@ -108,19 +108,57 @@ For example, `sk install --bundle git-pr` includes the `commit` skill.
 To install just that skill, run `npx skills add lgtm-hq/ai-skills --skill commit`.
 This install is unmanaged and updated separately from `sk update`.
 
-`--projector native|explode` overrides delivery. Without it, install consults
+Every install has a delivery mode and a scope (`--mode`, `--scope`):
+
+| Mode               | Scope                                         | Writes                                           |
+| ------------------ | --------------------------------------------- | ------------------------------------------------ |
+| `native-plugin`    | `user` (`project` where the host supports it) | host plugin store or CLI registration            |
+| `user-explode`     | `user`                                        | host user directories, such as `~/.codex/skills` |
+| `repo-materialize` | `project`                                     | the repository, such as `.cursor/skills`         |
+
+A mode that does not fit the scope is rejected; the scope never changes
+silently. `repo-materialize` creates only paths git does not track and hides
+them in a managed block of `.git/info/exclude` (the file
+`git rev-parse --git-path info/exclude` names, so worktrees and submodules
+work). An install, update or remove that would change a tracked file is
+`policy-blocked` before anything is written, and an install or update fails
+and rolls back if an ignore rule (such as a `.gitignore` negation) would still
+show its output to git. Output directories reached through a symlink (for
+example a `.agents` or `.codex/skills` moved elsewhere and linked back) are
+refused, and a replacement stops when a directory holds files the gateway did
+not install. The repository's own `ai-skills.yaml` can set
+`policy.repoMaterialize: committed` to keep the output visible to git instead;
+it is then written as copies rather than links into one checkout (a reinstall
+converts earlier links and drops their exclusions), and it may rewrite
+tracked files the receipt owns. `overrides.collisions` in that file
+(bare or qualified capability IDs) keeps, skips or renames a destination;
+other collisions with content the gateway does not own are rejected before
+anything is written, and a renamed destination is kept on later updates.
+`--allow-marker-block` lets a shared file such as `AGENTS.md` receive a
+managed, hash-checked block keyed by package ID; every other byte of the file
+is kept, and updates of a recorded block need no new consent. `remove` takes
+the block and the exclude entries out again (keeping any another worktree
+still needs) and releases the project's skill store with its last consumer.
+An explicit `--mode` is remembered per host under `modes:` in the consumer
+profile (`~/.config/ai-skills/selection.yaml`).
+The older `--projector native|explode` and `--global/--project` flags still
+work and print a deprecation notice: `native` is `native-plugin`, and
+`explode` is `user-explode` at user scope and `repo-materialize` at project
+scope.
+
+Without `--mode`, install consults
 `sk doctor`'s host cache (`~/.ai-skills/doctor.json`) for hosts that are not
-already locked: probe Claude Code / Copilot for a working `plugin`
-subcommand, and Cursor for `~/.cursor/plugins/local/`. Ambiguous Claude
-Code / Copilot probes ask once; `-y` fails closed without writing the
-cache. Locked agents keep their projector until `--migrate` or
-`--projector`. Codex stays exploded.
+already locked or set in the profile: probe Claude Code / Copilot for a
+working `plugin` subcommand, and Cursor for `~/.cursor/plugins/local/`.
+Ambiguous Claude Code / Copilot probes ask once; `-y` fails closed without
+writing the cache. Locked agents keep their mode until `--migrate` or
+`--mode`. Codex stays exploded.
 Vendor installs stay exploded. Native delivery installs only a locally
 rendered, filtered copy of the plugin: Cursor gets a tree under
 `plugins/local/`, and Claude Code / Copilot register a local marketplace
 under `~/.ai-skills/native/<host>/` instead of the remote repository. Both
 need a catalog checkout (`skills/` + `.claude-plugin/`). Without one, implicit
-native falls back to explode, and `--projector native` fails closed.
+native falls back to file delivery, and `--mode native-plugin` fails closed.
 Managed installs never hand off to the upstream `skills` CLI: a first-party
 install with no local catalog fails closed. `--unmanaged` runs that CLI as an
 explicit, labeled handoff that writes no gateway lock, so `sk` cannot verify,
@@ -133,7 +171,7 @@ would run and runs nothing.
 `--repair` first recovers any interrupted transaction, then restores missing
 files; `--migrate <host>` cutovers locked
 first-party plugins on that host (native migrate skips vendor plugins).
-`sk install --projector` cutovers one plugin.
+`sk install --mode` cutovers one plugin.
 See [docs/smoke-test.md](docs/smoke-test.md).
 
 > [!WARNING]
@@ -242,11 +280,11 @@ JSON as build output. Settled _why_ lives in
 
 ```bash
 sk vendors   # offline: baked vendors + SHAs
-sk list --global
-sk update -y --global -a cursor
-sk adopt -y --project
-sk rollback --project --dry-run
-sk rollback --global
+sk list --scope user
+sk update -y --scope user -a cursor
+sk adopt -y --scope project
+sk rollback --scope project --dry-run
+sk rollback --scope user
 ```
 
 First-party gateway installs resolve `lgtm-hq/ai-skills@v0.33.0`.

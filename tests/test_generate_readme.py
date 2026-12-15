@@ -156,7 +156,7 @@ def test_repo_readme_install_paths_are_plugin_level() -> None:
     assert_that(readme).contains("claude plugin install git-pr@ai-skills")
     assert_that(readme).contains("copilot plugin marketplace add lgtm-hq/ai-skills")
     assert_that(readme).contains("copilot plugin install git-pr@ai-skills")
-    assert_that(readme).contains("sk install -y --global -a cursor --bundle review")
+    assert_that(readme).contains("sk install -y --scope user -a cursor --bundle review")
     assert_that(readme).contains("git clone https://github.com/lgtm-hq/ai-skills.git")
     assert_that(readme).contains("~/.cursor/plugins/local/ai-skills")
     assert_that(readme).contains("mkdir -p ~/.cursor/plugins/local")
@@ -166,7 +166,7 @@ def test_repo_readme_install_paths_are_plugin_level() -> None:
         "npx skills add lgtm-hq/ai-skills --skill commit",
         "unmanaged and updated separately from `sk update`",
     )
-    assert_that(readme).does_not_contain("--all")
+    assert_that(readme).does_not_match(r"--all\b")
     assert_that(readme).does_not_contain("Toggle skills")
     assert_that(readme).does_not_contain("The seven first-party plugins")
 

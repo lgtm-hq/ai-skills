@@ -1,7 +1,9 @@
 import { readdir, rename, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 
-import type { Scope } from "../adapters/types.ts";
+import { sha256 } from "../adapters/fs.ts";
+import { aliasOwner } from "../modes/plan.ts";
+import type { StateScope as Scope } from "../adapters/types.ts";
 import { readLockfile } from "../lockfile.ts";
 import type { GatewayLock, LockEnvironment, PluginLockEntry } from "../lockfile.ts";
 import { getPackageVersion } from "../package-version.ts";
@@ -43,19 +45,34 @@ export interface PlannedOp {
   op: JournalOp;
   origin: OpOrigin;
   roots: string[];
+  /** Trusted project directory every directory down to the op must be real under. */
+  base?: string;
 }
 
 /** Run-time removals and host steps a transaction journals as it goes. */
 export interface DynamicOps {
   /**
    * Remove a file or symlink like `unlink` (an absent path throws `ENOENT`),
-   * journaling its preimage first.
+   * journaling its preimage first. With `expectHash`, a file whose content
+   * no longer matches is left alone and the call throws `ECHANGED`.
    */
-  removeFile(path: string): Promise<void>;
+  removeFile(path: string, expectHash?: string): Promise<void>;
   /** Remove an empty directory like `rmdir` (a non-empty one throws). */
   removeDir(path: string): Promise<void>;
   /** Run a host step; resolves to whether it changed host state. */
   exec(op: Extract<JournalOp, { kind: "host-exec" }>, origin: OpOrigin): Promise<boolean>;
+  /**
+   * Rewrite a shared file the gateway does not own (an exclude or marker
+   * block edit), journaling its preimage first. `root` is the file itself.
+   * `expectHash` is the hash the content was computed from (`null`: absent);
+   * a file changed since then is refused rather than overwritten.
+   */
+  writeShared(
+    path: string,
+    content: Uint8Array,
+    expectHash: string | null,
+    confined?: boolean,
+  ): Promise<void>;
 }
 
 /** What `transact` commits. */
@@ -64,8 +81,13 @@ export interface TransactArgs {
   ops: PlannedOp[];
   next: NextState;
   /** Owner and roots for dynamic removals. */
-  dynamicOrigin?: { origin: OpOrigin; roots: string[] };
+  dynamicOrigin?: { origin: OpOrigin; roots: string[]; base?: string };
   dynamic?: (ops: DynamicOps) => Promise<void>;
+  /**
+   * Check the applied result before the commit point; a failure compensates
+   * every applied op like any other failure.
+   */
+  verify?: () => Promise<void>;
   hooks?: ApplyHooks & { failBeforeCommit?: boolean };
   keepGenerations?: number | null;
   rollbackOf?: number;
@@ -249,7 +271,9 @@ async function transact(
     kind: args.kind,
     next: args.next,
     ops: args.ops,
-    planned: args.dynamic === undefined,
+    // Recovery cannot repeat a verify step, so such a transaction is never
+    // rolled forward from the journal: it is compensated instead.
+    planned: args.dynamic === undefined && args.verify === undefined,
     root: session.root,
     scope: session.scope,
     scopeDir: session.scopeDir,
@@ -260,6 +284,7 @@ async function transact(
     if (args.dynamic) {
       await args.dynamic(dynamicOps(txn, args.dynamicOrigin, hooks));
     }
+    await args.verify?.();
     if (hooks.failBeforeCommit) {
       throw new Error("injected failure before commit");
     }
@@ -373,6 +398,10 @@ export function buildReceipt(txn: JournalTxn, base: Receipt | null): Receipt {
     switch (op.kind) {
       case "write-file":
       case "symlink": {
+        if (op.kind === "write-file" && op.shared) {
+          // Exclude and marker-block edits never make the file owned.
+          break;
+        }
         const pre = progress.begin?.pre;
         paths[op.path] = {
           hash: resultHash(op)!,
@@ -412,12 +441,27 @@ export function buildReceipt(txn: JournalTxn, base: Receipt | null): Receipt {
     }
   }
   const owners = new Set(Object.keys(intent.next.plugins));
+  // Shared content a removed plugin wrote but a remaining one still uses
+  // (a skill store) passes to that consumer with its recorded hashes.
+  for (const [path, owner] of Object.entries(intent.next.transfer ?? {})) {
+    if (paths[path] && owners.has(owner)) {
+      paths[path] = { ...paths[path], owner };
+    }
+  }
   return {
-    aliases: base?.aliases ?? {},
+    // Removed plugins drop their aliases, so a removed capability's
+    // destination is free again.
+    aliases: Object.fromEntries(
+      Object.entries(intent.next.aliases ?? base?.aliases ?? {}).filter(([key]) =>
+        owners.has(aliasOwner(key)),
+      ),
+    ),
     artifactDigest: intent.next.artifactDigest,
     committedAt,
     configKeys: Object.fromEntries(
-      Object.entries(base?.configKeys ?? {}).filter(([, value]) => owners.has(value.owner)),
+      Object.entries(intent.next.configKeys ?? base?.configKeys ?? {}).filter(([, value]) =>
+        owners.has(value.owner),
+      ),
     ),
     fingerprints: {
       adapters: { ...base?.fingerprints.adapters, ...intent.next.fingerprints.adapters },
@@ -471,12 +515,19 @@ function dynamicOps(
 ): DynamicOps {
   const origin = owner?.origin ?? { adapter: "gateway", host: "", owner: "" };
   const roots = owner?.roots ?? [];
+  const base = owner?.base;
   return {
-    async removeFile(path) {
+    async removeFile(path, expectHash) {
       const hash = await currentHash(path);
       if (hash === null) {
         throw Object.assign(new Error(`ENOENT: no such file or directory, unlink '${path}'`), {
           code: "ENOENT",
+        });
+      }
+      if (expectHash !== undefined && hash !== expectHash) {
+        // Edited since it was recorded: the caller keeps it.
+        throw Object.assign(new Error(`${path} changed since it was installed`), {
+          code: "ECHANGED",
         });
       }
       if (hash.startsWith("tree:")) {
@@ -492,10 +543,11 @@ function dynamicOps(
         origin,
         roots,
         hooks,
+        base,
       );
     },
     async removeDir(path) {
-      const done = await txn.applyDynamic({ kind: "rmdir", path }, origin, roots, hooks);
+      const done = await txn.applyDynamic({ kind: "rmdir", path }, origin, roots, hooks, base);
       if (done.kept) {
         throw Object.assign(new Error(`ENOTEMPTY: directory not removed, rmdir '${path}'`), {
           code: "ENOTEMPTY",
@@ -505,6 +557,24 @@ function dynamicOps(
     async exec(op, opOrigin) {
       const done = await txn.applyDynamic(op, opOrigin, [], hooks);
       return Boolean(done.effective);
+    },
+    async writeShared(path, content, expectHash, confined) {
+      await txn.applyDynamic(
+        {
+          content,
+          expectHash,
+          hash: sha256(content),
+          kind: "write-file",
+          path,
+          shared: true,
+          ...(confined ? { confined: true as const } : {}),
+        },
+        { ...origin, owner: "" },
+        [path],
+        hooks,
+        // A marker file inside the project keeps the project base.
+        confined ? base : undefined,
+      );
     },
   };
 }

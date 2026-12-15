@@ -206,7 +206,7 @@ describe("install --dry-run", () => {
       await rm(cwd, { force: true, recursive: true });
     }
     expect(lines.join("\n")).toStartWith(
-      "plan\treview\tcodex\tskill-explode\texplode\tproject\trecovery=reversible",
+      "plan\treview\tcodex\tskill-explode\trepo-materialize\tproject\trecovery=reversible",
     );
   });
 });

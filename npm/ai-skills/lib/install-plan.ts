@@ -12,6 +12,7 @@ import type {
   Op,
   PlanInput,
   ReadOnlyFs,
+  RepoContext,
 } from "./adapters/types.ts";
 import {
   agentProjector,
@@ -21,6 +22,11 @@ import {
   skillNamesFromFiles,
 } from "./lockfile.ts";
 import type { PluginLockEntry } from "./lockfile.ts";
+import type { Receipt } from "./journal/receipts.ts";
+import { blockHash, MARKER_KEY_PREFIX, markerBody, markerConfigKey } from "./modes/marker-block.ts";
+import { fileModeFor, scopeFromState } from "./modes/plan.ts";
+import type { Projector } from "./modes/plan.ts";
+import { finalizeRepoPlans } from "./modes/repo.ts";
 
 /**
  * Everything an install decided before its first write: the lanes, the kept
@@ -40,6 +46,49 @@ export interface InstallComposition {
   sources: { explode: Record<string, string> | null; native: Record<string, string> | null };
   storeRoot: string;
   version: string;
+  /** Project scope: the repository read before planning (null outside a git work tree). */
+  repo?: RepoContext | null;
+  /**
+   * The scope's receipt (read without the write lock for dry runs), so a dry
+   * run and the install plan against the same ownership, aliases and blocks.
+   */
+  receipt?: Pick<Receipt, "aliases" | "configKeys" | "paths"> | null;
+  /** `--allow-marker-block`. */
+  allowMarkerBlock?: boolean;
+  /** Publisher of the plugin, for qualified capability IDs. */
+  publisher?: string;
+}
+
+/**
+ * Plan options every lane shares, derived from the receipt and records.
+ */
+function receiptOptions(composition: InstallComposition): PlanInput["options"] {
+  const receipt = composition.receipt ?? null;
+  const markerBlocks = Object.fromEntries(
+    Object.entries(receipt?.configKeys ?? {}).flatMap(([key, owned]) =>
+      key.startsWith(MARKER_KEY_PREFIX) ? [[key, owned.hash]] : [],
+    ),
+  );
+  const ownSkills = Object.values(composition.existing?.agents ?? {}).flatMap((install) =>
+    install.projector === PROJECTOR_NATIVE ? [] : [...skillNamesFromFiles(install.files)],
+  );
+  return {
+    aliases: { ...receipt?.aliases },
+    ...(composition.allowMarkerBlock ? { allowMarkerBlock: true } : {}),
+    ...(receipt
+      ? {
+          ownedHashes: Object.fromEntries(
+            Object.entries(receipt.paths).map(([path, owned]) => [path, owned.hash]),
+          ),
+        }
+      : {}),
+    markerBlocks,
+    // With a receipt, store ownership is the receipt's owned paths only: a
+    // host link to a store directory does not make it ours (an identical
+    // store found in place stays unclaimed). Legacy locks have no paths, so
+    // their records stand in.
+    storeSkills: receipt ? [] : [...new Set([...composition.retainStoreSkills, ...ownSkills])],
+  };
 }
 
 /**
@@ -51,6 +100,7 @@ export interface InstallComposition {
 export async function composeInstallPlans(
   composition: InstallComposition,
   fs: ReadOnlyFs = nodeReadOnlyFs,
+  options: { finalize?: boolean } = {},
 ): Promise<AdapterPlan[]> {
   const plans: AdapterPlan[] = [];
   const explodeRoots = composition.lanes.explode.map((agent) =>
@@ -97,7 +147,39 @@ export async function composeInstallPlans(
       }),
     );
   }
+  // One exclude edit and one edit per shared file for the whole transaction;
+  // a caller composing several plugins into one transaction finalizes once.
+  if (options.finalize !== false) {
+    await finalizeRepoPlans(plans, fs);
+  }
   return plans;
+}
+
+/**
+ * Receipt aliases and marker-block keys after `plans` commit.
+ *
+ * Aliases are merged over the receipt's so a capability keeps its
+ * destination on every update. A marker block is owned by key
+ * (`marker:<file>#<package>`) with the hash of the body it writes.
+ */
+export function receiptDelivery(
+  receipt: Pick<Receipt, "aliases" | "configKeys"> | null,
+  plans: AdapterPlan[],
+): { aliases: Receipt["aliases"]; configKeys: Receipt["configKeys"] } {
+  const aliases = { ...receipt?.aliases };
+  const configKeys = { ...receipt?.configKeys };
+  for (const plan of plans) {
+    Object.assign(aliases, plan.aliases ?? {});
+    for (const block of plan.materialize?.blocks ?? []) {
+      const key = markerConfigKey(block.path, block.key);
+      if (block.body === null) {
+        delete configKeys[key];
+      } else {
+        configKeys[key] = { hash: blockHash(markerBody(block.body)), owner: plan.pluginId };
+      }
+    }
+  }
+  return { aliases, configKeys };
 }
 
 /**
@@ -115,7 +197,7 @@ export function adapterFingerprints(plans: AdapterPlan[]): Partial<Record<Adapte
         hostExec: adapter.hostExec,
         hosts: adapter.hosts,
         id: adapter.id,
-        mode: adapter.mode,
+        modes: adapter.modes,
         opKinds: adapter.opKinds,
         recovery: adapter.recovery,
       }),
@@ -156,11 +238,11 @@ function storeSkillDir(storeRoot: string, path: string): string | null {
 export async function cachedCapabilities(
   agents: string[],
   existing: PluginLockEntry | undefined,
-  provided: Record<string, Mode> = {},
+  provided: Record<string, Projector> = {},
   home: string,
-): Promise<Record<string, Mode>> {
+): Promise<Record<string, Projector>> {
   const cache = await readDoctorCache({ home });
-  const capabilities: Record<string, Mode> = { ...provided };
+  const capabilities: Record<string, Projector> = { ...provided };
   for (const agent of agents) {
     const cached = cache.hosts[agent]?.capability;
     if (!capabilities[agent] && !existing?.agents?.[agent] && cached) {
@@ -249,22 +331,29 @@ function displayPath(path: string, env: { cwd: string; home: string }): string {
 async function planLane(
   composition: InstallComposition,
   agent: string,
-  mode: Mode,
+  projector: Projector,
   fs: ReadOnlyFs,
   options: PlanInput["options"],
 ): Promise<AdapterPlan> {
+  const scope = scopeFromState(composition.scope);
+  // Project-scope file delivery is repo-materialize (excluded unless the repo opts in).
+  const mode: Mode = projector === PROJECTOR_EXPLODE ? fileModeFor(scope) : "native-plugin";
   const sources =
-    mode === PROJECTOR_EXPLODE ? composition.sources.explode : composition.sources.native;
+    projector === PROJECTOR_EXPLODE ? composition.sources.explode : composition.sources.native;
   const plan = await adapterFor(agent, mode).plan({
     env: composition.env,
     fs,
     host: agent,
     kept: keptSet(composition, sources ?? {}),
     mode,
-    options,
+    options: {
+      ...options,
+      ...receiptOptions(composition),
+      ...(mode === "repo-materialize" ? { repo: composition.repo ?? null } : {}),
+    },
     owned: ownedSkills(composition.existing, agent),
     role: "skill",
-    scope: composition.scope,
+    scope,
   });
   assertBuiltinPlan(plan);
   return plan;
@@ -274,6 +363,7 @@ function keptSet(composition: InstallComposition, sources: Record<string, string
   return {
     description: composition.description,
     pluginId: composition.pluginId,
+    ...(composition.publisher === undefined ? {} : { publisher: composition.publisher }),
     skills: composition.skills.map((name) => {
       const source = sources[name];
       if (!source) {

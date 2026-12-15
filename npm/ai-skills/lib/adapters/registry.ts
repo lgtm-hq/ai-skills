@@ -1,9 +1,9 @@
 import { isKnownHost, nativeRoute } from "./hosts.ts";
-import { OP_KINDS } from "./types.ts";
+import { MODES, OP_KINDS } from "./types.ts";
 import type { AdapterId, AdapterPlan, DestinationAdapter, Mode, OpKind } from "./types.ts";
 
 const RECOVERY = new Set(["reversible", "compensating", "irreversible"]);
-const MODES = new Set(["native", "explode"]);
+const KNOWN_MODES: ReadonlySet<string> = new Set(MODES);
 
 /** Registration-time contract rule an adapter broke. */
 export type RegistrationRule =
@@ -55,8 +55,9 @@ export function createRegistry(): AdapterRegistry {
       // A host's native route names its adapter; otherwise use whichever
       // registered adapter serves this host and mode.
       const serves = (adapter: DestinationAdapter | undefined) =>
-        adapter !== undefined && adapter.mode === mode && adapter.hosts.includes(host);
-      const routed = mode === "native" ? adapters.get(nativeRoute(host)?.adapter ?? "") : undefined;
+        adapter !== undefined && adapter.modes.includes(mode) && adapter.hosts.includes(host);
+      const routed =
+        mode === "native-plugin" ? adapters.get(nativeRoute(host)?.adapter ?? "") : undefined;
       return serves(routed) ? routed : [...adapters.values()].find(serves);
     },
     list() {
@@ -99,14 +100,16 @@ function validateAdapter(
     !Array.isArray(candidate.hosts) ||
     !Array.isArray(candidate.opKinds) ||
     !Array.isArray(candidate.hostExec) ||
-    !MODES.has(candidate.mode as string) ||
+    !Array.isArray(candidate.modes) ||
+    candidate.modes.length === 0 ||
+    !candidate.modes.every((mode) => KNOWN_MODES.has(mode)) ||
     typeof candidate.support !== "function" ||
     typeof candidate.plan !== "function" ||
     typeof candidate.verify !== "function"
   ) {
     throw new AdapterRegistrationError(
       "shape",
-      "an adapter needs id, hosts, mode, opKinds, hostExec, support(), plan() and verify()",
+      "an adapter needs id, hosts, modes, opKinds, hostExec, support(), plan() and verify()",
     );
   }
   if (registered.has(adapter.id)) {

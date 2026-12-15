@@ -1,16 +1,20 @@
-"""Machine-local consumer profile: pins, excludes and origin denies.
+"""Machine-local consumer profile: pins, excludes, origin denies and modes.
 
 ``~/.config/ai-skills/selection.yaml`` (or ``$XDG_CONFIG_HOME/ai-skills/``
 when that is absolute) records one digest pin per installed package artifact
-plus the consumer's excludes and denies, so ``update`` replays them. ``modes``
-is reserved for delivery modes (#581) and must stay empty here. Reading is
-strict; writes are atomic (temporary file, fsync, rename).
+plus the consumer's excludes and denies, so ``update`` replays them, and the
+delivery mode chosen per host (``modes``, written by the gateway; #581).
+Reading is strict; writes are atomic (temporary file, fsync, rename).
 """
 
+import os
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+import time
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import get_args
 
 import yaml
 
@@ -23,10 +27,15 @@ from ai_skills_engine.install.selectors import (
     make_selector,
     parse_origin,
 )
+from ai_skills_engine.manifest.identity import Mode
 from ai_skills_engine.registry.registry import load_unique_yaml_text
 
 PROFILE_API_VERSION = "ai-skills.dev/selection/v1"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+# The gateway's host table (npm/ai-skills/lib/adapters/*/host.ts); a test
+# keeps the two in step so both readers accept the same profiles.
+PROFILE_HOSTS = frozenset({"claude-code", "codex", "copilot", "cursor"})
+MODES = frozenset(get_args(Mode.__value__))
 _KEYS = frozenset({"apiVersion", "artifacts", "exclude", "deny", "modes"})
 
 
@@ -38,11 +47,13 @@ class Profile:
         artifacts: Pinned digest per qualified package ID.
         exclude: Persisted capability and package excludes.
         deny: Persisted origin denies.
+        modes: Delivery mode per host ID.
     """
 
     artifacts: Mapping[str, str] = field(default_factory=dict)
     exclude: tuple[Selector, ...] = ()
     deny: tuple[str, ...] = ()
+    modes: Mapping[str, Mode] = field(default_factory=dict)
 
 
 def default_path(*, env: Mapping[str, str], home: Path) -> Path:
@@ -133,6 +144,30 @@ def _artifacts(value: object) -> dict[str, str]:
     return dict(value)
 
 
+def _modes(value: object) -> dict[str, Mode]:
+    """Parse ``modes``: a delivery mode per host ID.
+
+    Args:
+        value: Raw YAML value.
+
+    Returns:
+        Mode by host ID.
+
+    Raises:
+        InstallError: For an unknown host or a value that is not a known mode.
+    """
+    if not isinstance(value, dict):
+        raise InstallError("profile modes must be a mapping")
+    for host, mode in value.items():
+        if not isinstance(host, str) or host not in PROFILE_HOSTS:
+            raise InstallError(f"profile modes: unknown host {host!r}")
+        if not isinstance(mode, str) or mode not in MODES:
+            raise InstallError(
+                f"profile modes.{host}: expected one of {', '.join(sorted(MODES))}",
+            )
+    return dict(value)
+
+
 def _present(document: dict[object, object], key: str, empty: object) -> object:
     """Return a field's raw value, mapping only absent or ``null`` to empty.
 
@@ -164,7 +199,7 @@ def parse_profile(text: str, *, source: str) -> Profile:
         Typed profile.
 
     Raises:
-        InstallError: For unknown keys, versions, reserved data or bad values.
+        InstallError: For unknown keys, versions or bad values.
     """
     try:
         document = load_unique_yaml_text(text=text, source=source)
@@ -177,13 +212,12 @@ def parse_profile(text: str, *, source: str) -> Profile:
         raise InstallError(f"{source}: unknown key(s) {', '.join(map(str, unknown))}")
     if document.get("apiVersion") != PROFILE_API_VERSION:
         raise InstallError(f"{source}: apiVersion must be {PROFILE_API_VERSION}")
-    if document.get("modes") not in (None, {}):
-        raise InstallError(f"{source}: modes is reserved for delivery modes (#581)")
     try:
         return Profile(
             artifacts=_artifacts(_present(document, "artifacts", {})),
             exclude=_excludes(_present(document, "exclude", [])),
             deny=_denies(_present(document, "deny", [])),
+            modes=_modes(_present(document, "modes", {})),
         )
     except InstallError as error:
         raise InstallError(f"{source}: {error}") from error
@@ -224,16 +258,175 @@ def dump_profile(profile: Profile) -> bytes:
         "artifacts": dict(sorted(profile.artifacts.items())),
         "exclude": [{str(item.kind): item.id} for item in sorted(set(profile.exclude))],
         "deny": [{"origin": origin} for origin in sorted(set(profile.deny))],
-        "modes": {},
+        "modes": dict(sorted(profile.modes.items())),
     }
     return yaml.safe_dump(document, sort_keys=False).encode("utf-8")
 
 
+LOCK_WAIT_SECONDS = 10.0
+LOCK_STALE_SECONDS = 60.0
+
+# Profile lock protocol, shared with npm/ai-skills/lib/profile.ts:
+#
+# * ``<profile>.lock`` holds the writer's token while it reads, merges and
+#   writes the profile.
+# * Every change to the lock path (creating it, removing a stale one, the
+#   token-checked release) happens inside ``<profile>.lock.guard``, an
+#   exclusively created file held for a few file operations only. Checking
+#   the lock and acting on it is therefore atomic: no successor can take the
+#   lock between a breaker's age check and its unlink, and a release never
+#   removes a lock another writer took after a stale break.
+# * The guard is never taken over: its age cannot show that the holder has
+#   exited (a paused holder may still resume and act). It is held only
+#   around those few operations, never across a writer's callback. If it is
+#   still held when the wait runs out, the writer fails closed with a busy
+#   error naming the guard, so an operator can remove one a crashed process
+#   left behind.
+
+
+def _create_exclusive(path: Path, token: str) -> bool:
+    """Create ``path`` holding ``token``, or report that it already exists.
+
+    Args:
+        path: File to create.
+        token: Content.
+
+    Returns:
+        Whether this call created the file.
+    """
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        return False
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write(token)
+    return True
+
+
+def _age(path: Path) -> float | None:
+    """Seconds since ``path`` was written, or None when it is absent.
+
+    Args:
+        path: File.
+
+    Returns:
+        Age in seconds, or None.
+    """
+    try:
+        return time.time() - path.stat().st_mtime
+    except FileNotFoundError:
+        return None
+
+
+def _read_token(path: Path) -> str | None:
+    """A lock file's token, or None when it is absent.
+
+    Args:
+        path: Lock file.
+
+    Returns:
+        Content, or None.
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+
+
+def _new_token() -> str:
+    """A token unique to this writer.
+
+    Returns:
+        Token text.
+    """
+    return f"{os.getpid()} {time.time_ns()} {os.urandom(8).hex()}\n"
+
+
+@contextmanager
+def _guard(lock: Path, deadline: float) -> Iterator[None]:
+    """Hold ``<lock>.guard`` for one short check-and-act on the lock.
+
+    Args:
+        lock: Lock path.
+        deadline: ``time.monotonic()`` value after which waiting stops.
+
+    Yields:
+        Nothing; the guard is held inside the ``with`` block.
+
+    Raises:
+        InstallError: When the guard stays held past the deadline.
+    """
+    guard = lock.with_name(f"{lock.name}.guard")
+    token = _new_token()
+    while not _create_exclusive(guard, token):
+        if time.monotonic() > deadline:
+            raise InstallError(
+                f"{lock} is busy: another writer holds {guard}. If no ai-skills "
+                f"process is running, a crashed one left it behind; remove {guard} "
+                "and retry"
+            )
+        time.sleep(0.01)
+    try:
+        yield
+    finally:
+        if _read_token(guard) == token:
+            guard.unlink(missing_ok=True)
+
+
+@contextmanager
+def profile_lock(path: Path) -> Iterator[None]:
+    """Hold ``<profile>.lock``, the lock the gateway's mode writer takes too.
+
+    Args:
+        path: Profile path.
+
+    Yields:
+        Nothing; the lock is held inside the ``with`` block.
+
+    Raises:
+        InstallError: When another writer holds the lock for too long.
+    """
+    lock = path.with_name(f"{path.name}.lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    token = _new_token()
+    while True:
+        with _guard(lock, deadline):
+            age = _age(lock)
+            if age is not None and age > LOCK_STALE_SECONDS:
+                # A writer that held the lock this long is gone.
+                lock.unlink(missing_ok=True)
+                age = None
+            if age is None and _create_exclusive(lock, token):
+                break
+        if time.monotonic() > deadline:
+            raise InstallError(f"{path} is locked by another writer ({lock})")
+        time.sleep(0.05)
+    try:
+        yield
+    finally:
+        try:
+            with _guard(lock, time.monotonic() + LOCK_WAIT_SECONDS):
+                # Only this writer's lock: a successor's is never removed.
+                if _read_token(lock) == token:
+                    lock.unlink(missing_ok=True)
+        except InstallError:
+            # The lock stays and goes stale; nothing else can be done safely.
+            pass
+
+
 def write_profile(path: Path, profile: Profile) -> None:
-    """Publish the profile atomically.
+    """Publish the profile atomically under the shared profile lock.
+
+    The engine never changes ``modes`` (the gateway records them), so the
+    modes already on disk when the lock is taken are kept rather than the
+    ones read at the start of a long install.
 
     Args:
         path: Profile path.
         profile: Profile to persist.
     """
-    atomic_write(path=path, data=dump_profile(profile))
+    with profile_lock(path):
+        if path.exists():
+            profile = replace(profile, modes=dict(load_profile(path).modes))
+        atomic_write(path=path, data=dump_profile(profile))

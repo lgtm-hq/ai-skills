@@ -10,11 +10,11 @@
   {
     "args": ["install", "-y", "--project", "-a", "codex", "--bundle", "review"],
     "stdout": "1 installed · 0 already present · 0 repaired\n",
-    "stderr": "",
+    "stderr": "note: --project is deprecated; use --scope project\n",
     "status": 0,
     "calls": [],
     "tree": {
-      "<receipt>": "{\"generation\":1,\"plugins\":{\"review\":{\"agents\":{\"codex\":{\"files\":{\"lint/SKILL.md\":\"173468c3ef3a7b479886b73225abc51fb65a558eeab1013e9cd5bfd8acfd71b4\",\"test/SKILL.md\":\"57f40e5a292b94055f89d8c036fbe523997f2b8613fa05dc810e36c8ed46741a\",\"greptile/SKILL.md\":\"caecc19ca3c444f29e7fab8e21bd7ada323edabe3b6c98b1e46b1874b607f74f\",\"coderabbit/SKILL.md\":\"0dd5611b06212df37dbad1993ad458331a7844dfa1490d28fbc3e25b65b37f82\",\"lintro-review/SKILL.md\":\"f17c2383d3cf0692d656f3480c56b5b9c86289680eee61a86044119402c4e29e\"},\"projector\":\"explode\",\"root\":\"<HOME>/.codex/skills\"}},\"installedAt\":\"2026-07-10T17:00:00.000Z\",\"projector\":\"explode\",\"repo\":\"lgtm-hq/ai-skills\",\"sha\":\"v0.0.0-dev\",\"skills\":[\"lint\",\"test\",\"greptile\",\"coderabbit\",\"lintro-review\"],\"vendor\":\"lgtm-hq\",\"version\":\"0.0.0-dev\"}}}",
+      "<receipt>": "{\"generation\":1,\"plugins\":{\"review\":{\"agents\":{\"codex\":{\"files\":{\"lint/SKILL.md\":\"173468c3ef3a7b479886b73225abc51fb65a558eeab1013e9cd5bfd8acfd71b4\",\"test/SKILL.md\":\"57f40e5a292b94055f89d8c036fbe523997f2b8613fa05dc810e36c8ed46741a\",\"greptile/SKILL.md\":\"caecc19ca3c444f29e7fab8e21bd7ada323edabe3b6c98b1e46b1874b607f74f\",\"coderabbit/SKILL.md\":\"0dd5611b06212df37dbad1993ad458331a7844dfa1490d28fbc3e25b65b37f82\",\"lintro-review/SKILL.md\":\"f17c2383d3cf0692d656f3480c56b5b9c86289680eee61a86044119402c4e29e\"},\"projector\":\"explode\",\"root\":\"<HOME>/.codex/skills\",\"mode\":\"repo-materialize\",\"scope\":\"project\"}},\"installedAt\":\"2026-07-10T17:00:00.000Z\",\"projector\":\"explode\",\"repo\":\"lgtm-hq/ai-skills\",\"sha\":\"v0.0.0-dev\",\"skills\":[\"lint\",\"test\",\"greptile\",\"coderabbit\",\"lintro-review\"],\"vendor\":\"lgtm-hq\",\"version\":\"0.0.0-dev\"}}}",
       ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
       ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
       ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
@@ -31,11 +31,11 @@
   {
     "args": ["list", "--project"],
     "stdout": "review\tlgtm-hq\tlgtm-hq/ai-skills\tv0.0.0-dev\tcodex\tcoderabbit,greptile,lint,lintro-review,test\n",
-    "stderr": "",
+    "stderr": "note: --project is deprecated; use --scope project\n",
     "status": 0,
     "calls": [],
     "tree": {
-      "<receipt>": "{\"generation\":1,\"plugins\":{\"review\":{\"agents\":{\"codex\":{\"files\":{\"lint/SKILL.md\":\"173468c3ef3a7b479886b73225abc51fb65a558eeab1013e9cd5bfd8acfd71b4\",\"test/SKILL.md\":\"57f40e5a292b94055f89d8c036fbe523997f2b8613fa05dc810e36c8ed46741a\",\"greptile/SKILL.md\":\"caecc19ca3c444f29e7fab8e21bd7ada323edabe3b6c98b1e46b1874b607f74f\",\"coderabbit/SKILL.md\":\"0dd5611b06212df37dbad1993ad458331a7844dfa1490d28fbc3e25b65b37f82\",\"lintro-review/SKILL.md\":\"f17c2383d3cf0692d656f3480c56b5b9c86289680eee61a86044119402c4e29e\"},\"projector\":\"explode\",\"root\":\"<HOME>/.codex/skills\"}},\"installedAt\":\"2026-07-10T17:00:00.000Z\",\"projector\":\"explode\",\"repo\":\"lgtm-hq/ai-skills\",\"sha\":\"v0.0.0-dev\",\"skills\":[\"lint\",\"test\",\"greptile\",\"coderabbit\",\"lintro-review\"],\"vendor\":\"lgtm-hq\",\"version\":\"0.0.0-dev\"}}}",
+      "<receipt>": "{\"generation\":1,\"plugins\":{\"review\":{\"agents\":{\"codex\":{\"files\":{\"lint/SKILL.md\":\"173468c3ef3a7b479886b73225abc51fb65a558eeab1013e9cd5bfd8acfd71b4\",\"test/SKILL.md\":\"57f40e5a292b94055f89d8c036fbe523997f2b8613fa05dc810e36c8ed46741a\",\"greptile/SKILL.md\":\"caecc19ca3c444f29e7fab8e21bd7ada323edabe3b6c98b1e46b1874b607f74f\",\"coderabbit/SKILL.md\":\"0dd5611b06212df37dbad1993ad458331a7844dfa1490d28fbc3e25b65b37f82\",\"lintro-review/SKILL.md\":\"f17c2383d3cf0692d656f3480c56b5b9c86289680eee61a86044119402c4e29e\"},\"projector\":\"explode\",\"root\":\"<HOME>/.codex/skills\",\"mode\":\"repo-materialize\",\"scope\":\"project\"}},\"installedAt\":\"2026-07-10T17:00:00.000Z\",\"projector\":\"explode\",\"repo\":\"lgtm-hq/ai-skills\",\"sha\":\"v0.0.0-dev\",\"skills\":[\"lint\",\"test\",\"greptile\",\"coderabbit\",\"lintro-review\"],\"vendor\":\"lgtm-hq\",\"version\":\"0.0.0-dev\"}}}",
       ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
       ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
       ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
@@ -52,11 +52,11 @@
   {
     "args": ["doctor", "-y", "--project", "-a", "codex"],
     "stdout": "host\tcodex\texplode\tprobe\tn/a\nplugin\treview\tcodex\texplode\t\n",
-    "stderr": "",
+    "stderr": "note: --project is deprecated; use --scope project\n",
     "status": 0,
     "calls": [],
     "tree": {
-      "<receipt>": "{\"generation\":1,\"plugins\":{\"review\":{\"agents\":{\"codex\":{\"files\":{\"lint/SKILL.md\":\"173468c3ef3a7b479886b73225abc51fb65a558eeab1013e9cd5bfd8acfd71b4\",\"test/SKILL.md\":\"57f40e5a292b94055f89d8c036fbe523997f2b8613fa05dc810e36c8ed46741a\",\"greptile/SKILL.md\":\"caecc19ca3c444f29e7fab8e21bd7ada323edabe3b6c98b1e46b1874b607f74f\",\"coderabbit/SKILL.md\":\"0dd5611b06212df37dbad1993ad458331a7844dfa1490d28fbc3e25b65b37f82\",\"lintro-review/SKILL.md\":\"f17c2383d3cf0692d656f3480c56b5b9c86289680eee61a86044119402c4e29e\"},\"projector\":\"explode\",\"root\":\"<HOME>/.codex/skills\"}},\"installedAt\":\"2026-07-10T17:00:00.000Z\",\"projector\":\"explode\",\"repo\":\"lgtm-hq/ai-skills\",\"sha\":\"v0.0.0-dev\",\"skills\":[\"lint\",\"test\",\"greptile\",\"coderabbit\",\"lintro-review\"],\"vendor\":\"lgtm-hq\",\"version\":\"0.0.0-dev\"}}}",
+      "<receipt>": "{\"generation\":1,\"plugins\":{\"review\":{\"agents\":{\"codex\":{\"files\":{\"lint/SKILL.md\":\"173468c3ef3a7b479886b73225abc51fb65a558eeab1013e9cd5bfd8acfd71b4\",\"test/SKILL.md\":\"57f40e5a292b94055f89d8c036fbe523997f2b8613fa05dc810e36c8ed46741a\",\"greptile/SKILL.md\":\"caecc19ca3c444f29e7fab8e21bd7ada323edabe3b6c98b1e46b1874b607f74f\",\"coderabbit/SKILL.md\":\"0dd5611b06212df37dbad1993ad458331a7844dfa1490d28fbc3e25b65b37f82\",\"lintro-review/SKILL.md\":\"f17c2383d3cf0692d656f3480c56b5b9c86289680eee61a86044119402c4e29e\"},\"projector\":\"explode\",\"root\":\"<HOME>/.codex/skills\",\"mode\":\"repo-materialize\",\"scope\":\"project\"}},\"installedAt\":\"2026-07-10T17:00:00.000Z\",\"projector\":\"explode\",\"repo\":\"lgtm-hq/ai-skills\",\"sha\":\"v0.0.0-dev\",\"skills\":[\"lint\",\"test\",\"greptile\",\"coderabbit\",\"lintro-review\"],\"vendor\":\"lgtm-hq\",\"version\":\"0.0.0-dev\"}}}",
       ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
       ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
       ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
@@ -73,11 +73,11 @@
   {
     "args": ["update", "-y", "--project", "-a", "codex"],
     "stdout": "",
-    "stderr": "",
+    "stderr": "note: --project is deprecated; use --scope project\n",
     "status": 0,
     "calls": [],
     "tree": {
-      "<receipt>": "{\"generation\":2,\"plugins\":{\"review\":{\"agents\":{\"codex\":{\"files\":{\"lint/SKILL.md\":\"173468c3ef3a7b479886b73225abc51fb65a558eeab1013e9cd5bfd8acfd71b4\",\"test/SKILL.md\":\"57f40e5a292b94055f89d8c036fbe523997f2b8613fa05dc810e36c8ed46741a\",\"greptile/SKILL.md\":\"caecc19ca3c444f29e7fab8e21bd7ada323edabe3b6c98b1e46b1874b607f74f\",\"coderabbit/SKILL.md\":\"0dd5611b06212df37dbad1993ad458331a7844dfa1490d28fbc3e25b65b37f82\",\"lintro-review/SKILL.md\":\"f17c2383d3cf0692d656f3480c56b5b9c86289680eee61a86044119402c4e29e\"},\"projector\":\"explode\",\"root\":\"<HOME>/.codex/skills\"}},\"installedAt\":\"2026-07-10T17:00:00.000Z\",\"projector\":\"explode\",\"repo\":\"lgtm-hq/ai-skills\",\"sha\":\"v0.0.0-dev\",\"skills\":[\"lint\",\"test\",\"greptile\",\"coderabbit\",\"lintro-review\"],\"vendor\":\"lgtm-hq\",\"version\":\"0.0.0-dev\"}}}",
+      "<receipt>": "{\"generation\":2,\"plugins\":{\"review\":{\"agents\":{\"codex\":{\"files\":{\"lint/SKILL.md\":\"173468c3ef3a7b479886b73225abc51fb65a558eeab1013e9cd5bfd8acfd71b4\",\"test/SKILL.md\":\"57f40e5a292b94055f89d8c036fbe523997f2b8613fa05dc810e36c8ed46741a\",\"greptile/SKILL.md\":\"caecc19ca3c444f29e7fab8e21bd7ada323edabe3b6c98b1e46b1874b607f74f\",\"coderabbit/SKILL.md\":\"0dd5611b06212df37dbad1993ad458331a7844dfa1490d28fbc3e25b65b37f82\",\"lintro-review/SKILL.md\":\"f17c2383d3cf0692d656f3480c56b5b9c86289680eee61a86044119402c4e29e\"},\"projector\":\"explode\",\"root\":\"<HOME>/.codex/skills\",\"mode\":\"repo-materialize\",\"scope\":\"project\"}},\"installedAt\":\"2026-07-10T17:00:00.000Z\",\"projector\":\"explode\",\"repo\":\"lgtm-hq/ai-skills\",\"sha\":\"v0.0.0-dev\",\"skills\":[\"lint\",\"test\",\"greptile\",\"coderabbit\",\"lintro-review\"],\"vendor\":\"lgtm-hq\",\"version\":\"0.0.0-dev\"}}}",
       ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
       ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
       ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
@@ -94,32 +94,22 @@
   {
     "args": ["remove", "-y", "--project", "-a", "codex", "--skill", "review"],
     "stdout": "",
-    "stderr": "",
+    "stderr": "note: --project is deprecated; use --scope project\n",
     "status": 0,
     "calls": [],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
-      ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
-      ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
-      ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
-      ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
       ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n"
     }
   },
   {
     "args": ["list", "--project"],
     "stdout": "",
-    "stderr": "",
+    "stderr": "note: --project is deprecated; use --scope project\n",
     "status": 0,
     "calls": [],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
-      ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
-      ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
-      ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
-      ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
       ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n"
     }
   },
@@ -135,7 +125,7 @@
       "--unmanaged"
     ],
     "stdout": "0 installed · 0 already present · 0 repaired\n",
-    "stderr": "unmanaged handoff: the upstream skills CLI installs this without a gateway lock entry; ownership, verification and recovery guarantees are unavailable\n",
+    "stderr": "note: --project is deprecated; use --scope project\nunmanaged handoff: the upstream skills CLI installs this without a gateway lock entry; ownership, verification and recovery guarantees are unavailable\n",
     "status": 0,
     "calls": [
       [
@@ -155,11 +145,6 @@
     ],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
-      ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
-      ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
-      ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
-      ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
       ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n",
       ".codex/skills/coderabbit/SKILL.md": "# coderabbit\nfixture upstream output\n",
       ".codex/skills/greptile/SKILL.md": "# greptile\nfixture upstream output\n",
@@ -171,16 +156,11 @@
   {
     "args": ["list", "--project"],
     "stdout": "",
-    "stderr": "",
+    "stderr": "note: --project is deprecated; use --scope project\n",
     "status": 0,
     "calls": [],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
-      ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
-      ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
-      ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
-      ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
       ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n",
       ".codex/skills/coderabbit/SKILL.md": "# coderabbit\nfixture upstream output\n",
       ".codex/skills/greptile/SKILL.md": "# greptile\nfixture upstream output\n",
@@ -197,11 +177,6 @@
     "calls": [],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
-      ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
-      ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
-      ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
-      ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
       ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n",
       ".codex/skills/coderabbit/SKILL.md": "# coderabbit\nfixture upstream output\n",
       ".codex/skills/greptile/SKILL.md": "# greptile\nfixture upstream output\n",

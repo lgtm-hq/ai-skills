@@ -452,6 +452,9 @@
           "items": {
             "$ref": "#/$defs/transport"
           }
+        },
+        "repoMaterialize": {
+          "enum": ["excluded", "committed"]
         }
       },
       "required": [],

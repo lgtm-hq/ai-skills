@@ -36,6 +36,18 @@ export function isAbsent(error: unknown): boolean {
 }
 
 /**
+ * `null` for an absent path, rethrowing anything else (for `.catch`).
+ *
+ * @throws {unknown} Every error that does not mean the path is absent.
+ */
+export function nullIfAbsent(error: unknown): null {
+  if (isAbsent(error)) {
+    return null;
+  }
+  throw error;
+}
+
+/**
  * Whether `path` exists without following a final symlink.
  */
 export async function existsNoFollow(fs: ReadOnlyFs, path: string): Promise<boolean> {

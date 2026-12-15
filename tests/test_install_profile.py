@@ -2,7 +2,9 @@
 
 import json
 import os
+import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +16,7 @@ from install_helpers import GOLDEN_DIGEST, build_two_hop, profile_path, run
 from ai_skills_engine import cli
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.profile import (
+    PROFILE_HOSTS,
     Profile,
     default_path,
     load_profile,
@@ -286,10 +289,11 @@ def test_unwritable_profile_directory_is_reported_without_traceback(
     [
         ("apiVersion: ai-skills.dev/selection/v2\n", "apiVersion must be"),
         ("apiVersion: ai-skills.dev/selection/v1\nextra: 1\n", "unknown key"),
-        (
-            "apiVersion: ai-skills.dev/selection/v1\nmodes: {codex: user-explode}\n",
-            "modes is reserved",
-        ),
+        (f"{API}modes: {{codex: plugin}}\n", "expected one of"),
+        (f"{API}modes: {{Codex: user-explode}}\n", "unknown host"),
+        (f"{API}modes: {{notepad: user-explode}}\n", "unknown host"),
+        (f"{API}modes: {{codex: [user-explode]}}\n", "expected one of"),
+        (f"{API}modes: {{codex: {{}}}}\n", "expected one of"),
         ("apiVersion: a\napiVersion: b\n", "duplicate key"),
         (
             "apiVersion: ai-skills.dev/selection/v1\nartifacts: {x/y: sha256:00}\n",
@@ -310,11 +314,11 @@ def test_unwritable_profile_directory_is_reported_without_traceback(
         (f"{API}exclude: 0\n", "exclude must be a list"),
         (f"{API}deny: false\n", "deny must be a list"),
         (f"{API}deny: ''\n", "deny must be a list"),
-        (f"{API}modes: 0\n", "modes is reserved"),
+        (f"{API}modes: 0\n", "modes must be a mapping"),
     ],
 )
 def test_profile_reading_is_strict(text: str, message: str) -> None:
-    """Unknown versions, keys, reserved data and malformed values fail."""
+    """Unknown versions, keys and malformed values fail."""
     with pytest.raises(InstallError, match=message):
         parse_profile(text, source="selection.yaml")
 
@@ -407,7 +411,8 @@ def test_text_report_lists_verification_and_kept_set(
             "-a",
             "codex",
             "-y",
-            "--global",
+            "--scope",
+            "user",
         ]
     )
     lines = capsys.readouterr().out.splitlines()
@@ -422,3 +427,190 @@ def test_text_report_lists_verification_and_kept_set(
     assert_that(lines[-1]).is_equal_to(
         f"install: profile written: {profile_path(consumer)}"
     )
+
+
+def test_profile_modes_round_trip_and_survive_engine_writes(tmp_path: Path) -> None:
+    """Delivery modes per host parse, serialize sorted and are preserved."""
+    text = f"{API}modes:\n  cursor: repo-materialize\n  codex: user-explode\n"
+    profile = parse_profile(text, source="selection.yaml")
+    assert_that(dict(profile.modes)).is_equal_to(
+        {"codex": "user-explode", "cursor": "repo-materialize"},
+    )
+    path = tmp_path / "selection.yaml"
+    write_profile(path, profile)
+    document = yaml.safe_load(path.read_text())
+    assert_that(list(document["modes"])).is_equal_to(["codex", "cursor"])
+    assert_that(load_profile(path)).is_equal_to(profile)
+
+
+def test_profile_hosts_match_the_gateway_host_table() -> None:
+    """Both profile readers accept exactly the hosts the gateway registers."""
+    adapters = Path(__file__).resolve().parents[1] / "npm/ai-skills/lib/adapters"
+    gateway = {
+        match.group(1)
+        for path in adapters.glob("*/host.ts")
+        for match in re.finditer(
+            r'^  id: "([a-z0-9-]+)",$', path.read_text(), re.MULTILINE
+        )
+    }
+    assert_that(gateway).is_equal_to(set(PROFILE_HOSTS))
+
+
+def test_engine_writes_keep_modes_written_meanwhile(tmp_path: Path) -> None:
+    """The engine keeps the gateway's modes on disk when it rewrites the profile."""
+    path = tmp_path / "selection.yaml"
+    path.write_text(f"{API}modes:\n  codex: repo-materialize\n")
+    write_profile(path, Profile(artifacts={}, modes={}))
+    assert_that(dict(load_profile(path).modes)).is_equal_to(
+        {"codex": "repo-materialize"}
+    )
+    assert_that(path.with_name("selection.yaml.lock").exists()).is_false()
+
+
+def test_profile_lock_contention_is_a_controlled_error(
+    tmp_path: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A profile held by another writer fails the command with a diagnostic."""
+    from ai_skills_engine.install import profile as profile_module
+
+    monkeypatch.setattr(profile_module, "LOCK_WAIT_SECONDS", 0.1)
+    artifacts = build_two_hop(tmp_path / "src", tmp_path / "out")
+    path = profile_path(consumer)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.with_name("selection.yaml.lock").write_text("1\n")
+    status, _, err = run(capsys, "install", "--artifacts", str(artifacts))
+    assert_that(status).is_equal_to(1)
+    assert_that(err).contains("locked by another writer")
+    assert_that(err).does_not_contain("Traceback")
+
+
+def test_lock_release_keeps_a_successor_lock(tmp_path: Path) -> None:
+    """Releasing a lock that was broken and retaken leaves the successor's."""
+    from ai_skills_engine.install.profile import profile_lock
+
+    path = tmp_path / "selection.yaml"
+    lock = path.with_name("selection.yaml.lock")
+    with profile_lock(path):
+        lock.write_text("successor\n")
+    assert_that(lock.read_text()).is_equal_to("successor\n")
+
+
+def test_profile_lock_admits_one_writer_when_a_breaker_pauses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A breaker paused after its age check never lets two writers in.
+
+    The owner's lock is aged past the stale threshold. A second writer (the
+    breaker) is paused right before it unlinks that lock; meanwhile the owner
+    releases and a successor tries to acquire. When the breaker resumes, at
+    most one writer may ever be inside the lock.
+    """
+    import linecache
+    import threading
+
+    from ai_skills_engine.install import profile as module
+
+    monkeypatch.setattr(module, "LOCK_WAIT_SECONDS", 5.0)
+    path = tmp_path / "selection.yaml"
+    lock = path.with_name("selection.yaml.lock")
+    active: list[str] = []
+    peak = [0]
+    mutex = threading.Lock()
+
+    def enter(name: str) -> None:
+        with mutex:
+            active.append(name)
+            peak[0] = max(peak[0], len(active))
+
+    def leave(name: str) -> None:
+        with mutex:
+            active.remove(name)
+
+    owner_in = threading.Event()
+    release_owner = threading.Event()
+
+    def owner() -> None:
+        with module.profile_lock(path):
+            enter("owner")
+            owner_in.set()
+            release_owner.wait(5)
+            leave("owner")
+
+    paused = threading.Event()
+    resume = threading.Event()
+
+    def tracer(frame: Any, event: str, arg: object) -> Any:
+        del arg
+        if (
+            event == "line"
+            and frame.f_code.co_filename == module.__file__
+            and not paused.is_set()
+            and linecache.getline(frame.f_code.co_filename, frame.f_lineno).strip()
+            == "lock.unlink(missing_ok=True)"
+        ):
+            paused.set()
+            resume.wait(5)
+        return tracer
+
+    def breaker() -> None:
+        sys.settrace(tracer)
+        try:
+            with module.profile_lock(path):
+                enter("breaker")
+                time.sleep(0.3)
+                leave("breaker")
+        finally:
+            sys.settrace(None)
+
+    successor_in = threading.Event()
+
+    def successor() -> None:
+        with module.profile_lock(path):
+            enter("successor")
+            successor_in.set()
+            time.sleep(0.3)
+            leave("successor")
+
+    threads = [threading.Thread(target=owner)]
+    threads[0].start()
+    assert_that(owner_in.wait(5)).is_true()
+    stale = time.time() - 3600
+    os.utime(lock, (stale, stale))
+    threads.append(threading.Thread(target=breaker))
+    threads[1].start()
+    assert_that(paused.wait(5)).is_true()
+    # The paused breaker's guard now looks abandoned by age alone; it must
+    # still never be taken from it.
+    guard = lock.with_name("selection.yaml.lock.guard")
+    os.utime(guard, (stale, stale))
+    release_owner.set()
+    threads.append(threading.Thread(target=successor))
+    threads[2].start()
+    successor_in.wait(0.5)
+    resume.set()
+    for thread in threads:
+        thread.join(10)
+    assert_that(peak[0]).is_equal_to(1)
+
+
+def test_a_held_guard_fails_closed_and_names_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A guard is never taken over by age; waiting runs out with its path."""
+    from ai_skills_engine.install import profile as module
+
+    monkeypatch.setattr(module, "LOCK_WAIT_SECONDS", 0.2)
+    path = tmp_path / "selection.yaml"
+    guard = path.with_name("selection.yaml.lock.guard")
+    guard.write_text("crashed\n")
+    stale = time.time() - 3600
+    os.utime(guard, (stale, stale))
+    with (
+        pytest.raises(InstallError, match="selection.yaml.lock.guard"),
+        module.profile_lock(path),
+    ):
+        pass
+    assert_that(guard.read_text()).is_equal_to("crashed\n")

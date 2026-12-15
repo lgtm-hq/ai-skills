@@ -62,6 +62,7 @@ def _parser(command: Command) -> argparse.ArgumentParser:
     parser.add_argument("-a", "--agent", action="append", default=[])
     parser.add_argument("-g", "--global", dest="global_scope", action="store_true")
     parser.add_argument("--project", action="store_true")
+    parser.add_argument("--scope", choices=("user", "project"))
     parser.add_argument("-y", "--yes", action="store_true")
     if command is Command.INSTALL:
         parser.add_argument("--exclude", action="append", default=[])
@@ -84,6 +85,11 @@ def _request(command: Command, args: argparse.Namespace) -> Request:
     """
     if args.global_scope and args.project:
         raise InstallError("Choose only one scope: --global or --project")
+    legacy = "user" if args.global_scope else "project" if args.project else None
+    if args.scope and legacy and args.scope != legacy:
+        raise InstallError(
+            f"--scope {args.scope} contradicts the --global/--project flag"
+        )
     artifacts = args.artifacts or (
         Path(os.environ[ARTIFACTS_ENV]) if os.environ.get(ARTIFACTS_ENV) else None
     )
@@ -196,7 +202,7 @@ def run(command: Command, argv: list[str] | None) -> int:
     if written:
         try:
             write_profile(request.profile_path, result.profile)
-        except OSError as error:
+        except (OSError, InstallError) as error:
             message = f"cannot write profile {request.profile_path}: {error}"
             print(f"{command}: {safe_diagnostic(message)}", file=sys.stderr)
             return 1

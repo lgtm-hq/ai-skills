@@ -71,20 +71,20 @@ function plan(root: string, ops: Op[], roots: string[] = [root]): AdapterPlan {
   return {
     adapter: "skill-explode",
     host: "codex",
-    mode: "explode",
+    mode: "user-explode",
     notes: [],
     ops,
     pluginId: "review",
     recovery: "reversible",
     role: "skill",
     roots,
-    scope: "global",
+    scope: "user",
     support: skillExplodeAdapter.support({
       host: "codex",
       localSource: true,
-      mode: "explode",
+      mode: "user-explode",
       role: "skill",
-      scope: "global",
+      scope: "user",
     }),
   };
 }
@@ -478,11 +478,11 @@ describe("tree adapter parity with the transactional engines", () => {
           fs: nodeReadOnlyFs,
           host: "codex",
           kept,
-          mode: "explode",
+          mode: "user-explode",
           options: { copy },
           owned: [],
           role: "skill",
-          scope: "global",
+          scope: "user",
         });
         await (await apply(planned)).commit();
         await explodePlugin({
@@ -534,10 +534,10 @@ describe("tree adapter parity with the transactional engines", () => {
           })),
           version: "1",
         },
-        mode: "native",
+        mode: "native-plugin",
         owned: ["lint", "retired"],
         role: "skill",
-        scope: "global",
+        scope: "user",
       });
       await (await apply(planned)).commit();
       await installCursorPlugin({

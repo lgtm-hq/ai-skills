@@ -28,8 +28,9 @@ export function singleSkillNote(name = "<name>"): string {
 
 const SELECTORS = `  --bundle <id>       Select a whole skill bundle. Repeat --bundle for multiple bundles.
   --skill <id>        Alias for --bundle.`;
-const SCOPE = `  -g, --global        Use the user scope (default).
-  --project           Use the current project.
+const SCOPE = `  --scope <scope>     Use the user scope (default) or the current project (user, project).
+  -g, --global        Deprecated: --scope user.
+  --project           Deprecated: --scope project.
   -y, --yes           Run unattended with an explicit scope.`;
 const AGENT = `  -a, --agent <name>  Repeat for multiple agents (${hostIds().join(", ")}).`;
 const KEEP = "  --keep-generations <n>  Retain this many generations for rollback.";
@@ -44,7 +45,9 @@ const OPTIONS: Record<Command, string[]> = {
     "  --dry-run           Preview the install without applying it.",
     "  --copy              Copy files instead of symlinking.",
     "  --on-conflict <policy>  Use overwrite for unattended installs.",
-    "  --projector <mode>  Choose native or explode delivery.",
+    "  --mode <mode>       Delivery mode: native-plugin, user-explode or repo-materialize.",
+    "  --allow-marker-block  Let a shared file such as AGENTS.md get a managed block.",
+    "  --projector <mode>  Deprecated: native or explode (use --mode).",
     "  --unmanaged         Hand off to the upstream skills CLI without a gateway lock.",
     KEEP,
     ARTIFACTS,

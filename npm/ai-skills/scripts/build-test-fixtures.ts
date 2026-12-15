@@ -20,6 +20,8 @@ assert.equal(result.status, 0, result.stdout + result.stderr);
 // throwaway directory (child processes inherit it) and remove it on exit.
 const stateDir = mkdtempSync(join(tmpdir(), "ai-skills-test-state-"));
 process.env[STATE_DIR_ENV] = stateDir;
+// The consumer profile (delivery modes) likewise never comes from the real config.
+process.env.XDG_CONFIG_HOME = join(stateDir, "config");
 afterAll(() => {
   rmSync(stateDir, { force: true, recursive: true });
 });

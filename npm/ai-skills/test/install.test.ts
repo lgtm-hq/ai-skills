@@ -1349,7 +1349,7 @@ describe("native projectors", () => {
         agents: ["codex"],
         projector: "native" as const,
       }),
-    ).rejects.toThrow('Native projector is not supported for agent "codex"');
+    ).rejects.toThrow('Native plugin delivery is not supported for agent "codex"');
   });
 
   test("does not uninstall when Claude Code plugin install fails", async () => {
@@ -2311,7 +2311,7 @@ describe("native projectors", () => {
     }
   });
 
-  test("remove unlinks dest skill symlink and leaves the managed store", async () => {
+  test("project remove unlinks the dest and releases the store with its last consumer", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-explode-store-keep-"));
     try {
       const sourceRoot = join(cwd, "catalog");
@@ -2350,7 +2350,8 @@ describe("native projectors", () => {
         },
       );
       await expect(lstat(dest)).rejects.toMatchObject({ code: "ENOENT" });
-      expect(await readFile(join(store, "SKILL.md"), "utf8")).toBe("# test\n");
+      // The receipt-owned, unmodified store goes with its last consumer (#581).
+      await expect(lstat(store)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       await rm(cwd, { force: true, recursive: true });
     }

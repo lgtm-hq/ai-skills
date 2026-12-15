@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { Scope } from "../adapters/types.ts";
+import type { StateScope as Scope } from "../adapters/types.ts";
 import type { LockEnvironment } from "../lockfile.ts";
 import { currentHash, JournalTxn, preHash, resultHash } from "./journal.ts";
 import type { ApplyHooks, JournalOp, Preimage } from "./journal.ts";
@@ -141,6 +141,8 @@ async function planRollback(
       op: { kind: "rmdir", path: "" },
       origin: item.origin,
       roots: item.roots,
+      // Inverse ops stay confined to the project exactly like the forward ones.
+      ...(item.base === undefined ? {} : { base: item.base }),
     };
     const push = (next: JournalOp) => ops.push({ ...base, op: next });
     /** Ops that put a preimage back at `path` (a tree around kept content). */

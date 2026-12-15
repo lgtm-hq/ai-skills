@@ -22,15 +22,26 @@ export type Role =
   | "lifecycle"
   | "integration";
 
-/**
- * Delivery mode. Stays the v1 projector vocabulary until #581 introduces
- * `native-plugin | user-explode | repo-materialize`; the field already exists
- * so that change does not alter this interface.
- */
-export type Mode = "native" | "explode";
+/** Every delivery mode (ADR 0010), in display order. */
+export const MODES = ["native-plugin", "user-explode", "repo-materialize"] as const;
 
-/** Install scope. */
-export type Scope = "global" | "project";
+/**
+ * Delivery mode: a generated plugin through the host's plugin route, files in
+ * the host's user directories, or files materialized into a repository.
+ */
+export type Mode = (typeof MODES)[number];
+
+/** Every install scope, in display order. */
+export const SCOPES = ["user", "project"] as const;
+
+/** Install scope: the user's home or one project (repository). */
+export type Scope = (typeof SCOPES)[number];
+
+/**
+ * Key of one scope's machine-local state (receipt directory and legacy lock).
+ * It is the persisted spelling of `Scope`: `user` is stored as `global`.
+ */
+export type StateScope = "global" | "project";
 
 /** Parity cell state (ADR 0009). */
 export type CellState =
@@ -66,6 +77,23 @@ export interface WriteFileOp {
   hash: string;
   /** Permission bits to apply after the write (copied from the source). */
   mode?: number;
+  /**
+   * Edit of a shared file the gateway never owns (a git exclude block or a
+   * marker block). It is journaled with its preimage like any write, but the
+   * receipt does not record the file as owned.
+   */
+  shared?: true;
+  /**
+   * A shared edit inside the project (a marker block): it is still checked
+   * against the project base. The exclude file, resolved separately, is not.
+   */
+  confined?: true;
+  /**
+   * Hash the file must still have when the write runs (`null`: absent). Set
+   * on shared edits computed from an earlier read, so a concurrent edit by
+   * the user fails the write instead of being overwritten.
+   */
+  expectHash?: string | null;
 }
 
 /** Create a symlink inside a declared root. */
@@ -155,12 +183,66 @@ export interface KeptSkill {
   source: string;
 }
 
+/**
+ * One kept capability of any role, with its local source (a directory or a
+ * single file). `id` is stable across renames; `name` names the destination.
+ */
+export interface KeptItem {
+  role: Role;
+  id: string;
+  name: string;
+  source: string;
+}
+
 /** Filtered capabilities this install delivers (first-party or baked vendor). */
 export interface KeptSet {
   pluginId: string;
   version: string;
   description: string;
   skills: KeptSkill[];
+  /** Kept capabilities of roles other than `skill` (#583 fills these). */
+  items?: KeptItem[];
+  /** Publisher ID, for qualified capability IDs (`<publisher>/<package>:<role>/<id>`). */
+  publisher?: string;
+}
+
+/** A persisted consumer answer to a destination collision (ADR 0005). */
+export interface CollisionRule {
+  capability: string;
+  action: "keep" | "rename" | "skip";
+  /** Destination name for `rename`. */
+  name?: string;
+}
+
+/** Repository a project-scope plan delivers into, read before planning. */
+export interface RepoContext {
+  /** Work tree root (`git rev-parse --show-toplevel`). */
+  top: string;
+  /** Exclude file (`git rev-parse --git-path info/exclude`), absolute. */
+  excludePath: string;
+  /** Tracked paths (`git ls-files -z`), POSIX and relative to `top`. */
+  tracked: ReadonlySet<string>;
+  /** Repository output policy (`policy.repoMaterialize` in its `ai-skills.yaml`). */
+  output: "excluded" | "committed";
+  /** Persisted collision answers (`overrides.collisions` in its `ai-skills.yaml`). */
+  collisions: CollisionRule[];
+  /**
+   * Roots of every work tree that shares `excludePath` (`git worktree list`),
+   * this one included: a pattern stays while any of them still needs it.
+   */
+  worktrees: string[];
+}
+
+/** A managed marker block a plan writes into a shared single file. */
+export interface MarkerBlockEdit {
+  /** Absolute path of the shared file. */
+  path: string;
+  /** Block key: the package ID. */
+  key: string;
+  /** Block body, or null to remove the block. */
+  body: string | null;
+  /** Hash the receipt recorded for an existing block (`null`: none recorded). */
+  expected: string | null;
 }
 
 /** Read-only filesystem view handed to `plan()`. It has no write methods. */
@@ -206,6 +288,31 @@ export interface PlanInput {
     replace?: boolean;
     retainStoreSkills?: string[];
     storeRoot?: string;
+    /**
+     * `repo-materialize`: the repository read before planning, or null when
+     * the project is not a git work tree (there is no index to hide output from).
+     */
+    repo?: RepoContext | null;
+    /**
+     * Installed hash per absolute path the scope's receipt owns. Committed
+     * output may rewrite these; an owned destination is replaced only while
+     * it still matches them.
+     */
+    ownedHashes?: Record<string, string>;
+    /**
+     * Store skill directories some record in this scope links to; any other
+     * existing store directory is unowned content, never replaced.
+     */
+    storeSkills?: string[];
+    /** Destination aliases from the receipt, keyed by `aliasKey()`. */
+    aliases?: Record<string, string>;
+    /** Shared single files may receive a managed marker block. */
+    allowMarkerBlock?: boolean;
+    /**
+     * Marker blocks the receipt owns, by `markerConfigKey()` with their
+     * recorded hash: earlier consent is replayed and the hash is verified.
+     */
+    markerBlocks?: Record<string, string>;
   };
 }
 
@@ -231,6 +338,29 @@ export interface AdapterPlan {
    * before anything is applied, so an interrupted install can roll forward.
    */
   owns?: { root: string; files: Record<string, string> };
+  /**
+   * `repo-materialize`: the trusted project directory. Every directory from
+   * it through each op's parent (host and store roots included) must be a
+   * real directory, checked before planning and again when each op applies.
+   */
+  base?: string;
+  /** Destination aliases this plan establishes, keyed by `aliasKey()`. */
+  aliases?: Record<string, string>;
+  /**
+   * Repository edits shared by every plan of one transaction, merged into one
+   * op per file by `finalizeRepoPlans` (`repo-materialize` only).
+   */
+  materialize?: {
+    repo: RepoContext | null;
+    /** Exclude patterns for the paths this plan creates, relative to the work tree. */
+    excludes: string[];
+    /**
+     * Committed output: patterns naming the paths this plan writes, which an
+     * earlier excluded install may still hide and must stop hiding.
+     */
+    released?: string[];
+    blocks: MarkerBlockEdit[];
+  };
 }
 
 /** Environment for `verify()`. */
@@ -254,9 +384,9 @@ export interface HostDefinition {
   id: HostId;
   /** Interactive label. */
   label: string;
-  /** Exploded skills directory, relative to home (global) or cwd (project). */
+  /** Skills directory, relative to home (user scope) or the project (project scope). */
   skillDir: string;
-  /** Projector used when neither the lock nor doctor decides. */
+  /** Delivery mode used when neither the lock, the profile nor doctor decides. */
   defaultMode: Mode;
   /** Native route, or null for explode-only hosts. */
   native: NativeRoute | null;
@@ -288,7 +418,8 @@ export type NativeRoute =
 export interface DestinationAdapter {
   readonly id: AdapterId;
   readonly hosts: readonly HostId[];
-  readonly mode: Mode;
+  /** Delivery modes this adapter plans; `support()` decides each cell. */
+  readonly modes: readonly Mode[];
   /** Op kinds `plan()` may emit. */
   readonly opKinds: readonly OpKind[];
   /** Declared host-exec steps; required when `opKinds` has `host-exec`. */
