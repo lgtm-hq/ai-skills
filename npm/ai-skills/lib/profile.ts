@@ -14,7 +14,7 @@ import { parseDocument } from "yaml";
 import { isKnownHost } from "./adapters/hosts.ts";
 import type { Mode } from "./adapters/types.ts";
 import { isCode, writeDurable } from "./journal/durable.ts";
-import { parsePolicy } from "./policy/schema.ts";
+import { decodePolicyText, parsePolicy } from "./policy/schema.ts";
 import type { PolicyDocument } from "./policy/schema.ts";
 import { isMode } from "./modes/plan.ts";
 
@@ -250,7 +250,7 @@ export async function withProfileLock<T>(
 async function loadDocument(path: string): Promise<ReturnType<typeof parseDocument> | null> {
   let text: string;
   try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(await readFile(path));
+    text = decodePolicyText(await readFile(path), path);
   } catch (error) {
     if (isCode(error, "ENOENT")) {
       return null;

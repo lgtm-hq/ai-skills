@@ -268,7 +268,26 @@ export async function runDoctor(
   }
   const hosts = doctorHosts(options.agents);
   for (const agent of hosts) {
-    const markers = detectPolicyMarkers(agent, dependencies.policyInputs?.env);
+    let markers: PolicyMarkers;
+    try {
+      markers = detectPolicyMarkers(agent, dependencies.policyInputs?.env);
+    } catch (error) {
+      // A report can still diagnose the other hosts. Never proceed with a
+      // repair or migration when the applicable markers are unknown.
+      if (options.repair || options.migrate) throw error;
+      const detail = error instanceof Error ? error.message : String(error);
+      log(
+        [
+          "host",
+          agent,
+          "capability=unknown",
+          "markers=invalid",
+          "effective=policy-blocked",
+          detail,
+        ].join("\t"),
+      );
+      continue;
+    }
     const deliveryScope = scopeFromState(scope);
     const markerFields = [
       `markers=${markers.names.join(",") || "none"}`,

@@ -36,3 +36,12 @@ export function parsePolicy(value: unknown, path: string, repo = false): PolicyD
   }
   return value;
 }
+
+/** Reject corrupted source bytes before YAML parsing and name the file to fix. */
+export function decodePolicyText(data: Uint8Array, path: string): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(data);
+  } catch (cause) {
+    throw new Error(`${path}: invalid UTF-8`, { cause });
+  }
+}

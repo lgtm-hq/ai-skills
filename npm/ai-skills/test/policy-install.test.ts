@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { runDoctor } from "../lib/doctor.ts";
 import { updateSkills } from "../lib/gateway-commands.ts";
 import { install } from "../lib/install.ts";
 import { readReceipt } from "../lib/journal/receipts.ts";
@@ -241,4 +242,24 @@ test("unmanaged auto-detection cannot skip host restrictions", async () => {
   await expect(deliver({ agents: [], unmanaged: true }, { dryRun: () => {} })).rejects.toThrow(
     "policy-blocked",
   );
+});
+
+test("invalid UTF-8 identifies the affected policy or profile", async () => {
+  for (const path of [systemPath, profilePath]) {
+    await writeFile(path, new Uint8Array([0xff]));
+    await expect(loadPolicy(inputs())).rejects.toThrow(`${path}: invalid UTF-8`);
+    await rm(path);
+  }
+});
+
+test("doctor reports an invalid marker without losing other hosts", async () => {
+  env.AI_SKILLS_CURSOR_ALLOW_LOCAL_PLUGIN_IMPORTS = "invalid";
+  const lines: string[] = [];
+  await runDoctor(
+    { ...options, agents: ["cursor", "codex"], migrate: null, repair: false },
+    { lockEnvironment: { cwd, home }, policyInputs: inputs(), log: (line) => lines.push(line) },
+  );
+  expect(lines.join("\n")).toContain("markers=invalid");
+  expect(lines.join("\n")).toContain("host\tcodex\tcapability=");
+  await expect(deliver()).rejects.toThrow("AI_SKILLS_CURSOR_ALLOW_LOCAL_PLUGIN_IMPORTS");
 });

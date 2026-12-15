@@ -9,7 +9,7 @@ import { REPO_POLICY_FILE } from "../modes/repo.ts";
 import { defaultProfilePath, readProfilePolicy } from "../profile.ts";
 import { mergePolicy } from "./merge.ts";
 import type { Policy, PolicySource } from "./merge.ts";
-import { parsePolicy } from "./schema.ts";
+import { decodePolicyText, parsePolicy } from "./schema.ts";
 
 export interface PolicyInputs {
   env?: Record<string, string | undefined>;
@@ -39,7 +39,7 @@ async function repository(cwd: string): Promise<string> {
 
 async function read(path: string): Promise<Record<string, unknown>> {
   const data = await readFile(path);
-  const doc = parseDocument(new TextDecoder("utf-8", { fatal: true }).decode(data), {
+  const doc = parseDocument(decodePolicyText(data, path), {
     uniqueKeys: true,
   });
   const problem = doc.errors[0] ?? doc.warnings[0];
