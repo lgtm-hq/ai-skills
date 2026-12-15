@@ -113,15 +113,22 @@ A mode that does not fit the scope is rejected; the scope never changes
 silently. `repo-materialize` creates only paths git does not track and hides
 them in a managed block of `.git/info/exclude` (the file
 `git rev-parse --git-path info/exclude` names, so worktrees and submodules
-work). A plan that would change a tracked file is `policy-blocked`. The
-repository's own `ai-skills.yaml` can set `policy.repoMaterialize: committed`
-to keep the output visible to git instead; it may then rewrite tracked files
-the receipt owns. `overrides.collisions` in that file answers destination
-collisions, which are otherwise rejected before anything is written.
+work). An install, update or remove that would change a tracked file is
+`policy-blocked` before anything is written, and an install fails and rolls
+back if an ignore rule (such as a `.gitignore` negation) would still show its
+output to git. The repository's own `ai-skills.yaml` can set
+`policy.repoMaterialize: committed` to keep the output visible to git instead;
+it is then written as copies rather than links into one checkout, and it may
+rewrite tracked files the receipt owns. `overrides.collisions` in that file
+(bare or qualified capability IDs) keeps, skips or renames a destination;
+other collisions with content the gateway does not own are rejected before
+anything is written, and a renamed destination is kept on later updates.
 `--allow-marker-block` lets a shared file such as `AGENTS.md` receive a
 managed, hash-checked block keyed by package ID; every other byte of the file
-is kept. `remove` takes the block and the exclude entries out again. An
-explicit `--mode` is remembered per host under `modes:` in the consumer
+is kept, and updates of a recorded block need no new consent. `remove` takes
+the block and the exclude entries out again (keeping any another worktree
+still needs) and releases the project's skill store with its last consumer.
+An explicit `--mode` is remembered per host under `modes:` in the consumer
 profile (`~/.config/ai-skills/selection.yaml`).
 The older `--projector native|explode` and `--global/--project` flags still
 work and print a deprecation notice: `native` is `native-plugin`, and

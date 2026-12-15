@@ -173,7 +173,34 @@ export function resolveDeliveryFlags(flags: DeliveryFlags): {
 
 /**
  * Receipt alias key for one capability's destination on one host.
+ *
+ * Each part is URI-encoded, so a package ID or capability ID containing `/`
+ * cannot shift the owner boundary (see `aliasOwner`).
  */
 export function aliasKey(owner: string, host: string, role: string, id: string): string {
-  return `${owner}/${host}/${role}/${id}`;
+  return [owner, host, role, id].map(encodeURIComponent).join("/");
+}
+
+/**
+ * Package ID that owns an alias key.
+ */
+export function aliasOwner(key: string): string {
+  return decodeURIComponent(key.split("/")[0]!);
+}
+
+/**
+ * Whether a persisted collision answer names this capability: its bare ID,
+ * or its qualified `<publisher>/<package>:<role>/<id>` form.
+ */
+export function collisionTargets(
+  capability: string,
+  target: { publisher?: string; owner: string; role: string; id: string },
+): boolean {
+  if (capability === target.id) {
+    return true;
+  }
+  const suffix = `/${target.owner}:${target.role}/${target.id}`;
+  return target.publisher === undefined
+    ? capability.endsWith(suffix) && !capability.slice(0, -suffix.length).includes("/")
+    : capability === `${target.publisher}${suffix}`;
 }

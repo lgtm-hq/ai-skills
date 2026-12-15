@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from install_helpers import GOLDEN_DIGEST, build_two_hop, profile_path, run
 from ai_skills_engine import cli
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.profile import (
+    PROFILE_HOSTS,
     Profile,
     default_path,
     load_profile,
@@ -287,7 +289,10 @@ def test_unwritable_profile_directory_is_reported_without_traceback(
         ("apiVersion: ai-skills.dev/selection/v2\n", "apiVersion must be"),
         ("apiVersion: ai-skills.dev/selection/v1\nextra: 1\n", "unknown key"),
         (f"{API}modes: {{codex: plugin}}\n", "expected one of"),
-        (f"{API}modes: {{Codex: user-explode}}\n", "invalid host ID"),
+        (f"{API}modes: {{Codex: user-explode}}\n", "unknown host"),
+        (f"{API}modes: {{notepad: user-explode}}\n", "unknown host"),
+        (f"{API}modes: {{codex: [user-explode]}}\n", "expected one of"),
+        (f"{API}modes: {{codex: {{}}}}\n", "expected one of"),
         ("apiVersion: a\napiVersion: b\n", "duplicate key"),
         (
             "apiVersion: ai-skills.dev/selection/v1\nartifacts: {x/y: sha256:00}\n",
@@ -405,7 +410,8 @@ def test_text_report_lists_verification_and_kept_set(
             "-a",
             "codex",
             "-y",
-            "--global",
+            "--scope",
+            "user",
         ]
     )
     lines = capsys.readouterr().out.splitlines()
@@ -434,3 +440,16 @@ def test_profile_modes_round_trip_and_survive_engine_writes(tmp_path: Path) -> N
     document = yaml.safe_load(path.read_text())
     assert_that(list(document["modes"])).is_equal_to(["codex", "cursor"])
     assert_that(load_profile(path)).is_equal_to(profile)
+
+
+def test_profile_hosts_match_the_gateway_host_table() -> None:
+    """Both profile readers accept exactly the hosts the gateway registers."""
+    adapters = Path(__file__).resolve().parents[1] / "npm/ai-skills/lib/adapters"
+    gateway = {
+        match.group(1)
+        for path in adapters.glob("*/host.ts")
+        for match in re.finditer(
+            r'^  id: "([a-z0-9-]+)",$', path.read_text(), re.MULTILINE
+        )
+    }
+    assert_that(gateway).is_equal_to(set(PROFILE_HOSTS))

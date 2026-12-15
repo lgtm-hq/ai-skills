@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -233,8 +233,17 @@ describe("committed repo-materialize", () => {
       // Committed output is not hidden: git sees the delivered files.
       expect(await readOrNull(exclude)).toBe(original);
       const status = await gitStatus(world.repo);
-      expect(status).toContain("?? .codex/skills/zeta-alpha");
-      expect(status.some((line) => line.startsWith("?? .agents/skills/zeta-alpha/"))).toBe(true);
+      expect(status).toContain("?? .codex/skills/zeta-alpha/SKILL.md");
+      // Copies, not links into this checkout: a clone elsewhere works.
+      expect((await lstat(join(world.repo, ".codex/skills/zeta-alpha"))).isDirectory()).toBe(true);
+      expect(status.some((line) => line.startsWith("?? .agents/"))).toBe(false);
+      await git(world.repo, "add", "-A");
+      await git(world.repo, "commit", "-q", "-m", "delivered");
+      const clone = join(world.root, "clone");
+      await git(world.root, "clone", "-q", world.repo, clone);
+      expect(await readOrNull(join(clone, ".cursor/skills/zeta-beta/SKILL.md"))).toBe(
+        "# zeta-beta\n",
+      );
     });
   });
 });

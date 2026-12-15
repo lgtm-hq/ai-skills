@@ -54,6 +54,31 @@ describe("marker blocks", () => {
     expect(findMarkerBlock(added, "pkg")?.recordedHash).toBe(blockHash("original body\n"));
   });
 
+  test("text after the end marker is never taken with the block", () => {
+    const added = upsertMarkerBlock(HAND_WRITTEN, "pkg", "body");
+    const appended = added.replace(
+      "<<< ai-skills:pkg <<< -->",
+      "<<< ai-skills:pkg <<< --> keep me",
+    );
+    expect(() => removeMarkerBlock(appended, "pkg")).toThrow("does not stand on its own line");
+  });
+
+  test("an existing block must match the receipt's hash, not only its own marker", () => {
+    const added = upsertMarkerBlock(HAND_WRITTEN, "pkg", "original");
+    // Body and marker rewritten together: the marker agrees, the receipt does not.
+    const forged = upsertMarkerBlock(added, "pkg", "forged");
+    expect(() => removeMarkerBlock(forged, "pkg", "AGENTS.md", blockHash("original\n"))).toThrow(
+      MarkerBlockTamperedError,
+    );
+    expect(removeMarkerBlock(added, "pkg", "AGENTS.md", blockHash("original\n"))).toBe(
+      HAND_WRITTEN,
+    );
+    // A block the receipt does not record is not ours to replace.
+    expect(() => upsertMarkerBlock(added, "pkg", "new", "AGENTS.md", null)).toThrow(
+      MarkerBlockTamperedError,
+    );
+  });
+
   test("rejects malformed keys and unbalanced markers", () => {
     expect(() => upsertMarkerBlock("", "bad key -->", "x")).toThrow("Invalid marker block key");
     const added = upsertMarkerBlock("", "pkg", "x");

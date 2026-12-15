@@ -2,6 +2,7 @@ import { readdir, rename, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 
 import { sha256 } from "../adapters/fs.ts";
+import { aliasOwner } from "../modes/plan.ts";
 import type { StateScope as Scope } from "../adapters/types.ts";
 import { readLockfile } from "../lockfile.ts";
 import type { GatewayLock, LockEnvironment, PluginLockEntry } from "../lockfile.ts";
@@ -60,8 +61,10 @@ export interface DynamicOps {
   /**
    * Rewrite a shared file the gateway does not own (an exclude or marker
    * block edit), journaling its preimage first. `root` is the file itself.
+   * `expectHash` is the hash the content was computed from (`null`: absent);
+   * a file changed since then is refused rather than overwritten.
    */
-  writeShared(path: string, content: string): Promise<void>;
+  writeShared(path: string, content: string, expectHash: string | null): Promise<void>;
 }
 
 /** What `transact` commits. */
@@ -72,6 +75,11 @@ export interface TransactArgs {
   /** Owner and roots for dynamic removals. */
   dynamicOrigin?: { origin: OpOrigin; roots: string[] };
   dynamic?: (ops: DynamicOps) => Promise<void>;
+  /**
+   * Check the applied result before the commit point; a failure compensates
+   * every applied op like any other failure.
+   */
+  verify?: () => Promise<void>;
   hooks?: ApplyHooks & { failBeforeCommit?: boolean };
   keepGenerations?: number | null;
   rollbackOf?: number;
@@ -266,6 +274,7 @@ async function transact(
     if (args.dynamic) {
       await args.dynamic(dynamicOps(txn, args.dynamicOrigin, hooks));
     }
+    await args.verify?.();
     if (hooks.failBeforeCommit) {
       throw new Error("injected failure before commit");
     }
@@ -422,12 +431,19 @@ export function buildReceipt(txn: JournalTxn, base: Receipt | null): Receipt {
     }
   }
   const owners = new Set(Object.keys(intent.next.plugins));
+  // Shared content a removed plugin wrote but a remaining one still uses
+  // (a skill store) passes to that consumer with its recorded hashes.
+  for (const [path, owner] of Object.entries(intent.next.transfer ?? {})) {
+    if (paths[path] && owners.has(owner)) {
+      paths[path] = { ...paths[path], owner };
+    }
+  }
   return {
-    // Alias keys start with their owning plugin ID (`aliasKey`); removed
-    // plugins drop their aliases, so a removed capability's destination is free.
+    // Removed plugins drop their aliases, so a removed capability's
+    // destination is free again.
     aliases: Object.fromEntries(
       Object.entries(intent.next.aliases ?? base?.aliases ?? {}).filter(([key]) =>
-        owners.has(key.split("/")[0]!),
+        owners.has(aliasOwner(key)),
       ),
     ),
     artifactDigest: intent.next.artifactDigest,
@@ -524,10 +540,10 @@ function dynamicOps(
       const done = await txn.applyDynamic(op, opOrigin, [], hooks);
       return Boolean(done.effective);
     },
-    async writeShared(path, text) {
+    async writeShared(path, text, expectHash) {
       const content = new TextEncoder().encode(text);
       await txn.applyDynamic(
-        { content, hash: sha256(content), kind: "write-file", path, shared: true },
+        { content, expectHash, hash: sha256(content), kind: "write-file", path, shared: true },
         { ...origin, owner: "" },
         [path],
         hooks,

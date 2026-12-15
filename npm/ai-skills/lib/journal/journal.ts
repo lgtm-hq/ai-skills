@@ -87,6 +87,8 @@ export interface NextState {
   aliases?: Receipt["aliases"];
   /** Keys owned by key (marker blocks) after commit; omitted keeps the base receipt's. */
   configKeys?: Receipt["configKeys"];
+  /** Owned paths whose owner changes at commit (path to new owner), hashes kept. */
+  transfer?: Record<string, string>;
   /** Rollback only: the receipt to restore (generation 0 when none existed). */
   restore?: Receipt;
 }
@@ -674,6 +676,13 @@ export class JournalTxn {
           const info = await lstatOrNull(op.path);
           if (info && !info.isFile()) {
             throw new Error(`Refusing to overwrite a non-file with write-file: ${op.path}`);
+          }
+          if (!resume && op.expectHash !== undefined) {
+            // A shared edit was computed from an earlier read: never
+            // overwrite what the user changed in between.
+            if ((await currentHash(op.path)) !== op.expectHash) {
+              throw new Error(`Refusing to write ${op.path}: it changed after it was planned`);
+            }
           }
           const content = await this.content(index, op);
           await begin({

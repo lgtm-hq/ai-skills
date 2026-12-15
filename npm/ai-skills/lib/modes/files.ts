@@ -8,7 +8,7 @@
  */
 import { join, relative, resolve, sep } from "node:path";
 
-import { copyTreeOps, existsNoFollow, ownedPathHash, sha256 } from "../adapters/fs.ts";
+import { copyTreeOps, existsNoFollow, ownedPathHash, sha256, walkTree } from "../adapters/fs.ts";
 import type {
   AdapterPlan,
   CollisionRule,
@@ -21,7 +21,8 @@ import type {
   ReadOnlyFs,
   RepoContext,
 } from "../adapters/types.ts";
-import { aliasKey, modeScopeGate } from "./plan.ts";
+import { markerConfigKey } from "./marker-block.ts";
+import { aliasKey, collisionTargets, modeScopeGate } from "./plan.ts";
 import { excludeEntries, guardTrackedPaths, PolicyBlockedError, trackedAtOrUnder } from "./repo.ts";
 
 /** Kebab-case destination names; nothing that could leave the role's directory. */
@@ -125,7 +126,6 @@ export async function planProjectedFiles(
     throw new Error(gate);
   }
   const base = fileModeBase(input);
-  const owner = input.kept.pluginId;
   const shared = projection.sharedFile?.(input.host, input.mode) ?? null;
   if (shared !== null) {
     return planSharedFile(input, items, join(base, shared));
@@ -148,10 +148,7 @@ export async function planProjectedFiles(
   const blocked: string[] = [];
   const owned = new Set(input.owned);
   for (const item of items) {
-    const key = aliasKey(owner, input.host, item.role, item.id);
-    const rule = collisions.find((candidate) => candidate.capability === item.id);
-    const name = input.options?.aliases?.[key] ?? renamed(rule) ?? item.name;
-    assertDestName(name);
+    const { key, name, rule } = resolveDestination(input, item, collisions);
     const dest = join(root, name);
     const sourceTree = (await input.fs.lstat(item.source)).isDirectory();
     if (await existsNoFollow(input.fs, dest)) {
@@ -174,6 +171,13 @@ export async function planProjectedFiles(
         }
         unresolved.push(dest);
         continue;
+      }
+      const modified = await modifiedOwnedContent(input, dest);
+      if (modified.length > 0) {
+        // Edited since install: the user's bytes are kept, not replaced.
+        throw new Error(
+          `Refusing to replace ${dest}: it changed since it was installed (${modified.join(", ")})`,
+        );
       }
       ops.push({
         expectHash: await ownedPathHash(input.fs, dest),
@@ -204,7 +208,7 @@ export async function planProjectedFiles(
     throw new CollisionError(unresolved);
   }
   if (repo) {
-    await guardTrackedPaths(ops, repo, new Set(input.options?.ownedPaths ?? []), input.fs);
+    await guardTrackedPaths(ops, repo, ownedPathSet(input), input.fs);
   }
   return {
     aliases,
@@ -232,9 +236,68 @@ export async function materializeOps(
   }
   const repo = input.options?.repo ?? null;
   if (repo) {
-    await guardTrackedPaths(ops, repo, new Set(input.options?.ownedPaths ?? []), input.fs);
+    await guardTrackedPaths(ops, repo, ownedPathSet(input), input.fs);
   }
   return repoEdits(input, repo, ops, roots, []);
+}
+
+/**
+ * Destination name for one capability: its recorded alias, else an
+ * `overrides.collisions` rename answer (bare or qualified ID), else its name.
+ *
+ * @returns The alias key, the destination name and the matching answer.
+ * @throws {Error} When the name could leave the destination directory.
+ */
+export function resolveDestination(
+  input: Pick<PlanInput, "host" | "kept" | "options">,
+  item: Pick<KeptItem, "id" | "name" | "role">,
+  collisions: readonly CollisionRule[],
+): { key: string; name: string; rule: CollisionRule | undefined } {
+  const owner = input.kept.pluginId;
+  const key = aliasKey(owner, input.host, item.role, item.id);
+  const rule = collisions.find((candidate) =>
+    collisionTargets(candidate.capability, {
+      id: item.id,
+      owner,
+      role: item.role,
+      ...(input.kept.publisher === undefined ? {} : { publisher: input.kept.publisher }),
+    }),
+  );
+  const name = input.options?.aliases?.[key] ?? renamed(rule) ?? item.name;
+  assertDestName(name);
+  return { key, name, rule };
+}
+
+/**
+ * Files under an owned destination that no longer match the hash the receipt
+ * recorded (or that the receipt never recorded). Without receipt hashes
+ * (a legacy lock) nothing can be compared and nothing is reported.
+ */
+export async function modifiedOwnedContent(
+  input: Pick<PlanInput, "fs" | "options">,
+  dest: string,
+): Promise<string[]> {
+  const recorded = input.options?.ownedHashes;
+  if (recorded === undefined) {
+    return [];
+  }
+  const info = await input.fs.lstat(dest);
+  const entries = info.isDirectory()
+    ? (await walkTree(input.fs, dest))
+        .filter((entry) => entry.kind !== "dir")
+        .map((entry) => join(dest, entry.relative))
+    : [dest];
+  const modified: string[] = [];
+  for (const path of entries) {
+    if (recorded[path] !== (await ownedPathHash(input.fs, path))) {
+      modified.push(path);
+    }
+  }
+  return modified;
+}
+
+function ownedPathSet(input: Pick<PlanInput, "options">): Set<string> {
+  return new Set(Object.keys(input.options?.ownedHashes ?? {}));
 }
 
 async function planSharedFile(
@@ -242,7 +305,10 @@ async function planSharedFile(
   items: readonly KeptItem[],
   path: string,
 ): Promise<FilePlanParts> {
-  if (!input.options?.allowMarkerBlock) {
+  const consentKey = markerConfigKey(path, input.kept.pluginId);
+  const recorded = input.options?.markerBlocks?.[consentKey];
+  // A block the receipt already records was consented to; updates replay that.
+  if (!input.options?.allowMarkerBlock && recorded === undefined) {
     throw new Error(
       `${path} is a shared file; a managed marker block is written only with ` +
         "--allow-marker-block (or a persisted override)",
@@ -254,7 +320,9 @@ async function planSharedFile(
   }
   const body = parts.map((part) => (part.endsWith("\n") ? part : `${part}\n`)).join("\n");
   const repo = input.mode === "repo-materialize" ? (input.options?.repo ?? null) : null;
-  const blocks: MarkerBlockEdit[] = [{ body, key: input.kept.pluginId, path }];
+  const blocks: MarkerBlockEdit[] = [
+    { body, expected: recorded ?? null, key: input.kept.pluginId, path },
+  ];
   return {
     materialize: repoEdits(input, repo, [], [], blocks, true),
     notes: [`marker block ${input.kept.pluginId} in ${path}`],

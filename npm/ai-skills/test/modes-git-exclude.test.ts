@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   EXCLUDE_END,
   EXCLUDE_START,
+  EXCLUDE_START_SEPARATED,
   excludePattern,
   patternPath,
   readExcludeBlock,
@@ -43,9 +44,26 @@ describe("exclude block", () => {
     }
   });
 
-  test("goes first in a file without a final newline instead of adding a separator", () => {
+  test("stays last after a final line without a newline, owning the separator it adds", () => {
     const added = writeExcludeBlock("tail", ["/x/"]);
-    expect(added).toBe(`${EXCLUDE_START}\n/x/\n${EXCLUDE_END}\ntail`);
+    expect(added).toBe(`tail\n${EXCLUDE_START_SEPARATED}\n/x/\n${EXCLUDE_END}\n`);
+    expect(writeExcludeBlock(added, ["/x/", "/y/"])).toBe(
+      `tail\n${EXCLUDE_START_SEPARATED}\n/x/\n/y/\n${EXCLUDE_END}\n`,
+    );
+    expect(writeExcludeBlock(added, [])).toBe("tail");
+  });
+
+  test("a later user negation cannot override the block, because the block comes last", () => {
+    const text = writeExcludeBlock("!/generated/", ["/generated/"]);
+    expect(text.indexOf("!/generated/")).toBeLessThan(text.indexOf("\n/generated/\n"));
+  });
+
+  test("keeps a byte-order mark and refuses a separator marker at the start", () => {
+    const bom = "\uFEFF# exclude\n";
+    expect(writeExcludeBlock(writeExcludeBlock(bom, ["/x/"]), [])).toBe(bom);
+    expect(() => readExcludeBlock(`${EXCLUDE_START_SEPARATED}\n${EXCLUDE_END}\n`)).toThrow(
+      "claims a separator",
+    );
   });
 
   test("refuses hand-edited markers rather than guessing", () => {

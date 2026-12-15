@@ -334,6 +334,7 @@ def test_repository_lock_pins_are_strict(
         (["--exclude", "package:Fixture"], "invalid package ID"),
         (["--deny-origin", ""], "invalid origin"),
         (["--global", "--project"], "Choose only one scope"),
+        (["--global", "--scope", "project"], "contradicts"),
     ],
 )
 def test_invalid_flags_are_refused(

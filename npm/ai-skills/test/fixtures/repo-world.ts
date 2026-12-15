@@ -103,6 +103,8 @@ export async function installInto(
     cwd?: string;
     mode?: Mode | null;
     agents?: string[];
+    /** Skills to install; the plugin ID is the first one. */
+    skills?: string[];
     journal?: JournalHooks;
     warn?: (message: string) => void;
     /** Compose only: receives the plans instead of applying them. */
@@ -118,7 +120,7 @@ export async function installInto(
       mode: options.mode === undefined ? "repo-materialize" : options.mode,
       onConflict: null,
       project: true,
-      skills: REPO_SKILLS,
+      skills: options.skills ?? REPO_SKILLS,
       vendor: null,
       yes: true,
     },
@@ -141,9 +143,13 @@ export async function installInto(
 /**
  * Remove every installed plugin from `cwd` (default: the repository root).
  */
-export async function removeFrom(world: RepoWorld, cwd = world.repo): Promise<string[]> {
+export async function removeFrom(
+  world: RepoWorld,
+  cwd = world.repo,
+  plugins: string[] = [],
+): Promise<string[]> {
   return removeSkills(
-    { agents: [], global: false, project: true, skills: [], yes: true },
+    { agents: [], global: false, project: true, skills: plugins, yes: true },
     { lockEnvironment: { cwd, home: world.home }, warn: () => {} },
   );
 }

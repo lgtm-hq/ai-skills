@@ -13,7 +13,12 @@ import {
 } from "../lib/modes/files.ts";
 import type { RoleProjection } from "../lib/modes/files.ts";
 import { readExcludeBlock } from "../lib/modes/git-exclude.ts";
-import { findMarkerBlock, MarkerBlockTamperedError } from "../lib/modes/marker-block.ts";
+import {
+  blockHash,
+  findMarkerBlock,
+  markerConfigKey,
+  MarkerBlockTamperedError,
+} from "../lib/modes/marker-block.ts";
 import { aliasKey } from "../lib/modes/plan.ts";
 import { finalizeRepoPlans, PolicyBlockedError, readRepoContext } from "../lib/modes/repo.ts";
 import {
@@ -260,6 +265,49 @@ describe("destination collisions and aliases", () => {
       expect(second.ops.some((op) => op.kind !== "host-exec" && op.path.includes("renamed"))).toBe(
         false,
       );
+    });
+  });
+});
+
+describe("owned content and consent", () => {
+  test("an owned destination edited since install is refused, not replaced", async () => {
+    await withWorld({}, async (world) => {
+      const [item] = await dummyItems(world, ["thing"]);
+      const first = await planDummy(dummyProjection(), await input(world, "user-explode", [item!]));
+      await (await apply(world, first)).commit();
+      const recorded = Object.fromEntries(
+        first.ops.flatMap((op) => (op.kind === "write-file" ? [[op.path, op.hash]] : [])),
+      );
+      const replan = async () =>
+        planProjectedFiles(
+          dummyProjection(),
+          {
+            ...(await input(world, "user-explode", [item!], { ownedHashes: recorded })),
+            owned: ["thing"],
+          },
+          [item!],
+        );
+      expect((await replan()).ops[0]).toMatchObject({ kind: "remove-owned" });
+      await writeFile(join(world.home, ".dummy/user/thing/MAIN.md"), "# my edit\n");
+      await expect(replan()).rejects.toThrow("changed since it was installed");
+    });
+  });
+
+  test("a block the receipt records replays its consent on update", async () => {
+    await withWorld({}, async (world) => {
+      const items = await dummyItems(world, ["note.md"]);
+      const first = await planDummy(
+        dummyProjection("AGENTS.md"),
+        await input(world, "repo-materialize", items, { allowMarkerBlock: true }),
+      );
+      await (await apply(world, first)).commit();
+      const path = join(world.repo, "AGENTS.md");
+      const recorded = { [markerConfigKey(path, OWNER)]: blockHash("# note.md\n") };
+      const update = await planDummy(
+        dummyProjection("AGENTS.md"),
+        await input(world, "repo-materialize", items, { markerBlocks: recorded }),
+      );
+      expect(update.materialize?.blocks[0]?.expected).toBe(blockHash("# note.md\n"));
     });
   });
 });

@@ -143,7 +143,7 @@ describe("plan() purity", () => {
       skillExplodeAdapter.plan(
         input("codex", {}, { [`${HOME}/.codex/skills/lint/SKILL.md`]: "# someone else\n" }),
       ),
-    ).rejects.toThrow("Explode collision");
+    ).rejects.toThrow("Destination collision with local or unowned content");
   });
 
   test("cursor-drop replaces owned skills and leaves untracked files alone", async () => {

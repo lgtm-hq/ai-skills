@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 
 import { verifyPlanOps } from "../execute.ts";
 import { copyTreeOps, existsNoFollow, ownedPathHash } from "../fs.ts";
@@ -13,12 +13,15 @@ import type {
   SupportRequest,
 } from "../types.ts";
 import {
+  CollisionError,
   createProjectionRegistry,
   fileModeBase,
   materializeOps,
   planProjectedFiles,
+  resolveDestination,
 } from "../../modes/files.ts";
-import { planExplode } from "./skill-explode.ts";
+import { trackedAtOrUnder } from "../../modes/repo.ts";
+import { assertSafeSkillName, planExplode } from "./skill-explode.ts";
 
 const EXPLODE_HOSTS = hostIds();
 const FILE_MODES: readonly Mode[] = ["user-explode", "repo-materialize"];
@@ -88,20 +91,59 @@ export const skillExplodeAdapter: DestinationAdapter = {
     const base = fileModeBase(input);
     const root = join(base, findHost(input.host)!.skillDir);
     const storeRoot = input.options?.storeRoot ?? join(base, ".agents", "skills");
-    const copy = Boolean(input.options?.copy);
-    const sourceSkills = Object.fromEntries(
-      input.kept.skills.map((skill) => [skill.name, skill.source]),
-    );
-    const decisions = await planExplode({
-      agents: [{ copy, id: input.host, replace: new Set(input.owned), root }],
-      copy,
-      destRoots: input.options?.destRoots ?? [],
-      fs: input.fs,
-      retainStoreSkills: new Set(input.options?.retainStoreSkills ?? []),
-      skills: input.kept.skills.map((skill) => skill.name),
-      sourceSkills,
-      storeRoot,
-    });
+    const repo = input.mode === "repo-materialize" ? (input.options?.repo ?? null) : null;
+    // Committed output is shared through git: copies, never links into one
+    // machine's checkout.
+    const copy = Boolean(input.options?.copy) || repo?.output === "committed";
+    const owned = new Set(input.owned);
+    const notes: string[] = [];
+    const aliases: Record<string, string> = {};
+    const sourceSkills: Record<string, string> = {};
+    for (const skill of input.kept.skills) {
+      assertSafeSkillName(skill.name);
+      const { key, name, rule } = resolveDestination(
+        input,
+        { id: skill.name, name: skill.name, role: "skill" },
+        repo?.collisions ?? [],
+      );
+      const dest = join(root, name);
+      if (
+        (rule?.action === "keep" || rule?.action === "skip") &&
+        !owned.has(name) &&
+        (await existsNoFollow(input.fs, dest))
+      ) {
+        notes.push(`${rule.action} ${dest}: overrides.collisions answer for ${skill.name}`);
+        continue;
+      }
+      sourceSkills[name] = skill.source;
+      if (name !== skill.name) {
+        aliases[key] = name;
+      }
+    }
+    let decisions: Awaited<ReturnType<typeof planExplode>>;
+    try {
+      decisions = await planExplode({
+        agents: [{ copy, id: input.host, replace: owned, root }],
+        copy,
+        destRoots: input.options?.destRoots ?? [],
+        fs: input.fs,
+        retainStoreSkills: new Set(input.options?.retainStoreSkills ?? []),
+        skills: Object.keys(sourceSkills),
+        sourceSkills,
+        storeRoot,
+      });
+    } catch (error) {
+      const collision = /^Explode collision at (.+?): /.exec(
+        error instanceof Error ? error.message : "",
+      );
+      if (collision) {
+        throw new CollisionError([collision[1]!]);
+      }
+      throw error;
+    }
+    const storeOwners = new Set(input.options?.storeSkills ?? []);
+    const ownedPaths = Object.keys(input.options?.ownedHashes ?? {});
+    const unownedStore: string[] = [];
     const ops: Op[] = [];
     const writtenStores = new Set<string>();
     for (const item of decisions.toWrite) {
@@ -119,14 +161,33 @@ export const skillExplodeAdapter: DestinationAdapter = {
       }
       if (!writtenStores.has(item.storeDir)) {
         const storeExists = await existsNoFollow(input.fs, item.storeDir);
-        if (storeExists && item.replace) {
+        let reuse = !item.replace;
+        if (
+          storeExists &&
+          !storeOwners.has(item.skill) &&
+          !ownedPaths.some((path) => path.startsWith(`${item.storeDir}${sep}`))
+        ) {
+          // Nobody here installed this store directory: identical content is
+          // linked without being claimed, anything else is local content.
+          const identical =
+            (await ownedPathHash(input.fs, item.storeDir)) ===
+            (await ownedPathHash(input.fs, source));
+          const tracked = repo !== null && trackedAtOrUnder(repo, item.storeDir).length > 0;
+          if (!identical && !tracked) {
+            unownedStore.push(item.storeDir);
+          }
+          // Tracked, different content is planned as a replacement so the
+          // repository guard below reports it as policy-blocked.
+          reuse = identical || !tracked;
+        }
+        if (storeExists && !reuse) {
           ops.push({
             kind: "remove-owned",
             path: item.storeDir,
             expectHash: await ownedPathHash(input.fs, item.storeDir),
           });
         }
-        if (!storeExists || item.replace) {
+        if (!storeExists || !reuse) {
           ops.push(...(await copyTreeOps(input.fs, source, item.storeDir)));
         }
         writtenStores.add(item.storeDir);
@@ -134,15 +195,22 @@ export const skillExplodeAdapter: DestinationAdapter = {
       ops.push({ kind: "mkdir", path: dirname(item.dest) });
       ops.push({ kind: "symlink", path: item.dest, target: item.storeDir });
     }
+    if (unownedStore.length > 0) {
+      throw new CollisionError(unownedStore);
+    }
     const roots = copy ? [root] : [root, storeRoot];
     const materialize = await materializeOps(input, ops, roots);
     return {
       ...header,
+      aliases,
       roots,
       ops,
-      notes: decisions.skipped.map(
-        (item) => `skipped identical ${item.dest} (not claiming ${item.skill} on ${item.agent})`,
-      ),
+      notes: [
+        ...notes,
+        ...decisions.skipped.map(
+          (item) => `skipped identical ${item.dest} (not claiming ${item.skill} on ${item.agent})`,
+        ),
+      ],
       owns: { files: { ...decisions.claimed[input.host] }, root },
       ...(materialize ? { materialize } : {}),
     };

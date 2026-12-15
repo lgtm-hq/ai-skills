@@ -83,6 +83,12 @@ export interface WriteFileOp {
    * receipt does not record the file as owned.
    */
   shared?: true;
+  /**
+   * Hash the file must still have when the write runs (`null`: absent). Set
+   * on shared edits computed from an earlier read, so a concurrent edit by
+   * the user fails the write instead of being overwritten.
+   */
+  expectHash?: string | null;
 }
 
 /** Create a symlink inside a declared root. */
@@ -191,6 +197,8 @@ export interface KeptSet {
   skills: KeptSkill[];
   /** Kept capabilities of roles other than `skill` (#583 fills these). */
   items?: KeptItem[];
+  /** Publisher ID, for qualified capability IDs (`<publisher>/<package>:<role>/<id>`). */
+  publisher?: string;
 }
 
 /** A persisted consumer answer to a destination collision (ADR 0005). */
@@ -213,6 +221,11 @@ export interface RepoContext {
   output: "excluded" | "committed";
   /** Persisted collision answers (`overrides.collisions` in its `ai-skills.yaml`). */
   collisions: CollisionRule[];
+  /**
+   * Roots of every work tree that shares `excludePath` (`git worktree list`),
+   * this one included: a pattern stays while any of them still needs it.
+   */
+  worktrees: string[];
 }
 
 /** A managed marker block a plan writes into a shared single file. */
@@ -223,6 +236,8 @@ export interface MarkerBlockEdit {
   key: string;
   /** Block body, or null to remove the block. */
   body: string | null;
+  /** Hash the receipt recorded for an existing block (`null`: none recorded). */
+  expected: string | null;
 }
 
 /** Read-only filesystem view handed to `plan()`. It has no write methods. */
@@ -273,12 +288,26 @@ export interface PlanInput {
      * the project is not a git work tree (there is no index to hide output from).
      */
     repo?: RepoContext | null;
-    /** Absolute paths the scope's receipt owns (committed output may rewrite them). */
-    ownedPaths?: string[];
+    /**
+     * Installed hash per absolute path the scope's receipt owns. Committed
+     * output may rewrite these; an owned destination is replaced only while
+     * it still matches them.
+     */
+    ownedHashes?: Record<string, string>;
+    /**
+     * Store skill directories some record in this scope links to; any other
+     * existing store directory is unowned content, never replaced.
+     */
+    storeSkills?: string[];
     /** Destination aliases from the receipt, keyed by `aliasKey()`. */
     aliases?: Record<string, string>;
     /** Shared single files may receive a managed marker block. */
     allowMarkerBlock?: boolean;
+    /**
+     * Marker blocks the receipt owns, by `markerConfigKey()` with their
+     * recorded hash: earlier consent is replayed and the hash is verified.
+     */
+    markerBlocks?: Record<string, string>;
   };
 }
 

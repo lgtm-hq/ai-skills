@@ -29,7 +29,9 @@ from ai_skills_engine.registry.registry import load_unique_yaml_text
 
 PROFILE_API_VERSION = "ai-skills.dev/selection/v1"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-HOST_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+# The gateway's host table (npm/ai-skills/lib/adapters/*/host.ts); a test
+# keeps the two in step so both readers accept the same profiles.
+PROFILE_HOSTS = frozenset({"claude-code", "codex", "copilot", "cursor"})
 MODES = frozenset(get_args(Mode.__value__))
 _KEYS = frozenset({"apiVersion", "artifacts", "exclude", "deny", "modes"})
 
@@ -149,14 +151,14 @@ def _modes(value: object) -> dict[str, Mode]:
         Mode by host ID.
 
     Raises:
-        InstallError: For a malformed host ID or an unknown mode.
+        InstallError: For an unknown host or a value that is not a known mode.
     """
     if not isinstance(value, dict):
         raise InstallError("profile modes must be a mapping")
     for host, mode in value.items():
-        if not isinstance(host, str) or not HOST_ID.fullmatch(host):
-            raise InstallError(f"profile modes: invalid host ID {host!r}")
-        if mode not in MODES:
+        if not isinstance(host, str) or host not in PROFILE_HOSTS:
+            raise InstallError(f"profile modes: unknown host {host!r}")
+        if not isinstance(mode, str) or mode not in MODES:
             raise InstallError(
                 f"profile modes.{host}: expected one of {', '.join(sorted(MODES))}",
             )

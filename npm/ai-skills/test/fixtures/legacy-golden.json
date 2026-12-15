@@ -99,11 +99,6 @@
     "calls": [],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
-      ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
-      ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
-      ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
-      ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
       ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n"
     }
   },
@@ -115,11 +110,6 @@
     "calls": [],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
-      ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
-      ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
-      ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
-      ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
       ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n"
     }
   },
@@ -155,11 +145,6 @@
     ],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
-      ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
-      ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
-      ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
-      ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
       ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n",
       ".codex/skills/coderabbit/SKILL.md": "# coderabbit\nfixture upstream output\n",
       ".codex/skills/greptile/SKILL.md": "# greptile\nfixture upstream output\n",
@@ -176,11 +161,6 @@
     "calls": [],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
-      ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
-      ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
-      ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
-      ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
       ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n",
       ".codex/skills/coderabbit/SKILL.md": "# coderabbit\nfixture upstream output\n",
       ".codex/skills/greptile/SKILL.md": "# greptile\nfixture upstream output\n",
@@ -197,11 +177,6 @@
     "calls": [],
     "tree": {
       "<receipt>": "{\"generation\":3,\"plugins\":{}}",
-      ".agents/skills/coderabbit/SKILL.md": "# coderabbit\nfixture catalog output\n",
-      ".agents/skills/greptile/SKILL.md": "# greptile\nfixture catalog output\n",
-      ".agents/skills/lint/SKILL.md": "# lint\nfixture catalog output\n",
-      ".agents/skills/lintro-review/SKILL.md": "# lintro-review\nfixture catalog output\n",
-      ".agents/skills/test/SKILL.md": "# test\nfixture catalog output\n",
       ".ai-skills/doctor.json": "{\n  \"hosts\": {\n    \"codex\": {\n      \"capability\": \"explode\",\n      \"source\": \"probe\",\n      \"version\": \"n/a\"\n    }\n  },\n  \"schemaVersion\": 1\n}\n",
       ".codex/skills/coderabbit/SKILL.md": "# coderabbit\nfixture upstream output\n",
       ".codex/skills/greptile/SKILL.md": "# greptile\nfixture upstream output\n",

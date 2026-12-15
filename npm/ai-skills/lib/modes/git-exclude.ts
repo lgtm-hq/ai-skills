@@ -2,13 +2,20 @@
  * The managed block the gateway keeps in a repository's exclude file.
  *
  * `repo-materialize` output is hidden from git by listing each created path
- * between two marker lines. Every byte outside the block is preserved: the
- * block is replaced in place, appended to a file that ends with a newline,
- * or put first in one that does not, so removing it restores the file exactly.
+ * between two marker lines. The block is always last when first written, so
+ * no earlier user pattern can re-include what it hides (git applies the last
+ * matching pattern). Every byte outside the block is preserved: the block is
+ * replaced in place, and when the file lacked a final newline the block owns
+ * the separator it added (its start marker says so), so removing it restores
+ * the file exactly.
  */
 
 /** First line of the managed block. */
 export const EXCLUDE_START = "# >>> ai-skills (managed; do not edit) >>>";
+
+/** First line of a block that also owns the newline just before it. */
+export const EXCLUDE_START_SEPARATED =
+  "# >>> ai-skills (managed; do not edit; owns the preceding newline) >>>";
 
 /** Last line of the managed block. */
 export const EXCLUDE_END = "# <<< ai-skills <<<";
@@ -17,10 +24,12 @@ export const EXCLUDE_END = "# <<< ai-skills <<<";
 export interface ExcludeBlock {
   /** Patterns between the markers, in file order. */
   entries: string[];
-  /** Byte offset where the start marker line begins. */
+  /** Byte offset where the block begins (its separator newline, if it owns one). */
   start: number;
   /** Byte offset just past the end marker line (and its newline). */
   end: number;
+  /** The block owns the newline before its start marker. */
+  separated: boolean;
 }
 
 /**
@@ -32,6 +41,7 @@ export interface ExcludeBlock {
  */
 export function readExcludeBlock(text: string): ExcludeBlock | null {
   let start: number | null = null;
+  let separated = false;
   let block: ExcludeBlock | null = null;
   const entries: string[] = [];
   let offset = 0;
@@ -39,16 +49,20 @@ export function readExcludeBlock(text: string): ExcludeBlock | null {
     const lineStart = offset;
     offset += raw.length + 1;
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-    if (line === EXCLUDE_START) {
+    if (line === EXCLUDE_START || line === EXCLUDE_START_SEPARATED) {
       if (start !== null || block !== null) {
         throw new Error("the exclude file has more than one ai-skills block");
       }
-      start = lineStart;
+      separated = line === EXCLUDE_START_SEPARATED;
+      if (separated && lineStart === 0) {
+        throw new Error("the ai-skills exclude block claims a separator it does not have");
+      }
+      start = separated ? lineStart - 1 : lineStart;
     } else if (line === EXCLUDE_END) {
       if (start === null) {
         throw new Error("the exclude file has an ai-skills end marker without a start marker");
       }
-      block = { end: Math.min(offset, text.length), entries: [...entries], start };
+      block = { end: Math.min(offset, text.length), entries: [...entries], separated, start };
       start = null;
     } else if (start !== null && line !== "") {
       entries.push(line);
@@ -71,17 +85,23 @@ export function readExcludeBlock(text: string): ExcludeBlock | null {
 export function writeExcludeBlock(text: string, entries: readonly string[]): string {
   const block = readExcludeBlock(text);
   const lines = [...new Set(entries)].sort(compare);
-  const rendered =
-    lines.length === 0 ? "" : `${[EXCLUDE_START, ...lines, EXCLUDE_END].join("\n")}\n`;
+  const render = (separated: boolean) =>
+    lines.length === 0
+      ? ""
+      : `${separated ? "\n" : ""}${[
+          separated ? EXCLUDE_START_SEPARATED : EXCLUDE_START,
+          ...lines,
+          EXCLUDE_END,
+        ].join("\n")}\n`;
   if (block) {
-    return text.slice(0, block.start) + rendered + text.slice(block.end);
+    return text.slice(0, block.start) + render(block.separated) + text.slice(block.end);
   }
-  if (rendered === "") {
+  if (lines.length === 0) {
     return text;
   }
-  // Appending after a final line without a newline would need a separator
-  // byte that removal could not tell apart from the user's; go first instead.
-  return text === "" || text.endsWith("\n") ? text + rendered : rendered + text;
+  // Always append, so later user patterns cannot override the block; a file
+  // without a final newline gets a separator the block records as its own.
+  return text + render(text !== "" && !text.endsWith("\n"));
 }
 
 /**

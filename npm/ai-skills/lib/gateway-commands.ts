@@ -1,6 +1,6 @@
-import { readdir, readFile, realpath, rmdir, unlink } from "node:fs/promises";
+import { lstat, readdir, readlink, rmdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import {
   isMovedFromRepo,
@@ -44,7 +44,7 @@ import {
   resolveTrackedPath,
   unlinkDestSkillSymlink,
 } from "./adapters/shared/skill-explode.ts";
-import { nodeReadOnlyFs } from "./adapters/fs.ts";
+import { nodeReadOnlyFs, sha256 } from "./adapters/fs.ts";
 import type { AdapterPlan, RepoContext } from "./adapters/types.ts";
 import {
   adapterFingerprints,
@@ -61,8 +61,14 @@ import {
   parseMarkerConfigKey,
   removeMarkerBlock,
 } from "./modes/marker-block.ts";
-import { readExcludeBlock, patternPath } from "./modes/git-exclude.ts";
-import { finalizeRepoPlans, pruneExcludeBlock, readRepoContext } from "./modes/repo.ts";
+import {
+  finalizeRepoPlans,
+  guardTrackedRemovals,
+  isWithin,
+  pruneExcludeBlock,
+  readRepoContext,
+  readText,
+} from "./modes/repo.ts";
 import { currentHash } from "./journal/journal.ts";
 import type { GitRunner } from "./modes/repo.ts";
 import { runSkills, unmanagedRequiredMessage } from "./skills-runner.ts";
@@ -197,12 +203,7 @@ export async function updateSkills(
           scope: prunedLock.scope,
         });
         const pluginPlans = await composeInstallPlans(
-          {
-            ...composition,
-            aliases: session.receipt?.aliases ?? {},
-            ownedPaths: Object.keys(session.receipt?.paths ?? {}),
-            repo,
-          },
+          { ...composition, publisher: entry.vendor, receipt: session.receipt, repo },
           undefined,
           { finalize: false },
         );
@@ -255,6 +256,19 @@ export async function updateSkills(
           (name) => !(catalogSkills[pluginId] ?? []).includes(name),
         ),
       );
+      if (repo) {
+        // Retired skills are removed under the same repository policy.
+        await guardTrackedRemovals(
+          stale.flatMap((pluginId) =>
+            installedDestinations(selected[pluginId]!).filter(
+              (dest) => !(catalogSkills[pluginId] ?? []).includes(basename(dest)),
+            ),
+          ),
+          repo,
+          new Set(Object.keys(session.receipt?.paths ?? {})),
+          nodeReadOnlyFs,
+        );
+      }
       try {
         await session.transact({
           hooks: dependencies.journal,
@@ -369,9 +383,32 @@ export async function removeSkills(
       }
       const plugins = { ...lock.plugins };
       selected.forEach((pluginId) => delete plugins[pluginId]);
-      // Directories the exclude block lists: excluded repo output the removal
-      // may clean up (only receipt-owned, unmodified, unreferenced files).
-      const excludedDirs = repo ? await excludedDirectories(repo) : [];
+      // Project scope: the shared skill store inside the project is released
+      // with its last consumer (decided here, before any write).
+      const store =
+        scope === "project"
+          ? await planStoreRelease(
+              selected,
+              session.receipt,
+              plugins,
+              defaultStoreRoot(scope, environment),
+              warn,
+            )
+          : { deletions: [], root: null, transfer: {} };
+      if (repo) {
+        // Enforce the current repository policy on everything this removal
+        // would delete or rewrite, before the first write.
+        await guardTrackedRemovals(
+          [
+            ...selected.flatMap((pluginId) => installedDestinations(lock.plugins[pluginId]!)),
+            ...store.deletions,
+            ...markerFiles(selected, session.receipt),
+          ],
+          repo,
+          new Set(Object.keys(session.receipt?.paths ?? {})),
+          nodeReadOnlyFs,
+        );
+      }
       try {
         await session.transact({
           dynamic: async (ops) => {
@@ -383,14 +420,16 @@ export async function removeSkills(
                 warn,
               });
             }
-            await removeExcludedOutput(selected, session.receipt, plugins, excludedDirs, ops);
+            if (store.root) {
+              await releaseStore(store.deletions, store.root, ops);
+            }
             await removeSharedEdits(selected, session.receipt, repo, ops, warn);
           },
           dynamicOrigin: {
             origin: { adapter: "gateway", host: "", owner: "" },
             roots: [
               ...selected.flatMap((pluginId) => installRoots(lock.plugins[pluginId]!)),
-              ...excludedDirs,
+              ...(store.root ? [store.root] : []),
             ],
           },
           hooks: dependencies.journal,
@@ -404,6 +443,7 @@ export async function removeSkills(
               policy: session.receipt?.fingerprints.policy ?? null,
             },
             plugins,
+            transfer: store.transfer,
           },
           ops: [],
         });
@@ -419,75 +459,119 @@ export async function removeSkills(
 }
 
 /**
- * Absolute directories the repository's exclude block lists.
- */
-async function excludedDirectories(repo: RepoContext): Promise<string[]> {
-  const text = await readFile(repo.excludePath, "utf8").catch((error: unknown) => {
-    if (isAbsentFsError(error)) {
-      return "";
-    }
-    throw error;
-  });
-  return (readExcludeBlock(text)?.entries ?? [])
-    .filter((entry) => entry.endsWith("/"))
-    .map((entry) => join(repo.top, ...patternPath(entry).split("/")));
-}
-
-/**
- * Delete excluded repository output the removed plugins leave behind (the
- * shared skill store, for example), so a full remove leaves the repository
- * as it was and the exclude block can go.
+ * What removing `removed` does to the project's shared skill store.
  *
- * Only files the receipt records as owned by a removed plugin, inside a
- * directory the exclude block lists, whose content still matches, and that no
- * remaining plugin links to are removed; emptied listed directories go too.
+ * Candidates come only from the receipt: files a removed plugin owns strictly
+ * inside the store root. A file a remaining plugin still links to passes to
+ * that plugin with its recorded hash (`transfer`), so the last consumer's
+ * removal releases it. Every other candidate is deleted only while it still
+ * matches its recorded hash and no directory between the project and the
+ * file (the store root included) is a symlink; anything else is kept.
  */
-async function removeExcludedOutput(
+async function planStoreRelease(
   removed: string[],
   receipt: Receipt | null,
   remaining: Record<string, import("./lockfile.ts").PluginLockEntry>,
-  excludedDirs: string[],
-  ops: DynamicOps,
-): Promise<void> {
-  if (excludedDirs.length === 0) {
-    return;
-  }
+  storeRoot: string,
+  warn: (message: string) => void,
+): Promise<{ deletions: string[]; root: string | null; transfer: Record<string, string> }> {
   const owners = new Set(removed);
-  const inside = (path: string, dir: string) => path === dir || path.startsWith(`${dir}${sep}`);
-  const referenced = await linkedTargets(remaining);
-  for (const [path, owned] of Object.entries(receipt?.paths ?? {})) {
-    if (
-      !owners.has(owned.owner) ||
-      !excludedDirs.some((dir) => inside(path, dir)) ||
-      referenced.some((dir) => inside(path, dir)) ||
-      (await currentHash(path)) !== owned.hash
-    ) {
+  const candidates = Object.entries(receipt?.paths ?? {}).filter(([path, owned]) => {
+    const offset = relative(storeRoot, path);
+    return owners.has(owned.owner) && offset !== "" && isWithin(offset);
+  });
+  if (candidates.length === 0) {
+    return { deletions: [], root: null, transfer: {} };
+  }
+  const consumers = await linkedTargets(remaining);
+  const transfer: Record<string, string> = {};
+  const deletions: string[] = [];
+  for (const [path, owned] of candidates) {
+    const consumer = consumers.find(({ target }) => isWithin(relative(target, path)));
+    if (consumer) {
+      transfer[path] = consumer.owner;
       continue;
     }
-    await ops.removeFile(path);
+    if (!(await plainPathBelow(storeRoot, path))) {
+      warn(`kept ${path}: a directory on its path is a symlink`);
+      continue;
+    }
+    if ((await currentHash(path)) === owned.hash) {
+      deletions.push(path);
+    }
   }
-  for (const dir of excludedDirs) {
-    if (!referenced.some((target) => inside(dir, target) || inside(target, dir))) {
-      await pruneEmptyTree(dir, ops);
+  return { deletions, root: storeRoot, transfer };
+}
+
+/**
+ * Whether `path` lies below `root` through real directories only: neither
+ * the root nor any directory between it and `path` is a symlink.
+ */
+async function plainPathBelow(root: string, path: string): Promise<boolean> {
+  const offset = relative(root, dirname(path));
+  if (!isWithin(offset)) {
+    return false;
+  }
+  let current = root;
+  for (const part of ["", ...offset.split(sep).filter(Boolean)]) {
+    current = part === "" ? current : join(current, part);
+    try {
+      if ((await lstat(current)).isSymbolicLink()) {
+        return false;
+      }
+    } catch (error) {
+      if (isAbsentFsError(error)) {
+        return false;
+      }
+      throw error;
+    }
+  }
+  return true;
+}
+
+/**
+ * Delete released store files, then the directories that held them once
+ * empty (deepest first, never the store root itself).
+ */
+async function releaseStore(deletions: string[], root: string, ops: DynamicOps): Promise<void> {
+  const dirs = new Set<string>();
+  for (const path of deletions) {
+    await ops.removeFile(path);
+    for (let dir = dirname(path); dir !== root && isWithin(relative(root, dir));) {
+      dirs.add(dir);
+      dir = dirname(dir);
+    }
+  }
+  for (const dir of [...dirs].sort((left, right) => right.length - left.length)) {
+    try {
+      await ops.removeDir(dir);
+    } catch (error) {
+      if (!isAbsentOrOccupied(error)) {
+        throw error;
+      }
     }
   }
 }
 
 /**
- * Real directories the remaining plugins' symlinked destinations point at.
+ * Real directories the remaining plugins' symlinked destinations point at,
+ * with the plugin that links there.
  */
 async function linkedTargets(
   plugins: Record<string, import("./lockfile.ts").PluginLockEntry>,
-): Promise<string[]> {
-  const targets: string[] = [];
-  for (const entry of Object.values(plugins)) {
+): Promise<Array<{ owner: string; target: string }>> {
+  const targets: Array<{ owner: string; target: string }> = [];
+  for (const [owner, entry] of Object.entries(plugins)) {
     for (const install of Object.values(entry.agents)) {
       if (install.root.startsWith("cli:")) {
         continue;
       }
       for (const name of skillNamesFromFiles(install.files)) {
+        const dest = join(install.root, name);
         try {
-          targets.push(await realpath(join(install.root, name)));
+          if ((await lstat(dest)).isSymbolicLink()) {
+            targets.push({ owner, target: resolve(dirname(dest), await readlink(dest)) });
+          }
         } catch (error) {
           if (!isAbsentFsError(error)) {
             throw error;
@@ -500,30 +584,27 @@ async function linkedTargets(
 }
 
 /**
- * Remove `dir` and its subdirectories once they are empty (deepest first).
+ * Destination directories (or files) a plugin record's agents installed.
  */
-async function pruneEmptyTree(dir: string, ops: DynamicOps): Promise<void> {
-  let entries: import("node:fs").Dirent[];
-  try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch (error) {
-    if (isAbsentFsError(error)) {
-      return;
-    }
-    throw error;
-  }
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      await pruneEmptyTree(join(dir, entry.name), ops);
-    }
-  }
-  try {
-    await ops.removeDir(dir);
-  } catch (error) {
-    if (!isAbsentOrOccupied(error)) {
-      throw error;
-    }
-  }
+function installedDestinations(entry: import("./lockfile.ts").PluginLockEntry): string[] {
+  return Object.values(entry.agents).flatMap((install) =>
+    install.root.startsWith("cli:")
+      ? []
+      : [...new Set(Object.keys(install.files).map((file) => file.split("/")[0]!))].map((first) =>
+          join(install.root, first),
+        ),
+  );
+}
+
+/**
+ * Shared files holding marker blocks the removed plugins own.
+ */
+function markerFiles(removed: string[], receipt: Receipt | null): string[] {
+  const owners = new Set(removed);
+  return Object.entries(receipt?.configKeys ?? {}).flatMap(([configKey, owned]) => {
+    const block = parseMarkerConfigKey(configKey);
+    return block && owners.has(owned.owner) ? [block.path] : [];
+  });
 }
 
 /**
@@ -547,19 +628,15 @@ async function removeSharedEdits(
     if (!block || !owners.has(owned.owner)) {
       continue;
     }
-    let text: string;
-    try {
-      text = await readFile(block.path, "utf8");
-    } catch (error) {
-      if (isAbsentFsError(error)) {
-        continue;
-      }
-      throw error;
+    const text = await readText(nodeReadOnlyFs, block.path);
+    if (text === null) {
+      continue;
     }
     try {
-      const after = removeMarkerBlock(text, block.key, block.path);
+      // Checked against the receipt's hash as well as the block's own marker.
+      const after = removeMarkerBlock(text, block.key, block.path, owned.hash);
       if (after !== text) {
-        await ops.writeShared(block.path, after);
+        await ops.writeShared(block.path, after, sha256(new TextEncoder().encode(text)));
       }
     } catch (error) {
       if (!(error instanceof MarkerBlockTamperedError)) {
@@ -571,7 +648,7 @@ async function removeSharedEdits(
   if (repo) {
     const pruned = await pruneExcludeBlock(repo, nodeReadOnlyFs);
     if (pruned) {
-      await ops.writeShared(pruned.path, pruned.content);
+      await ops.writeShared(pruned.path, pruned.content, pruned.expectHash);
     }
   }
 }

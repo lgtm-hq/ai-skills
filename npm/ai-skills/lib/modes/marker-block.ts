@@ -99,7 +99,9 @@ export function findMarkerBlock(text: string, key: string): MarkerBlock | null {
   }
   const header = text.slice(first, startLineEnd);
   const match =
-    /^<!-- >>> ai-skills:\S+ sha256:([0-9a-f]{64}) \(managed; do not edit\) >>> -->$/.exec(header);
+    /^<!-- >>> ai-skills:\S+ sha256:([0-9a-f]{64}) \(managed; do not edit\) >>> -->\r?$/.exec(
+      header,
+    );
   if (!match) {
     throw new Error(`the ai-skills start marker for ${key} is malformed`);
   }
@@ -108,6 +110,11 @@ export function findMarkerBlock(text: string, key: string): MarkerBlock | null {
     throw new Error(`the ai-skills block for ${key} has no end marker`);
   }
   const closeLineEnd = text.indexOf("\n", closeAt);
+  const closeLine = text.slice(closeAt, closeLineEnd === -1 ? text.length : closeLineEnd);
+  if (closeLine.replace(/\r$/, "") !== close) {
+    // Text after the end marker is the user's; never take it with the block.
+    throw new Error(`the ai-skills end marker for ${key} does not stand on its own line`);
+  }
   return {
     body: text.slice(startLineEnd + 1, closeAt),
     end: closeLineEnd === -1 ? text.length : closeLineEnd + 1,
@@ -123,14 +130,26 @@ export function findMarkerBlock(text: string, key: string): MarkerBlock | null {
  * is appended to a file that ends with a newline (or is empty) and put first
  * in one that does not, so no separator byte is ever added outside the block.
  *
- * @throws {MarkerBlockTamperedError} When the existing block was edited.
+ * `expected` is the hash the receipt recorded for this block: an existing
+ * block must match it as well as its own marker (so rewriting the body and
+ * the marker together is still detected), and `null` means the receipt owns
+ * no such block, so an existing one is refused. Omitted, only the marker
+ * hash is checked.
+ *
+ * @throws {MarkerBlockTamperedError} When the existing block was edited or is not ours.
  */
-export function upsertMarkerBlock(text: string, key: string, body: string, path = "file"): string {
+export function upsertMarkerBlock(
+  text: string,
+  key: string,
+  body: string,
+  path = "file",
+  expected?: string | null,
+): string {
   const block = findMarkerBlock(text, key);
   const normalized = markerBody(body);
   const rendered = `${startMarker(key, normalized)}\n${normalized}${endMarker(key)}\n`;
   if (block) {
-    assertIntact(block, path, key);
+    assertIntact(block, path, key, expected);
     return text.slice(0, block.start) + rendered + text.slice(block.end);
   }
   return text === "" || text.endsWith("\n") ? text + rendered : rendered + text;
@@ -139,19 +158,34 @@ export function upsertMarkerBlock(text: string, key: string, body: string, path 
 /**
  * File text without the block for `key` (unchanged when there is none).
  *
- * @throws {MarkerBlockTamperedError} When the block was edited.
+ * @throws {MarkerBlockTamperedError} When the block was edited or is not ours
+ *   (see `upsertMarkerBlock` for `expected`).
  */
-export function removeMarkerBlock(text: string, key: string, path = "file"): string {
+export function removeMarkerBlock(
+  text: string,
+  key: string,
+  path = "file",
+  expected?: string | null,
+): string {
   const block = findMarkerBlock(text, key);
   if (!block) {
     return text;
   }
-  assertIntact(block, path, key);
+  assertIntact(block, path, key, expected);
   return text.slice(0, block.start) + text.slice(block.end);
 }
 
-function assertIntact(block: MarkerBlock, path: string, key: string): void {
-  if (blockHash(block.body) !== block.recordedHash) {
+function assertIntact(
+  block: MarkerBlock,
+  path: string,
+  key: string,
+  expected: string | null | undefined,
+): void {
+  const actual = blockHash(block.body);
+  if (
+    actual !== block.recordedHash ||
+    (expected !== undefined && (expected === null || actual !== expected))
+  ) {
     throw new MarkerBlockTamperedError(path, key);
   }
 }

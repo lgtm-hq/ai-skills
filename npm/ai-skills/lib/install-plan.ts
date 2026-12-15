@@ -23,7 +23,7 @@ import {
 } from "./lockfile.ts";
 import type { PluginLockEntry } from "./lockfile.ts";
 import type { Receipt } from "./journal/receipts.ts";
-import { blockHash, markerBody, markerConfigKey } from "./modes/marker-block.ts";
+import { blockHash, MARKER_KEY_PREFIX, markerBody, markerConfigKey } from "./modes/marker-block.ts";
 import { fileModeFor, scopeFromState } from "./modes/plan.ts";
 import type { Projector } from "./modes/plan.ts";
 import { finalizeRepoPlans } from "./modes/repo.ts";
@@ -48,12 +48,43 @@ export interface InstallComposition {
   version: string;
   /** Project scope: the repository read before planning (null outside a git work tree). */
   repo?: RepoContext | null;
-  /** Absolute paths the scope's receipt owns. */
-  ownedPaths?: string[];
-  /** Destination aliases from the receipt. */
-  aliases?: Record<string, string>;
+  /**
+   * The scope's receipt (read without the write lock for dry runs), so a dry
+   * run and the install plan against the same ownership, aliases and blocks.
+   */
+  receipt?: Pick<Receipt, "aliases" | "configKeys" | "paths"> | null;
   /** `--allow-marker-block`. */
   allowMarkerBlock?: boolean;
+  /** Publisher of the plugin, for qualified capability IDs. */
+  publisher?: string;
+}
+
+/**
+ * Plan options every lane shares, derived from the receipt and records.
+ */
+function receiptOptions(composition: InstallComposition): PlanInput["options"] {
+  const receipt = composition.receipt ?? null;
+  const markerBlocks = Object.fromEntries(
+    Object.entries(receipt?.configKeys ?? {}).flatMap(([key, owned]) =>
+      key.startsWith(MARKER_KEY_PREFIX) ? [[key, owned.hash]] : [],
+    ),
+  );
+  const ownSkills = Object.values(composition.existing?.agents ?? {}).flatMap((install) =>
+    install.projector === PROJECTOR_NATIVE ? [] : [...skillNamesFromFiles(install.files)],
+  );
+  return {
+    aliases: { ...receipt?.aliases },
+    ...(composition.allowMarkerBlock ? { allowMarkerBlock: true } : {}),
+    ...(receipt
+      ? {
+          ownedHashes: Object.fromEntries(
+            Object.entries(receipt.paths).map(([path, owned]) => [path, owned.hash]),
+          ),
+        }
+      : {}),
+    markerBlocks,
+    storeSkills: [...new Set([...composition.retainStoreSkills, ...ownSkills])],
+  };
 }
 
 /**
@@ -313,9 +344,7 @@ async function planLane(
     mode,
     options: {
       ...options,
-      ...(composition.aliases ? { aliases: composition.aliases } : {}),
-      ...(composition.allowMarkerBlock ? { allowMarkerBlock: true } : {}),
-      ...(composition.ownedPaths ? { ownedPaths: composition.ownedPaths } : {}),
+      ...receiptOptions(composition),
       ...(mode === "repo-materialize" ? { repo: composition.repo ?? null } : {}),
     },
     owned: ownedSkills(composition.existing, agent),
@@ -330,6 +359,7 @@ function keptSet(composition: InstallComposition, sources: Record<string, string
   return {
     description: composition.description,
     pluginId: composition.pluginId,
+    ...(composition.publisher === undefined ? {} : { publisher: composition.publisher }),
     skills: composition.skills.map((name) => {
       const source = sources[name];
       if (!source) {
