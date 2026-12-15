@@ -853,8 +853,7 @@ export async function install(
         source = `${vendor.repo}@${vendor.sha}`;
       } else {
         const bundles = await loadBundles();
-        const bundle = bundles.groups[options.bundle];
-        if (!bundle) {
+        if (!Object.hasOwn(bundles.groups, options.bundle)) {
           throw new Error(
             retiredPluginMessage((await loadVendors()).vendors, options.bundle) ??
               unknownBundleMessage(options.bundle, bundles),
@@ -862,7 +861,7 @@ export async function install(
         }
         selectedOptions = {
           ...options,
-          skills: bundle.skills,
+          skills: bundles.groups[options.bundle]!.skills,
         };
         const packageVersion = getPackageVersion();
         source = `lgtm-hq/ai-skills@v${packageVersion}`;

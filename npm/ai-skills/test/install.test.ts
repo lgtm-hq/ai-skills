@@ -163,6 +163,12 @@ describe("install", () => {
     }
   });
 
+  test("direct installs reject inherited names as unknown bundles", async () => {
+    await expect(
+      install({ ...unattendedOptions, bundle: "constructor", skills: [] }, skillsCliForbidden),
+    ).rejects.toThrow("Unknown bundle: constructor");
+  });
+
   test("rejects the retired pre-push bundle key", async () => {
     await expect(
       batchesFromCliOptions({ bundle: "pre-push", skills: [], vendor: null }),
