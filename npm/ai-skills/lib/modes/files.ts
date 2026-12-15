@@ -147,8 +147,17 @@ export async function planProjectedFiles(
   const unresolved: string[] = [];
   const blocked: string[] = [];
   const owned = new Set(input.owned);
+  const claimedBy = new Map<string, string>();
   for (const item of items) {
     const { key, name, rule } = resolveDestination(input, item, collisions);
+    const clash = claimedBy.get(name);
+    if (clash !== undefined) {
+      throw new Error(
+        `Capabilities ${clash} and ${item.id} both resolve to destination ${name}; ` +
+          "give one of them a different overrides.collisions rename",
+      );
+    }
+    claimedBy.set(name, item.id);
     const dest = join(root, name);
     const sourceTree = (await input.fs.lstat(item.source)).isDirectory();
     if (await existsNoFollow(input.fs, dest)) {

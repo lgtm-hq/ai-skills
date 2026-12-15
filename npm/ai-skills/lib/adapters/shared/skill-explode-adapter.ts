@@ -99,6 +99,7 @@ export const skillExplodeAdapter: DestinationAdapter = {
     const notes: string[] = [];
     const aliases: Record<string, string> = {};
     const sourceSkills: Record<string, string> = {};
+    const claimedBy = new Map<string, string>();
     for (const skill of input.kept.skills) {
       assertSafeSkillName(skill.name);
       const { key, name, rule } = resolveDestination(
@@ -115,6 +116,14 @@ export const skillExplodeAdapter: DestinationAdapter = {
         notes.push(`${rule.action} ${dest}: overrides.collisions answer for ${skill.name}`);
         continue;
       }
+      const clash = claimedBy.get(name);
+      if (clash !== undefined) {
+        throw new Error(
+          `Skills ${clash} and ${skill.name} both resolve to destination ${name} on ` +
+            `${input.host}; give one of them a different overrides.collisions rename`,
+        );
+      }
+      claimedBy.set(name, skill.name);
       sourceSkills[name] = skill.source;
       if (name !== skill.name) {
         aliases[key] = name;

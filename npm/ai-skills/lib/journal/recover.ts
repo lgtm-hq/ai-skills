@@ -51,9 +51,10 @@ export interface PlannedOp {
 export interface DynamicOps {
   /**
    * Remove a file or symlink like `unlink` (an absent path throws `ENOENT`),
-   * journaling its preimage first.
+   * journaling its preimage first. With `expectHash`, a file whose content
+   * no longer matches is left alone and the call throws `ECHANGED`.
    */
-  removeFile(path: string): Promise<void>;
+  removeFile(path: string, expectHash?: string): Promise<void>;
   /** Remove an empty directory like `rmdir` (a non-empty one throws). */
   removeDir(path: string): Promise<void>;
   /** Run a host step; resolves to whether it changed host state. */
@@ -263,7 +264,9 @@ async function transact(
     kind: args.kind,
     next: args.next,
     ops: args.ops,
-    planned: args.dynamic === undefined,
+    // Recovery cannot repeat a verify step, so such a transaction is never
+    // rolled forward from the journal: it is compensated instead.
+    planned: args.dynamic === undefined && args.verify === undefined,
     root: session.root,
     scope: session.scope,
     scopeDir: session.scopeDir,
@@ -506,11 +509,17 @@ function dynamicOps(
   const origin = owner?.origin ?? { adapter: "gateway", host: "", owner: "" };
   const roots = owner?.roots ?? [];
   return {
-    async removeFile(path) {
+    async removeFile(path, expectHash) {
       const hash = await currentHash(path);
       if (hash === null) {
         throw Object.assign(new Error(`ENOENT: no such file or directory, unlink '${path}'`), {
           code: "ENOENT",
+        });
+      }
+      if (expectHash !== undefined && hash !== expectHash) {
+        // Edited since it was recorded: the caller keeps it.
+        throw Object.assign(new Error(`${path} changed since it was installed`), {
+          code: "ECHANGED",
         });
       }
       if (hash.startsWith("tree:")) {

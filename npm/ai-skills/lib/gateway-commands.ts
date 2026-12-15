@@ -1,6 +1,6 @@
 import { lstat, readdir, readlink, rmdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 import {
   isMovedFromRepo,
@@ -62,6 +62,7 @@ import {
   parseMarkerConfigKey,
   removeMarkerBlock,
 } from "./modes/marker-block.ts";
+import { aliasKey } from "./modes/plan.ts";
 import {
   finalizeRepoPlans,
   guardTrackedRemovals,
@@ -70,6 +71,7 @@ import {
   readRepoContext,
   readText,
 } from "./modes/repo.ts";
+import { isCode } from "./journal/durable.ts";
 import { currentHash } from "./journal/journal.ts";
 import type { GitRunner } from "./modes/repo.ts";
 import { runSkills, unmanagedRequiredMessage } from "./skills-runner.ts";
@@ -252,6 +254,9 @@ export async function updateSkills(
                 sourceSha(entry.vendor, entry.sha, vendors)),
         };
       }
+      // Renamed skills live under their receipt alias, not their name.
+      const destinationOf = (pluginId: string, agent: string, skill: string) =>
+        session.receipt?.aliases[aliasKey(pluginId, agent, "skill", skill)] ?? skill;
       const stale = updated.filter((pluginId) =>
         pluginSkillNames(selected[pluginId]!).some(
           (name) => !(catalogSkills[pluginId] ?? []).includes(name),
@@ -260,11 +265,17 @@ export async function updateSkills(
       if (repo) {
         // Retired skills are removed under the same repository policy.
         await guardTrackedRemovals(
-          stale.flatMap((pluginId) =>
-            installedDestinations(selected[pluginId]!).filter(
-              (dest) => !(catalogSkills[pluginId] ?? []).includes(basename(dest)),
-            ),
-          ),
+          stale.flatMap((pluginId) => {
+            const entry = selected[pluginId]!;
+            const retired = pluginSkillNames(entry).filter(
+              (name) => !(catalogSkills[pluginId] ?? []).includes(name),
+            );
+            return Object.entries(entry.agents).flatMap(([agent, install]) =>
+              install.root.startsWith("cli:")
+                ? []
+                : retired.map((name) => join(install.root, destinationOf(pluginId, agent, name))),
+            );
+          }),
           repo,
           new Set(Object.keys(session.receipt?.paths ?? {})),
           nodeReadOnlyFs,
@@ -303,6 +314,7 @@ export async function updateSkills(
                         hash,
                         lock: prunedLock,
                         pluginId,
+                        destinationOf: (agent, skill) => destinationOf(pluginId, agent, skill),
                         removeDir: (path) => ops.removeDir(String(path)),
                         removeFile: (path) => ops.removeFile(String(path)),
                         warn,
@@ -402,7 +414,7 @@ export async function removeSkills(
         await guardTrackedRemovals(
           [
             ...selected.flatMap((pluginId) => installedDestinations(lock.plugins[pluginId]!)),
-            ...store.deletions,
+            ...store.deletions.map(({ path }) => path),
             ...markerFiles(selected, session.receipt),
           ],
           repo,
@@ -422,7 +434,7 @@ export async function removeSkills(
               });
             }
             if (store.root) {
-              await releaseStore(store.deletions, store.root, ops);
+              await releaseStore(store.deletions, store.root, ops, warn);
             }
             await removeSharedEdits(selected, session.receipt, repo, ops, warn);
           },
@@ -475,7 +487,11 @@ async function planStoreRelease(
   remaining: Record<string, import("./lockfile.ts").PluginLockEntry>,
   storeRoot: string,
   warn: (message: string) => void,
-): Promise<{ deletions: string[]; root: string | null; transfer: Record<string, string> }> {
+): Promise<{
+  deletions: Array<{ path: string; hash: string }>;
+  root: string | null;
+  transfer: Record<string, string>;
+}> {
   const owners = new Set(removed);
   const candidates = Object.entries(receipt?.paths ?? {}).filter(([path, owned]) => {
     const offset = relative(storeRoot, path);
@@ -486,7 +502,7 @@ async function planStoreRelease(
   }
   const consumers = await linkedTargets(remaining);
   const transfer: Record<string, string> = {};
-  const deletions: string[] = [];
+  const deletions: Array<{ path: string; hash: string }> = [];
   for (const [path, owned] of candidates) {
     const consumer = consumers.find(({ target }) => isWithin(relative(target, path)));
     if (consumer) {
@@ -498,7 +514,7 @@ async function planStoreRelease(
       continue;
     }
     if ((await currentHash(path)) === owned.hash) {
-      deletions.push(path);
+      deletions.push({ hash: owned.hash, path });
     }
   }
   return { deletions, root: storeRoot, transfer };
@@ -534,10 +550,24 @@ async function plainPathBelow(root: string, path: string): Promise<boolean> {
  * Delete released store files, then the directories that held them once
  * empty (deepest first, never the store root itself).
  */
-async function releaseStore(deletions: string[], root: string, ops: DynamicOps): Promise<void> {
+async function releaseStore(
+  deletions: Array<{ path: string; hash: string }>,
+  root: string,
+  ops: DynamicOps,
+  warn: (message: string) => void,
+): Promise<void> {
   const dirs = new Set<string>();
-  for (const path of deletions) {
-    await ops.removeFile(path);
+  for (const { hash, path } of deletions) {
+    try {
+      // Checked again inside the transaction: an edit made after planning is kept.
+      await ops.removeFile(path, hash);
+    } catch (error) {
+      if (!isCode(error, "ECHANGED", "ENOENT")) {
+        throw error;
+      }
+      warn(`kept ${path}: it changed since it was installed`);
+      continue;
+    }
     for (let dir = dirname(path); dir !== root && isWithin(relative(root, dir));) {
       dirs.add(dir);
       dir = dirname(dir);
@@ -897,8 +927,10 @@ function sourceRepo(
  *
  * Runs inside the update transaction with journaled `removeFile`/`removeDir`,
  * so a later failure restores every removed path from its preimage.
+ *
+ * Exported for tests.
  */
-async function removeStalePluginSkills(
+export async function removeStalePluginSkills(
   pluginId: string,
   entry: import("./lockfile.ts").PluginLockEntry,
   currentSkills: string[],
@@ -910,6 +942,8 @@ async function removeStalePluginSkills(
     removeDir: typeof rmdir;
     removeFile: typeof unlink;
     warn: (message: string) => void;
+    /** Destination a skill was installed under on a host (its receipt alias). */
+    destinationOf?: (agent: string, skill: string) => string;
   },
 ): Promise<void> {
   const current = new Set(currentSkills);
@@ -917,6 +951,7 @@ async function removeStalePluginSkills(
   if (staleNames.length === 0) {
     return;
   }
+  const destinationOf = io.destinationOf ?? ((_agent: string, skill: string) => skill);
   const keepDest = (dest: string | null, relative: string) =>
     Boolean(
       dest &&
@@ -939,7 +974,9 @@ async function removeStalePluginSkills(
           ...install,
           files: Object.fromEntries(
             Object.entries(install.files).filter(([relative]) => {
-              if (!skillNamesBelongTo(relative, staleNames)) {
+              // A renamed skill's files sit under its recorded destination.
+              const staleDests = staleNames.map((name) => destinationOf(agent, name));
+              if (!skillNamesBelongTo(relative, staleDests)) {
                 return false;
               }
               return !keepDest(staleSkillDestPath(install.root, relative), relative);

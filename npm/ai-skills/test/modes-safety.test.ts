@@ -2,10 +2,21 @@
 // on every mutation, skill collisions and aliases, shared stores, worktrees,
 // effective ignores, dry-run parity and profile persistence.
 import { describe, expect, test } from "bun:test";
-import { lstat, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  readFile,
+  rename,
+  rmdir,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 
 import { planOps } from "../lib/adapters/execute.ts";
+import { removeStalePluginSkills } from "../lib/gateway-commands.ts";
+import { hashFile } from "../lib/lockfile.ts";
 import type { AdapterPlan, RepoContext } from "../lib/adapters/types.ts";
 import { readReceipt } from "../lib/journal/receipts.ts";
 import { readExcludeBlock } from "../lib/modes/git-exclude.ts";
@@ -167,6 +178,53 @@ describe("skill installs honor ownership, collision answers and aliases", () => 
     });
   });
 
+  test("two skills resolving to one destination are refused, not merged", async () => {
+    const answers =
+      "overrides:\n  collisions:\n    - capability: zeta-alpha\n      action: rename\n" +
+      "      name: zeta-beta\n";
+    await withWorld({ "ai-skills.yaml": answers }, async (world) => {
+      await expect(installInto(world)).rejects.toThrow(
+        "zeta-alpha and zeta-beta both resolve to destination zeta-beta",
+      );
+      expect(await gitStatus(world.repo)).toEqual([]);
+    });
+  });
+
+  test("a retired skill is removed from its renamed destination", async () => {
+    await withWorld({}, async (world) => {
+      const root = join(world.repo, ".cursor/skills");
+      await writeFiles(root, { "zeta-ours/SKILL.md": "# zeta\n", "keep/SKILL.md": "# keep\n" });
+      const entry = {
+        agents: {
+          cursor: {
+            files: {
+              "keep/SKILL.md": await hashFile(join(root, "keep/SKILL.md")),
+              "zeta-ours/SKILL.md": await hashFile(join(root, "zeta-ours/SKILL.md")),
+            },
+            projector: "explode" as const,
+            root,
+          },
+        },
+        installedAt: "2026-12-15T00:00:00.000Z",
+        projector: "explode" as const,
+        repo: "lgtm-hq/ai-skills",
+        sha: "v0.0.0-dev",
+        skills: ["keep", "zeta"],
+        vendor: "lgtm-hq",
+        version: "0.0.0-dev",
+      };
+      await removeStalePluginSkills("pkg", entry, ["keep"], {
+        destinationOf: (_agent, skill) => (skill === "zeta" ? "zeta-ours" : skill),
+        hash: hashFile,
+        removeDir: rmdir,
+        removeFile: unlink,
+        warn: () => {},
+      });
+      expect(await readOrNull(join(root, "zeta-ours/SKILL.md"))).toBeNull();
+      expect(await readOrNull(join(root, "keep/SKILL.md"))).toBe("# keep\n");
+    });
+  });
+
   test("alias keys keep slash-containing package IDs intact", () => {
     expect(aliasOwner(aliasKey("org/package", "codex", "skill", "x"))).toBe("org/package");
   });
@@ -190,6 +248,24 @@ describe("shared stores and shared exclude files", () => {
       await removeFrom(world, world.repo, ["zeta-beta"]);
       expect(await readOrNull(store)).toBeNull();
       expect(await readOrNull(exclude)).toBe(original ?? "");
+    });
+  });
+
+  test("a store file edited while the removal runs is kept", async () => {
+    await withWorld({}, async (world) => {
+      await installInto(world, { agents: ["codex"] });
+      const store = join(world.repo, ".agents/skills/zeta-alpha/SKILL.md");
+      let edited = false;
+      await removeFrom(world, world.repo, [], {
+        afterOp: async () => {
+          if (!edited) {
+            edited = true;
+            await writeFile(store, "# my edit\n");
+          }
+        },
+      });
+      expect(await readOrNull(store)).toBe("# my edit\n");
+      expect(await readOrNull(join(world.repo, ".agents/skills/zeta-beta/SKILL.md"))).toBeNull();
     });
   });
 

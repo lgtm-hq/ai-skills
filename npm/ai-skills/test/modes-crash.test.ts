@@ -6,13 +6,7 @@ import { readReceipt } from "../lib/journal/receipts.ts";
 import { recoverState } from "../lib/journal/recover.ts";
 import { readExcludeBlock } from "../lib/modes/git-exclude.ts";
 import { PACKAGE_ROOT } from "../lib/paths.ts";
-import {
-  createRepoWorld,
-  dropRepoWorld,
-  gitStatus,
-  readOrNull,
-  removeFrom,
-} from "./fixtures/repo-world.ts";
+import { createRepoWorld, dropRepoWorld, gitStatus, readOrNull } from "./fixtures/repo-world.ts";
 import type { RepoWorld } from "./fixtures/repo-world.ts";
 
 const CHILD = join(PACKAGE_ROOT, "test/fixtures/repo-child.ts");
@@ -47,23 +41,13 @@ describe("crash during the exclude edit", () => {
         expect(result.signal).toBe("SIGKILL");
 
         await recoverState(env);
-        const after = (await readOrNull(exclude)) ?? "";
-        const receipt = await readReceipt("project", env);
-        if (receipt?.plugins["zeta-alpha"]) {
-          // Rolled forward: the whole block is there and the receipt committed.
-          expect(readExcludeBlock(after)?.entries.length).toBe(6);
-        } else {
-          // Compensated: the exclude file is back to its exact bytes.
-          expect(after).toBe(before ?? "");
-        }
-        // Either way nothing the transaction wrote is visible to git.
+        // An excluded install checks git's view before it commits, and
+        // recovery cannot repeat that check: it never rolls forward, it
+        // compensates, and the exclude file is back to its exact bytes.
+        expect((await readReceipt("project", env))?.plugins["zeta-alpha"]).toBeUndefined();
+        expect((await readOrNull(exclude)) ?? "").toBe(before ?? "");
+        expect(readExcludeBlock((await readOrNull(exclude)) ?? "")).toBeNull();
         expect(await gitStatus(world.repo)).toEqual([]);
-
-        if (receipt?.plugins["zeta-alpha"]) {
-          await removeFrom(world);
-          expect(await readOrNull(exclude)).toBe(before ?? "");
-          expect(await gitStatus(world.repo)).toEqual([]);
-        }
       } finally {
         await dropRepoWorld(world);
       }

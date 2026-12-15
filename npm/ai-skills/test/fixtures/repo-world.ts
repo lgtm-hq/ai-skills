@@ -147,10 +147,15 @@ export async function removeFrom(
   world: RepoWorld,
   cwd = world.repo,
   plugins: string[] = [],
+  journal?: JournalHooks,
 ): Promise<string[]> {
   return removeSkills(
     { agents: [], global: false, project: true, skills: plugins, yes: true },
-    { lockEnvironment: { cwd, home: world.home }, warn: () => {} },
+    {
+      ...(journal ? { journal } : {}),
+      lockEnvironment: { cwd, home: world.home },
+      warn: () => {},
+    },
   );
 }
 
