@@ -38,7 +38,7 @@ FETCH_HINT = "run `ai-skills-engine lock --fetch`"
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")
 _REVISION = re.compile(r"[0-9a-f]{40}")
-type Fetcher = Callable[..., None]
+type Fetcher = Callable[..., Mapping[str, str] | None]
 
 
 class SourceCacheError(RuntimeError):
@@ -88,7 +88,12 @@ def digest_bytes(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def canonical_source_tar(*, root: Path, vendor: str) -> bytes:
+def canonical_source_tar(
+    *,
+    root: Path,
+    vendor: str,
+    link_targets: Mapping[str, str] | None = None,
+) -> bytes:
     """Encode an extracted source tree as deterministic uncompressed tar bytes.
 
     Entries are sorted PAX records for every directory, regular file and symbolic
@@ -99,6 +104,7 @@ def canonical_source_tar(*, root: Path, vendor: str) -> bytes:
     Args:
         root: Validated source tree.
         vendor: Consumer alias for diagnostics.
+        link_targets: Original archive targets for inert staged symlinks.
 
     Returns:
         Canonical tar bytes whose SHA-256 is the source digest.
@@ -131,7 +137,11 @@ def canonical_source_tar(*, root: Path, vendor: str) -> bytes:
             elif stat.S_ISLNK(info.st_mode):
                 header.type = tarfile.SYMTYPE
                 header.mode = 0o777
-                header.linkname = os.readlink(path)
+                header.linkname = (
+                    link_targets[name]
+                    if link_targets is not None
+                    else os.readlink(path)
+                )
                 archive.addfile(header)
             elif stat.S_ISREG(info.st_mode):
                 data = path.read_bytes()
@@ -377,18 +387,28 @@ class SourceCache:
         extract_canonical(data=self.read(digest, label=label), dest=dest)
 
 
-def canonical_snapshot(*, tree: Path, vendor: Vendor) -> bytes:
+def canonical_snapshot(
+    *,
+    tree: Path,
+    vendor: Vendor,
+    link_targets: Mapping[str, str] | None = None,
+) -> bytes:
     """Validate an acquired or supplied tree, then encode it canonically.
 
     Args:
         tree: Acquired or caller-supplied source tree.
         vendor: Pin whose ingestion limits apply.
+        link_targets: Original archive targets for inert staged symlinks.
 
     Returns:
         Canonical source tar bytes.
     """
     validate_input_tree(root=tree, vendor=vendor.id, limits=vendor.ingest_limits)
-    return canonical_source_tar(root=tree, vendor=vendor.id)
+    return canonical_source_tar(
+        root=tree,
+        vendor=vendor.id,
+        link_targets=link_targets,
+    )
 
 
 def materialize(
@@ -436,8 +456,8 @@ def materialize(
     dest.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".ai-skills-fetch-", dir=dest.parent) as scratch:
         tree = Path(scratch) / "tree"
-        fetcher(vendor=vendor, dest=tree)
-        data = canonical_snapshot(tree=tree, vendor=vendor)
+        targets = fetcher(vendor=vendor, dest=tree)
+        data = canonical_snapshot(tree=tree, vendor=vendor, link_targets=targets)
     digest = cache.store(
         data=data,
         repo=vendor.repo,
