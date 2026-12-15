@@ -1697,7 +1697,7 @@ describe("runDoctor", () => {
           },
         ),
       ).rejects.toThrow(/Repair failed for anthropics:cursor/);
-      expect(warnings.join("\n")).toMatch(/Unknown plugin for vendor anthropics: anthropics/);
+      expect(warnings.join("\n")).toMatch(/Unknown bundle for vendor anthropics: anthropics/);
     } finally {
       await rm(cwd, { force: true, recursive: true });
     }

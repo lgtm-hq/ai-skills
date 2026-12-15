@@ -166,13 +166,13 @@ describe("install", () => {
   test("rejects the retired pre-push bundle key", async () => {
     await expect(
       batchesFromCliOptions({ bundle: "pre-push", skills: [], vendor: null }),
-    ).rejects.toThrow("Unknown plugin: pre-push");
+    ).rejects.toThrow("Unknown bundle: pre-push");
   });
 
   test("rejects the retired agents bundle key", async () => {
     await expect(
       batchesFromCliOptions({ bundle: "agents", skills: [], vendor: null }),
-    ).rejects.toThrow("Unknown plugin: agents");
+    ).rejects.toThrow("Unknown bundle: agents");
   });
 
   test("explains a plugin the vendor retired upstream instead of calling it unknown", async () => {
@@ -383,7 +383,7 @@ describe("install", () => {
         },
         async () => {},
       ),
-    ).rejects.toThrow("Vendor installs are plugin-atomic; omit --skill and --bundle");
+    ).rejects.toThrow("Vendor installs include whole bundles. Omit --bundle and --skill");
   });
 
   test("defaults unset scope to global for both destinations and lock", async () => {

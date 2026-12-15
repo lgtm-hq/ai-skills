@@ -41,8 +41,18 @@ def _parser(command: Command) -> argparse.ArgumentParser:
     parser.add_argument("--frozen", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--skill", action="append", default=[])
-    parser.add_argument("--bundle")
+    parser.add_argument(
+        "--bundle",
+        metavar="ID",
+        help="Select a whole skill bundle by ID or publisher/package.",
+    )
+    parser.add_argument(
+        "--skill",
+        metavar="ID",
+        action="append",
+        default=[],
+        help="Alias for --bundle. Repeat to select multiple bundles.",
+    )
     parser.add_argument("--vendor")
     parser.add_argument("-a", "--agent", action="append", default=[])
     parser.add_argument("-g", "--global", dest="global_scope", action="store_true")

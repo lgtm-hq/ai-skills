@@ -1,5 +1,6 @@
 import { adoptSkills } from "./adopt.ts";
 import { loadVendors } from "./catalog.ts";
+import { formatHelp, gatewayVersion } from "./help.ts";
 import { runDoctor } from "./doctor.ts";
 import { listSkills, removeSkills, updateSkills } from "./gateway-commands.ts";
 import {
@@ -71,7 +72,15 @@ export function isAdapterDryRun(
  * Run the wrapper command.
  */
 export async function runCli(argv: string[]): Promise<void> {
-  const { command, options } = parseArguments(argv);
+  const { command, options, display } = parseArguments(argv);
+  if (display) {
+    console.log(
+      display === "version"
+        ? gatewayVersion()
+        : formatHelp(argv[0] === command ? command : undefined),
+    );
+    return;
+  }
   if (isAdapterDryRun(command, options.engine)) {
     console.log(await dryRunInstall(options));
     return;

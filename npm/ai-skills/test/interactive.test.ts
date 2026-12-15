@@ -13,6 +13,7 @@ import {
   vendorDisplayLabel,
   vendorSkillGroupKey,
 } from "../lib/install.ts";
+import manifest from "../package.json" with { type: "json" };
 import { KNOWN_AGENTS } from "../lib/ui.ts";
 import bundleCatalog from "../data/bundles.json" with { type: "json" };
 
@@ -254,7 +255,7 @@ describe("cart helpers", () => {
         skills: ["pdf"],
         bundle: null,
       }),
-    ).rejects.toThrow(/plugin-atomic/);
+    ).rejects.toThrow(/whole bundles/);
     const batches = await batchesFromCliOptions({
       vendor: "anthropics",
       skills: [],
@@ -338,6 +339,44 @@ describe("cart helpers", () => {
 });
 
 describe("completeInteractively", () => {
+  test("hides unbacked first-party bundles and explains the single-skill alternative", async () => {
+    const ui = scriptedUi([["document-skills"], ["cursor"], "global", false]);
+    const messages: string[] = [];
+    ui.intro = (text) => messages.push(text);
+    const prompt = ui.multiselect;
+    ui.multiselect = async (input) => {
+      if (!input.message.includes("agents")) {
+        messages.push(input.message);
+        expect(input.message).toContain("unmanaged, updated separately from sk update");
+        expect(input.message).toContain("whole skill bundles");
+        expect(input.message).toContain("--bundle <id>");
+        const ids = input.options.map((choice) => choice.value);
+        expect(ids).not.toContain("review");
+        expect(ids).toContain("document-skills");
+      }
+      return prompt(input);
+    };
+    await completeInteractively({ ...blankOptions }, ui, {
+      ...offlineDependencies,
+      sourceRoot: null,
+    });
+    expect(messages[0]).toContain(manifest.version);
+    expect(messages.join(" ")).toContain("npx skills add lgtm-hq/ai-skills --skill <name>");
+  });
+
+  test("rejects a named bundle before agent prompts unless explicitly unmanaged", async () => {
+    const dependencies = { ...offlineDependencies, sourceRoot: null };
+    await expect(
+      completeInteractively({ ...blankOptions, bundle: "review" }, scriptedUi([]), dependencies),
+    ).rejects.toThrow('No local artifact for "review"');
+    const result = await completeInteractively(
+      { ...blankOptions, bundle: "review", unmanaged: true },
+      scriptedUi([["cursor"], "global", false]),
+      dependencies,
+    );
+    expect(result.installBatches[0]?.skills).toEqual(reviewSkills);
+  });
+
   test("honors CLI vendor plugin without opening the checklist", async () => {
     const options = await completeInteractively(
       { ...blankOptions, vendor: "anthropics" },

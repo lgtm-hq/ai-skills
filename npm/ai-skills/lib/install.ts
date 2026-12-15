@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import {
   loadBundles,
   loadVendors,
   retiredPluginMessage,
+  unknownBundleMessage,
 } from "./catalog.ts";
 import type { VendorRecord } from "./catalog.ts";
 import {
@@ -24,6 +26,7 @@ import {
   skillNamesFromFiles,
 } from "./lockfile.ts";
 import type { LockEnvironment } from "./lockfile.ts";
+import { gatewayVersion, singleSkillNote } from "./help.ts";
 import { resolveScope } from "./options.ts";
 import { getPackageVersion } from "./package-version.ts";
 import { resolveDoctorCapabilities, removeLockedAgentProjection } from "./doctor.ts";
@@ -93,8 +96,8 @@ export async function delegateArtifactCommand(
 /**
  * Fill unset install selections through the home/cart wizard.
  *
- * The wizard lists plugins (first-party groups + vendor plugins). Selection is
- * plugin-atomic: no per-skill expansion. Proceed asks for agents/scope once.
+ * The wizard offers whole first-party and vendor bundles, then asks for
+ * agents and scope once.
  * Scope defaults to global, installs symlink (not copy), and uses overwrite
  * for the gateway fail-closed `--on-conflict` API without prompting.
  */
@@ -114,11 +117,23 @@ export async function completeInteractively(
   ui: ReturnType<typeof createClackUi> = createClackUi(),
   dependencies: WizardDependencies = {},
 ): Promise<typeof options & { installBatches: InstallBatch[] }> {
-  ui.intro("ai-skills gateway");
+  ui.intro(`ai-skills gateway v${gatewayVersion()}`);
+  const sourceRoot =
+    dependencies.sourceRoot === undefined
+      ? findCatalogSourceRoot(dependencies.lockEnvironment?.cwd)
+      : dependencies.sourceRoot;
 
   // CLI already named a source/skills: honor it instead of discarding into an empty cart.
   if (options.vendor || options.bundle || options.skills.length > 0) {
     const installBatches = await batchesFromCliOptions(options);
+    if (!options.unmanaged) {
+      const missing = installBatches.find(
+        (batch) => !batch.vendor && !hasBundleSource(sourceRoot, batch.skills),
+      );
+      if (missing) {
+        throw new Error(unmanagedRequiredMessage(missing.pluginId));
+      }
+    }
     return finishInteractiveInstall(options, ui, installBatches);
   }
 
@@ -132,11 +147,20 @@ export async function completeInteractively(
   if (installedSummary) {
     ui.note(installedSummary, "Installed");
   }
+  const choices = await buildPluginChecklist(bundles, vendors, signals, {
+    sourceRoot,
+    unmanaged: options.unmanaged,
+  });
+  if (choices.length === 0) {
+    throw new Error(
+      `No skill bundles available. Run from an ai-skills checkout.\n${singleSkillNote()}`,
+    );
+  }
   const selected = await cancelable(
     ui,
     ui.multiselect({
-      message: "Install plugins",
-      options: await buildPluginChecklist(bundles, vendors, signals),
+      message: `Install whole skill bundles (--bundle <id>, alias --skill <id>)\n${singleSkillNote()}`,
+      options: choices,
       required: false,
     }),
   );
@@ -304,6 +328,15 @@ async function readWizardLock(
   return mergeLockEntries(globalLock, projectLock.plugins);
 }
 
+/** A partial checkout cannot supply a whole managed bundle. */
+function hasBundleSource(root: string | null, skills: string[]): boolean {
+  return (
+    root !== null &&
+    skills.length > 0 &&
+    skills.every((name) => existsSync(join(root, "skills", name, "SKILL.md")))
+  );
+}
+
 /**
  * Build a flat plugin checklist for interactive install.
  */
@@ -319,23 +352,30 @@ export async function buildPluginChecklist(
         driftedSkills?: Set<string>;
         lock?: { plugins?: Record<string, import("./lockfile.ts").PluginLockEntry> };
       } = {},
+  {
+    sourceRoot = findCatalogSourceRoot(),
+    unmanaged = false,
+  }: { sourceRoot?: string | null; unmanaged?: boolean } = {},
 ): Promise<{ value: string; label: string }[]> {
   const driftedVendors = signals.driftedVendors ?? new Set();
   const markers = buildPluginMarkers(signals);
   const vendorById = new Map(vendors.vendors.map((vendor) => [vendor.id, vendor]));
 
-  const options: { value: string; label: string }[] = Object.entries(bundles.groups).map(
-    ([pluginId, group]) => {
+  const options: { value: string; label: string }[] = Object.entries(bundles.groups)
+    .filter(([, group]) => unmanaged || hasBundleSource(sourceRoot, group.skills))
+    .map(([pluginId, group]) => {
       const count = group.skills.length;
       const skillLabel = count === 1 ? "skill" : "skills";
       return {
         value: pluginId,
         label: `${group.name} (${pluginId}) — ${group.description} (${count} ${skillLabel})${markers.get(pluginId) ?? ""}`,
       };
-    },
-  );
+    });
   const baked = await loadBakedPlugins();
   for (const plugin of baked.plugins) {
+    if (!unmanaged && !hasBundleSource(plugin.pluginRoot, plugin.skills)) {
+      continue;
+    }
     const count = plugin.skills.length;
     const skillLabel = count === 1 ? "skill" : "skills";
     const drift = driftedVendors.has(plugin.vendor) ? VENDOR_DRIFT_SUFFIX : "";
@@ -421,8 +461,8 @@ export async function batchesFromCart(cart: InstallCart): Promise<InstallBatch[]
 /**
  * Build install batches from CLI plugin flags.
  *
- * `--skill` and `--bundle` name first-party or baked plugin ids. `--vendor`
- * installs every baked slice for that vendor as separate plugin-atomic batches.
+ * `--bundle` and `--skill` name first-party or baked plugin ids. `--vendor`
+ * installs each baked slice for that vendor as a separate bundle.
  */
 export async function batchesFromCliOptions(options: {
   bundle: string | null;
@@ -430,18 +470,18 @@ export async function batchesFromCliOptions(options: {
   vendor: string | null;
 }): Promise<InstallBatch[]> {
   if (options.vendor && (options.bundle || options.skills.length > 0)) {
-    throw new Error("Vendor installs are plugin-atomic; omit --skill and --bundle");
+    throw new Error("Vendor installs include whole bundles. Omit --bundle and --skill");
   }
   const catalog = await loadInstallCatalog();
   if (options.vendor) {
     return batchesForVendor(options.vendor, catalog);
   }
   if (options.bundle && options.skills.length > 0) {
-    throw new Error("Choose plugins via --skill or --bundle, not both");
+    throw new Error("Choose either --bundle or its alias --skill, not both");
   }
   const pluginIds = options.bundle ? [options.bundle] : options.skills;
   if (pluginIds.length === 0) {
-    throw new Error("Select at least one plugin via --skill or --bundle");
+    throw new Error("Select a bundle with --bundle <id> (alias --skill <id>)");
   }
   return pluginIds.map((pluginId) => batchFromPluginId(pluginId, catalog));
 }
@@ -450,7 +490,7 @@ export async function batchesFromCliOptions(options: {
  * Shared first-party + baked-plugin lookup used by cart and CLI expansion.
  */
 async function loadInstallCatalog(): Promise<{
-  bundles: { groups: Record<string, { skills: string[] }> };
+  bundles: Awaited<ReturnType<typeof loadBundles>>;
   bakedById: Map<string, import("./catalog.ts").BakedPlugin>;
   bakedByVendor: Map<string, import("./catalog.ts").BakedPlugin[]>;
   vendorIds: Set<string>;
@@ -487,15 +527,18 @@ function batchFromPluginId(
   pluginId: string,
   catalog: Awaited<ReturnType<typeof loadInstallCatalog>>,
 ): InstallBatch {
-  const bundle = catalog.bundles.groups[pluginId];
-  if (bundle) {
+  if (Object.hasOwn(catalog.bundles.groups, pluginId)) {
+    const bundle = catalog.bundles.groups[pluginId]!;
     return { pluginId, vendor: null, skills: [...bundle.skills] };
   }
   const baked = catalog.bakedById.get(pluginId);
   if (baked) {
     return { pluginId, vendor: baked.vendor, skills: [...baked.skills] };
   }
-  throw new Error(retiredPluginMessage(catalog.vendors, pluginId) ?? `Unknown plugin: ${pluginId}`);
+  throw new Error(
+    retiredPluginMessage(catalog.vendors, pluginId) ??
+      unknownBundleMessage(pluginId, catalog.bundles),
+  );
 }
 
 /**
@@ -770,14 +813,14 @@ export async function install(
     const pluginIdHint = options.bundle;
     if (!pluginIdHint) {
       throw new Error(
-        `Vendor ${vendor.id} installs require a baked plugin id; use --skill or --vendor`,
+        `Vendor ${vendor.id} installs require a baked bundle ID. Use --bundle or --vendor`,
       );
     }
     bakedPlugin = await loadBakedPlugin(pluginIdHint);
     if (!bakedPlugin || bakedPlugin.vendor !== vendor.id) {
       throw new Error(
         retiredPluginMessage(vendors.vendors, pluginIdHint, vendor.id) ??
-          `Unknown plugin for vendor ${vendor.id}: ${pluginIdHint}`,
+          `Unknown bundle for vendor ${vendor.id}: ${pluginIdHint}`,
       );
     }
     const catalogSkills = bakedPlugin.skills;
@@ -793,7 +836,7 @@ export async function install(
         requested.size !== catalogSkills.length ||
         catalogSkills.some((name) => !requested.has(name))
       ) {
-        throw new Error("Vendor installs are plugin-atomic; omit --skill and --bundle");
+        throw new Error("Vendor installs include whole bundles. Omit --bundle and --skill");
       }
     }
     source = `${vendor.repo}@${vendor.sha}`;
@@ -814,7 +857,7 @@ export async function install(
         if (!bundle) {
           throw new Error(
             retiredPluginMessage((await loadVendors()).vendors, options.bundle) ??
-              `Unknown plugin: ${options.bundle}`,
+              unknownBundleMessage(options.bundle, bundles),
           );
         }
         selectedOptions = {
@@ -1500,5 +1543,6 @@ export interface WizardSignals {
 
 /** Injectable fetch/env/lockfile dependencies for the wizard's soft signals. */
 export type WizardDependencies = import("./update-check.ts").UpdateCheckDependencies & {
+  sourceRoot?: string | null;
   lockEnvironment?: LockEnvironment;
 };

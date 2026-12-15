@@ -73,7 +73,7 @@ describe("parseArguments", () => {
       "pdf",
     ]);
 
-    expect(() => validateUnattendedOptions(parsed.options)).toThrow("plugin-atomic");
+    expect(() => validateUnattendedOptions(parsed.options)).toThrow("whole bundles");
   });
 
   test("accepts an unattended first-party plugin id via --skill", () => {
@@ -216,7 +216,7 @@ describe("parseArguments", () => {
       "does not accept install source options",
     );
     expect(() => parseArguments(["doctor", "--skill", "review"])).toThrow(
-      "doctor does not accept --skill",
+      "doctor does not accept --bundle or --skill",
     );
   });
 

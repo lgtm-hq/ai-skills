@@ -1,3 +1,5 @@
+import { COMMANDS } from "./help.ts";
+import type { Command } from "./help.ts";
 import { isKnownHost } from "./adapters/hosts.ts";
 import { PROJECTOR_EXPLODE, PROJECTOR_NATIVE } from "./lockfile.ts";
 
@@ -26,7 +28,8 @@ const ENGINE_INSTALL_ONLY = new Set(["--exclude", "--deny-origin"]);
  * @throws {Error} When an option is malformed or unsupported.
  */
 export function parseArguments(argv: string[]): {
-  command: string;
+  command: Command;
+  display?: "help" | "version";
   options: {
     engine: string[];
     agents: string[];
@@ -48,18 +51,9 @@ export function parseArguments(argv: string[]): {
     vendor: string | null;
   };
 } {
-  const commands = new Set([
-    "adopt",
-    "doctor",
-    "install",
-    "list",
-    "remove",
-    "rollback",
-    "update",
-    "vendors",
-  ]);
-  const command = commands.has(argv[0]!) ? argv[0]! : "install";
-  const args = commands.has(argv[0]!) ? argv.slice(1) : argv;
+  const explicit = Object.hasOwn(COMMANDS, argv[0] ?? "");
+  const command = explicit ? (argv[0] as Command) : "install";
+  const args = explicit ? argv.slice(1) : argv;
   const options: ReturnType<typeof parseArguments>["options"] = {
     agents: [],
     bundle: null,
@@ -84,6 +78,12 @@ export function parseArguments(argv: string[]): {
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
     const value = args[index + 1];
+    if (argument === "--help" || argument === "-h") {
+      return { command, options, display: "help" };
+    }
+    if (argument === "--version" || argument === "-V") {
+      return { command, options, display: "version" };
+    }
     if (argument === "--global" || argument === "-g") {
       options.global = true;
     } else if (argument === "--project") {
@@ -109,17 +109,21 @@ export function parseArguments(argv: string[]): {
       }
       options.agents.push(value);
       index += 1;
-    } else if (argument === "--bundle" || argument === "--vendor") {
+    } else if (argument === "--vendor") {
       if (!value) {
         throw new Error(`${argument} requires a value`);
       }
-      options[argument === "--bundle" ? "bundle" : "vendor"] = value;
+      options.vendor = value;
       index += 1;
-    } else if (argument === "--skill") {
+    } else if (argument === "--bundle" || argument === "--skill") {
       if (!value) {
-        throw new Error("--skill requires a plugin id");
+        throw new Error("--bundle <id> (alias --skill <id>) requires a bundle ID");
       }
-      options.skills.push(value);
+      if (argument === "--bundle" && command !== "remove" && command !== "update") {
+        options.bundle = value;
+      } else {
+        options.skills.push(value);
+      }
       index += 1;
     } else if (argument === "--projector") {
       if (value !== PROJECTOR_NATIVE && value !== PROJECTOR_EXPLODE) {
@@ -164,7 +168,7 @@ export function parseArguments(argv: string[]): {
     throw new Error("Choose only one scope: --global or --project");
   }
   if (options.vendor && options.bundle) {
-    throw new Error("Choose only one source: --vendor or --bundle");
+    throw new Error("Choose only one source: --bundle or --vendor");
   }
   // Judge placement on option names, never on values that look like options.
   const engineOption = engineNames[0];
@@ -196,7 +200,7 @@ export function parseArguments(argv: string[]): {
     command === "rollback" &&
     (options.agents.length > 0 || options.skills.length > 0 || options.unmanaged)
   ) {
-    throw new Error("rollback restores a whole scope; it does not accept -a/--agent or --skill");
+    throw new Error("rollback restores a whole scope. Omit --bundle, --skill and -a/--agent");
   }
   if (command === "vendors" && args.length > 0) {
     throw new Error("vendors does not accept options");
@@ -213,13 +217,13 @@ export function parseArguments(argv: string[]): {
     throw new Error(`${command} does not accept install source options`);
   }
   if (command === "adopt" && options.skills.length > 0) {
-    throw new Error("adopt does not accept --skill; it imports installed skills");
+    throw new Error("adopt imports installed skills. Omit --bundle and --skill");
   }
   if (command !== "doctor" && (options.repair || options.migrate)) {
     throw new Error("--repair and --migrate are doctor-only");
   }
   if (command === "doctor" && options.skills.length > 0) {
-    throw new Error("doctor does not accept --skill");
+    throw new Error("doctor does not accept --bundle or --skill");
   }
   if (options.migrate && !isKnownHost(options.migrate)) {
     throw new Error(`Unknown agent: ${options.migrate}`);
@@ -253,13 +257,13 @@ export function validateUnattendedOptions(options: {
     throw new Error("-y requires at least one -a/--agent");
   }
   if (options.vendor && (options.bundle || options.skills.length > 0)) {
-    throw new Error("Vendor installs are plugin-atomic; omit --skill and --bundle");
+    throw new Error("Vendor installs include whole bundles. Omit --bundle and --skill");
   }
   if (!options.vendor && !options.bundle && options.skills.length === 0) {
-    throw new Error("-y requires --skill (plugin id), --bundle, or --vendor");
+    throw new Error("-y requires --bundle <id> (alias --skill <id>) or --vendor <id>");
   }
   if (options.bundle && options.skills.length > 0) {
-    throw new Error("Choose plugins via --skill or --bundle, not both");
+    throw new Error("Choose either --bundle or its alias --skill, not both");
   }
   // Upstream `skills` has no conflict policy. Accept omitted/`overwrite` only so
   // keep|skip cannot silently no-op under a fail-closed API.
