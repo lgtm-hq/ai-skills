@@ -7,7 +7,7 @@
  * writes only its `modes:` mapping (host ID to delivery mode) and keeps every
  * other key exactly as parsed.
  */
-import { link, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { parseDocument } from "yaml";
 
@@ -70,9 +70,6 @@ const PROFILE_LOCK_WAIT_MS = 10_000;
 /** A lock older than this is left over by a crashed writer and is removed. */
 const PROFILE_LOCK_STALE_MS = 60_000;
 
-/** A guard older than this was left by a crashed process. */
-const PROFILE_GUARD_STALE_MS = 30_000;
-
 /*
  * Profile lock protocol, shared with src/ai_skills_engine/install/profile.py:
  *
@@ -84,8 +81,12 @@ const PROFILE_GUARD_STALE_MS = 30_000;
  *   the lock and acting on it is therefore atomic: no successor can take the
  *   lock between a breaker's age check and its unlink, and a release never
  *   removes a lock another writer took after a stale break.
- * - A guard left by a crashed process is moved aside by rename and removed
- *   only if the moved file is still old.
+ * - The guard is never taken over: its age cannot show that the holder has
+ *   exited (a paused holder may still resume and act). It is held only
+ *   around those few operations, never across a writer's callback. If it is
+ *   still held when the wait runs out, the writer fails closed with a busy
+ *   error naming the guard, so an operator can remove one a crashed process
+ *   left behind.
  */
 
 /** Test seams: pause points inside the guarded sections. */
@@ -145,30 +146,11 @@ async function underGuard<T>(lock: string, deadline: number, act: () => Promise<
   const guard = `${lock}.guard`;
   const token = newToken();
   while (!(await createExclusive(guard, token))) {
-    const age = await ageMs(guard);
-    if (age !== null && age > PROFILE_GUARD_STALE_MS) {
-      const aside = `${guard}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}`;
-      try {
-        await rename(guard, aside);
-      } catch (error) {
-        if (isCode(error, "ENOENT")) {
-          continue;
-        }
-        throw error;
-      }
-      if (((await ageMs(aside)) ?? 0) <= PROFILE_GUARD_STALE_MS) {
-        // A live guard was moved: give it back if its path is still free.
-        await link(aside, guard).catch((error: unknown) => {
-          if (!isCode(error, "EEXIST")) {
-            throw error;
-          }
-        });
-      }
-      await rm(aside, { force: true });
-      continue;
-    }
     if (Date.now() > deadline) {
-      throw new Error(`${lock} is busy (guard ${guard} held)`);
+      throw new Error(
+        `${lock} is busy: another writer holds ${guard}. If no ai-skills process is ` +
+          `running, a crashed one left it behind; remove ${guard} and retry`,
+      );
     }
     await pause(10);
   }
@@ -191,10 +173,12 @@ export async function withProfileLock<T>(
   path: string,
   body: () => Promise<T>,
   hooks: ProfileLockHooks = {},
+  options: { waitMs?: number } = {},
 ): Promise<T> {
   const lock = `${path}.lock`;
   await mkdir(dirname(path), { recursive: true });
-  const deadline = Date.now() + PROFILE_LOCK_WAIT_MS;
+  const waitMs = options.waitMs ?? PROFILE_LOCK_WAIT_MS;
+  const deadline = Date.now() + waitMs;
   const token = newToken();
   for (;;) {
     const acquired = await underGuard(lock, deadline, async () => {
@@ -218,7 +202,7 @@ export async function withProfileLock<T>(
   try {
     return await body();
   } finally {
-    await underGuard(lock, Date.now() + PROFILE_LOCK_WAIT_MS, async () => {
+    await underGuard(lock, Date.now() + waitMs, async () => {
       // Only this writer's lock: a successor's is never removed.
       if ((await readToken(lock)) === token) {
         await rm(lock, { force: true });

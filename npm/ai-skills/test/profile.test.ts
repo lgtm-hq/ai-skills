@@ -149,17 +149,34 @@ describe("consumer profile modes", () => {
         },
       );
       await breakerPaused;
+      // The paused breaker's guard now looks abandoned by age alone; it must
+      // still never be taken from it.
+      await utimes(`${path}.lock.guard`, old, old);
       // The owner releases and a successor tries to acquire while the breaker
       // is paused between its age check and its unlink.
       releaseOwner();
       // The successor holds well past the breaker's resume, so any overlap shows.
       const successor = withProfileLock(path, () =>
         inside(new Promise((settle) => setTimeout(settle, 800))),
-      );
+      ).catch((error: unknown) => error);
       await new Promise((settle) => setTimeout(settle, 300));
       resume();
       await Promise.all([owner, breaker, successor]);
       expect(peak).toBe(1);
+    });
+  });
+
+  test("a held guard fails closed and names itself, however old it is", async () => {
+    await withDir(async (dir) => {
+      const path = join(dir, "selection.yaml");
+      const guard = `${path}.lock.guard`;
+      await writeFile(guard, "crashed\n");
+      const old = new Date(Date.now() - 3_600_000);
+      await utimes(guard, old, old);
+      await expect(
+        withProfileLock(path, async () => undefined, {}, { waitMs: 200 }),
+      ).rejects.toThrow(guard);
+      expect(await readFile(guard, "utf8")).toBe("crashed\n");
     });
   });
 

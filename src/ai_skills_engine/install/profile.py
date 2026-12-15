@@ -265,7 +265,6 @@ def dump_profile(profile: Profile) -> bytes:
 
 LOCK_WAIT_SECONDS = 10.0
 LOCK_STALE_SECONDS = 60.0
-GUARD_STALE_SECONDS = 30.0
 
 # Profile lock protocol, shared with npm/ai-skills/lib/profile.ts:
 #
@@ -277,8 +276,12 @@ GUARD_STALE_SECONDS = 30.0
 #   the lock and acting on it is therefore atomic: no successor can take the
 #   lock between a breaker's age check and its unlink, and a release never
 #   removes a lock another writer took after a stale break.
-# * A guard left by a crashed process (older than GUARD_STALE_SECONDS) is
-#   moved aside by rename and removed only if the moved file is still old.
+# * The guard is never taken over: its age cannot show that the holder has
+#   exited (a paused holder may still resume and act). It is held only
+#   around those few operations, never across a writer's callback. If it is
+#   still held when the wait runs out, the writer fails closed with a busy
+#   error naming the guard, so an operator can remove one a crashed process
+#   left behind.
 
 
 def _create_exclusive(path: Path, token: str) -> bool:
@@ -356,23 +359,12 @@ def _guard(lock: Path, deadline: float) -> Iterator[None]:
     guard = lock.with_name(f"{lock.name}.guard")
     token = _new_token()
     while not _create_exclusive(guard, token):
-        age = _age(guard)
-        if age is not None and age > GUARD_STALE_SECONDS:
-            aside = guard.with_name(f"{guard.name}.{os.getpid()}.{time.monotonic_ns()}")
-            try:
-                os.rename(guard, aside)
-            except FileNotFoundError:
-                continue
-            if (_age(aside) or 0.0) <= GUARD_STALE_SECONDS:
-                # A live guard was moved: give it back if its path is free.
-                try:
-                    os.link(aside, guard)
-                except FileExistsError:
-                    pass
-            aside.unlink(missing_ok=True)
-            continue
         if time.monotonic() > deadline:
-            raise InstallError(f"{lock} is busy (guard {guard} held)")
+            raise InstallError(
+                f"{lock} is busy: another writer holds {guard}. If no ai-skills "
+                f"process is running, a crashed one left it behind; remove {guard} "
+                "and retry"
+            )
         time.sleep(0.01)
     try:
         yield

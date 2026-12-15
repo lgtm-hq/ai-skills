@@ -109,8 +109,17 @@ export function writeExcludeBlock(text: string, entries: readonly string[]): str
  *
  * The pattern is anchored (leading `/`), glob characters are escaped, and a
  * directory gets a trailing `/` so it never matches a same-named file.
+ *
+ * @throws {Error} When the path contains a line break: the exclude file is
+ *   line-oriented, so such a path would become several unrelated patterns.
  */
 export function excludePattern(relativePosix: string, directory: boolean): string {
+  if (/[\r\n]/.test(relativePosix)) {
+    throw new Error(
+      `Cannot hide ${JSON.stringify(relativePosix)} in the exclude file: the path contains a ` +
+        "line break; rename it or use committed output",
+    );
+  }
   const escaped = relativePosix
     .split("/")
     .map((segment) => segment.replace(/[\\*?[\]]/g, (char) => `\\${char}`))

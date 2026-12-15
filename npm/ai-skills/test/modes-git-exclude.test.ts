@@ -73,6 +73,11 @@ describe("exclude block", () => {
     expect(() => writeExcludeBlock(twice, ["/x/"])).toThrow("more than one ai-skills block");
   });
 
+  test("a path with a line break is refused instead of becoming several patterns", () => {
+    expect(() => excludePattern("parent\nother/output", true)).toThrow("line break");
+    expect(() => excludePattern("dir\r", false)).toThrow("line break");
+  });
+
   test("patterns are anchored, escaped and round-trip to their path", () => {
     expect(excludePattern(".cursor/skills/commit", true)).toBe("/.cursor/skills/commit/");
     expect(excludePattern(".codex/skills/lint", false)).toBe("/.codex/skills/lint");

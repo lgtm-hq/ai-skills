@@ -582,6 +582,10 @@ def test_profile_lock_admits_one_writer_when_a_breaker_pauses(
     threads.append(threading.Thread(target=breaker))
     threads[1].start()
     assert_that(paused.wait(5)).is_true()
+    # The paused breaker's guard now looks abandoned by age alone; it must
+    # still never be taken from it.
+    guard = lock.with_name("selection.yaml.lock.guard")
+    os.utime(guard, (stale, stale))
     release_owner.set()
     threads.append(threading.Thread(target=successor))
     threads[2].start()
@@ -590,3 +594,23 @@ def test_profile_lock_admits_one_writer_when_a_breaker_pauses(
     for thread in threads:
         thread.join(10)
     assert_that(peak[0]).is_equal_to(1)
+
+
+def test_a_held_guard_fails_closed_and_names_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A guard is never taken over by age; waiting runs out with its path."""
+    from ai_skills_engine.install import profile as module
+
+    monkeypatch.setattr(module, "LOCK_WAIT_SECONDS", 0.2)
+    path = tmp_path / "selection.yaml"
+    guard = path.with_name("selection.yaml.lock.guard")
+    guard.write_text("crashed\n")
+    stale = time.time() - 3600
+    os.utime(guard, (stale, stale))
+    with (
+        pytest.raises(InstallError, match="selection.yaml.lock.guard"),
+        module.profile_lock(path),
+    ):
+        pass
+    assert_that(guard.read_text()).is_equal_to("crashed\n")
