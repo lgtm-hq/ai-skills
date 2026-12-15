@@ -582,8 +582,12 @@ def _fetch_vendor_tree(*, vendor: Vendor, dest: Path) -> None:
         vendor_id=vendor.id,
         limits=vendor.ingest_limits,
     )
-    _extract_tarball(
-        payload=payload, dest=dest, vendor_id=vendor.id, limits=vendor.ingest_limits
+    extract_tarball(
+        payload=payload,
+        dest=dest,
+        vendor=vendor.id,
+        limits=vendor.ingest_limits,
+        skip_unsafe_links=True,
     )
 
 

@@ -32,6 +32,7 @@ from ai_skills_engine.registry.ingest_checks import (
     validate_input_tree,
 )
 from ai_skills_engine.registry.vendor import Vendor
+from ai_skills_engine.registry.vendor_links import file_link_targets, warn_skipped_link
 
 CACHE_ENV = "AI_SKILLS_CACHE"
 FETCH_HINT = "run `ai-skills-engine lock --fetch`"
@@ -88,7 +89,12 @@ def digest_bytes(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def canonical_source_tar(*, root: Path, vendor: str) -> bytes:
+def canonical_source_tar(
+    *,
+    root: Path,
+    vendor: str,
+    skip_unsafe_links: bool = False,
+) -> bytes:
     """Encode an extracted source tree as deterministic uncompressed tar bytes.
 
     Entries are sorted PAX records for every directory, regular file and symbolic
@@ -99,6 +105,8 @@ def canonical_source_tar(*, root: Path, vendor: str) -> bytes:
     Args:
         root: Validated source tree.
         vendor: Consumer alias for diagnostics.
+        skip_unsafe_links: Omit unusable file aliases consistently for locked
+            snapshots and downloads, before computing the source digest.
 
     Returns:
         Canonical tar bytes whose SHA-256 is the source digest.
@@ -106,6 +114,7 @@ def canonical_source_tar(*, root: Path, vendor: str) -> bytes:
     Raises:
         ValueError: On special mode bits or unsupported node types.
     """
+    links = file_link_targets(root=root) if skip_unsafe_links else {}
     nodes: list[tuple[str, Path, os.stat_result]] = []
     stack = [root]
     while stack:
@@ -129,6 +138,12 @@ def canonical_source_tar(*, root: Path, vendor: str) -> bytes:
                 header.mode = 0o755
                 archive.addfile(header)
             elif stat.S_ISLNK(info.st_mode):
+                if path in links and links[path] is None:
+                    warn_skipped_link(
+                        vendor=vendor,
+                        name=name,
+                    )
+                    continue
                 header.type = tarfile.SYMTYPE
                 header.mode = 0o777
                 header.linkname = os.readlink(path)
@@ -377,18 +392,28 @@ class SourceCache:
         extract_canonical(data=self.read(digest, label=label), dest=dest)
 
 
-def canonical_snapshot(*, tree: Path, vendor: Vendor) -> bytes:
+def canonical_snapshot(
+    *,
+    tree: Path,
+    vendor: Vendor,
+    skip_unsafe_links: bool = False,
+) -> bytes:
     """Validate an acquired or supplied tree, then encode it canonically.
 
     Args:
         tree: Acquired or caller-supplied source tree.
         vendor: Pin whose ingestion limits apply.
+        skip_unsafe_links: Apply the lock's file alias policy before hashing.
 
     Returns:
         Canonical source tar bytes.
     """
     validate_input_tree(root=tree, vendor=vendor.id, limits=vendor.ingest_limits)
-    return canonical_source_tar(root=tree, vendor=vendor.id)
+    return canonical_source_tar(
+        root=tree,
+        vendor=vendor.id,
+        skip_unsafe_links=skip_unsafe_links,
+    )
 
 
 def materialize(
@@ -398,6 +423,7 @@ def materialize(
     dest: Path,
     fetcher: Fetcher | None,
     expected: str | None = None,
+    skip_unsafe_links: bool = False,
 ) -> str:
     """Materialize a pinned source from the cache, acquiring it only on a miss.
 
@@ -412,6 +438,7 @@ def materialize(
         fetcher: Keyword ``(vendor=, dest=)`` acquisition function; None
             forbids acquisition (frozen, offline operation).
         expected: Locked source digest the materialized tree must have.
+        skip_unsafe_links: Apply the lock's file alias policy on acquisition.
 
     Returns:
         Source digest of the materialized tree.
@@ -437,7 +464,11 @@ def materialize(
     with TemporaryDirectory(prefix=".ai-skills-fetch-", dir=dest.parent) as scratch:
         tree = Path(scratch) / "tree"
         fetcher(vendor=vendor, dest=tree)
-        data = canonical_snapshot(tree=tree, vendor=vendor)
+        data = canonical_snapshot(
+            tree=tree,
+            vendor=vendor,
+            skip_unsafe_links=skip_unsafe_links,
+        )
     digest = cache.store(
         data=data,
         repo=vendor.repo,

@@ -26,6 +26,7 @@ from ai_skills_engine.registry.safe_tree import (
     walk_files,
 )
 from ai_skills_engine.registry.vendor import Vendor as RegistryVendor
+from ai_skills_engine.registry.vendor_links import materialize_file_links
 from ai_skills_engine.selection.model import SelectionResult
 from ai_skills_engine.selection.state import State
 from ai_skills_engine.source_cache import SourceCache, SourceCacheError, materialize
@@ -81,6 +82,7 @@ def cached_sources(
                     ),
                 )
                 materialize(cache=cache, vendor=vendor, dest=destination, fetcher=None)
+                materialize_file_links(root=destination, vendor=vendor)
             except (OSError, ValueError, SourceCacheError) as error:
                 findings.append(
                     Finding(

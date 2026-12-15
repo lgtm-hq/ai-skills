@@ -160,7 +160,10 @@ def test_complete_index_paths_reject_hidden_traversal(
     ],
 )
 def test_alias_components_at_input_and_pinned_public_build_boundaries(
-    inventory_repo: tuple[Path, Path], target: str, accepted: bool
+    inventory_repo: tuple[Path, Path],
+    target: str,
+    accepted: bool,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Aliases preserve all path bytes/modes and reject erased unsafe components."""
     root, vendor = inventory_repo
@@ -200,7 +203,15 @@ def test_alias_components_at_input_and_pinned_public_build_boundaries(
             f"vendor={vendor}",
         ]
     )
-    assert_that(result).is_equal_to(0 if accepted else 1)
+    if target.startswith("../../"):
+        # The private lock checkout skips escapes. Direct inspection above
+        # still rejects them, even when the path re-enters the original tree.
+        assert_that(result).is_zero()
+        assert_that(capsys.readouterr().err).contains(
+            "skipping symlink navigation/alias"
+        )
+    else:
+        assert_that(result).is_equal_to(0 if accepted else 1)
     assert_that(_snapshot(vendor)).is_equal_to(before)
     assert_that(alias.readlink().as_posix()).is_equal_to(target)
 
