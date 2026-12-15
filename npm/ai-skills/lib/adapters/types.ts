@@ -13,14 +13,18 @@ export type AdapterId = "claude-cli" | "copilot-cli" | "cursor-drop" | "skill-ex
 /** Host identifier; validated against the registered host definitions. */
 export type HostId = string;
 
-/** Capability role (ADR 0009). Only `skill` is delivered before #583. */
-export type Role =
-  | "skill"
-  | "instruction"
-  | "specialist"
-  | "workflow"
-  | "lifecycle"
-  | "integration";
+/** Every capability role (ADR 0009). */
+export const ROLES = [
+  "skill",
+  "instruction",
+  "specialist",
+  "workflow",
+  "lifecycle",
+  "integration",
+] as const;
+
+/** Capability role (ADR 0009). */
+export type Role = (typeof ROLES)[number];
 
 /** Every delivery mode (ADR 0010), in display order. */
 export const MODES = ["native-plugin", "user-explode", "repo-materialize"] as const;
@@ -254,7 +258,12 @@ export interface KeptSet {
   version: string;
   description: string;
   skills: KeptSkill[];
-  /** Kept capabilities of roles other than `skill`. */
+  /**
+   * Kept capabilities of roles other than `skill`. Omitted means the role
+   * inventory is unavailable (an update that cannot reload it): installed
+   * role entries are then left exactly as they are. An empty list is a
+   * complete inventory with nothing kept, so installed entries retire.
+   */
   items?: KeptItem[];
   /** Publisher ID, for qualified capability IDs (`<publisher>/<package>:<role>/<id>`). */
   publisher?: string;
@@ -299,6 +308,11 @@ export interface MarkerBlockEdit {
   body: string | null;
   /** Hash the receipt recorded for an existing block (`null`: none recorded). */
   expected: string | null;
+  /**
+   * The gateway created the shared file for this block: once no block is
+   * left and the file is empty, the file (and its exclude entry) goes too.
+   */
+  created?: boolean;
 }
 
 /** Read-only filesystem view handed to `plan()`. It has no write methods. */
@@ -332,7 +346,11 @@ export interface PlanInput {
   mode: Mode;
   scope: Scope;
   kept: KeptSet;
-  env: { home: string; cwd: string };
+  /**
+   * `vars` overrides `process.env` for host configuration a cell depends on
+   * (tests inject it).
+   */
+  env: { home: string; cwd: string; vars?: Readonly<Record<string, string | undefined>> };
   fs: ReadOnlyFs;
   /** Skill names this lock already owns for the host (owned replace). */
   owned: string[];
@@ -355,6 +373,16 @@ export interface PlanInput {
      * it still matches them.
      */
     ownedHashes?: Record<string, string>;
+    /**
+     * Owning package per absolute path the scope's receipt owns. A converted
+     * role entry is replaced or retired only when this package owns it.
+     */
+    ownerOf?: Record<string, string>;
+    /**
+     * Receipt keys (`markerConfigKey()`) of marker blocks whose shared file
+     * the gateway created.
+     */
+    createdShared?: string[];
     /**
      * Store skill directories some record in this scope links to; any other
      * existing store directory is unowned content, never replaced.
@@ -409,6 +437,13 @@ export interface AdapterPlan {
   aliases?: Record<string, string>;
   /** Semantic losses this plan delivers (accepted or narrowing), for the receipt. */
   projections?: ProjectionRecord[];
+  /**
+   * Roles whose complete inventory this plan judged for its package and host:
+   * their earlier receipt records are replaced by `projections`. Omitted, it
+   * is the plan's own role. A role whose inventory was unavailable keeps its
+   * records.
+   */
+  inventory?: Role[];
   /**
    * Repository edits shared by every plan of one transaction, merged into one
    * op per file by `finalizeRepoPlans` (`repo-materialize` only).

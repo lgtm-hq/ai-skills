@@ -26,6 +26,7 @@ import { modeScopeGate } from "../../modes/plan.ts";
 import { trackedAtOrUnder } from "../../modes/repo.ts";
 import { isProjectedRole, requireSupportedCell } from "../../roles/cells.ts";
 import {
+  assertRoleEnvironment,
   gatePlanSkills,
   hostRoles,
   keptItemsOf,
@@ -111,6 +112,9 @@ export const skillExplodeAdapter: DestinationAdapter = {
     const projection = input.role === "skill" ? undefined : FILE_PROJECTIONS.get(input.role);
     if (projection) {
       const items = keptItemsOf(input, input.role);
+      if (items.length > 0) {
+        assertRoleEnvironment(input);
+      }
       return withProjections(
         { ...header, ...(await planProjectedFiles(projection, input, items)) },
         [],

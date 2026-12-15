@@ -1,3 +1,5 @@
+import { isAbsolute, join, resolve } from "node:path";
+
 import type { HostRoles, RoleCell } from "../../roles/cells.ts";
 import { CODEX_HOST } from "./host.ts";
 
@@ -55,6 +57,29 @@ export const CODEX_ROLES: HostRoles = {
       "repo-materialize/project": unverified("workflow-project-repo-materialize", NO_WORKFLOW),
       "user-explode/user": unverified("workflow-user-user-explode", NO_WORKFLOW),
     },
+  },
+  /**
+   * Codex reads its user AGENTS.md from `$CODEX_HOME` (R034). The gateway
+   * writes the measured default, `~/.codex/AGENTS.md`, so a configured home
+   * anywhere else is refused rather than written somewhere Codex never reads.
+   */
+  assertEnvironment(cell, env) {
+    if (cell.mode !== "user-explode") {
+      return;
+    }
+    const configured = (env.vars ?? process.env).CODEX_HOME;
+    if (configured === undefined || configured === "") {
+      return;
+    }
+    const measured = join(env.home, ".codex");
+    if (!isAbsolute(configured) || resolve(configured) !== resolve(measured)) {
+      throw new Error(
+        `CODEX_HOME is set to ${configured}, so Codex reads its user AGENTS.md there, ` +
+          `not from the measured ${join(measured, "AGENTS.md")} the gateway writes. Nothing ` +
+          "was written. Unset CODEX_HOME (or point it at ~/.codex), or install the " +
+          "instruction at project scope (repo-materialize, AGENTS.md).",
+      );
+    }
   },
   fallback: { reason: "no Codex evidence records this pair", state: "unverified" },
   host: CODEX_HOST.id,

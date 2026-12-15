@@ -86,6 +86,17 @@ exports[`every supported cell cursor instruction native-plugin/user projects det
 }
 "
 ,
+      "path": "<home>/.cursor/plugins/local/role-fixtures/.cursor-plugin/plugin.json",
+    },
+    {
+      "content": 
+"{
+  "description": "Role fixtures",
+  "name": "role-fixtures",
+  "version": "1.0.0"
+}
+"
+,
       "path": "<home>/.cursor/plugins/local/role-fixtures/.claude-plugin/plugin.json",
     },
     {
@@ -114,7 +125,7 @@ Write reversible migrations.
     {
       "content": 
 "---
-globs: src/**/*.ts,test/**/*.ts
+globs: "src/**/*.ts,test/**/*.ts"
 alwaysApply: false
 ---
 # TypeScript rules
@@ -166,7 +177,7 @@ Prefer small, reviewed changes.
     {
       "content": 
 "---
-globs: src/**/*.ts,test/**/*.ts
+globs: "src/**/*.ts,test/**/*.ts"
 alwaysApply: false
 ---
 # TypeScript rules
@@ -229,7 +240,7 @@ Prefer small, reviewed changes.
     {
       "content": 
 "---
-globs: src/**/*.ts,test/**/*.ts
+globs: "src/**/*.ts,test/**/*.ts"
 alwaysApply: false
 ---
 # TypeScript rules
@@ -276,6 +287,17 @@ exports[`every supported cell cursor specialist native-plugin/user projects dete
 }
 "
 ,
+      "path": "<home>/.cursor/plugins/local/role-fixtures/.cursor-plugin/plugin.json",
+    },
+    {
+      "content": 
+"{
+  "description": "Role fixtures",
+  "name": "role-fixtures",
+  "version": "1.0.0"
+}
+"
+,
       "path": "<home>/.cursor/plugins/local/role-fixtures/.claude-plugin/plugin.json",
     },
     {
@@ -284,6 +306,8 @@ exports[`every supported cell cursor specialist native-plugin/user projects dete
 name: reviewer
 description: Review a diff for correctness bugs.
 ---
+# Reviewer
+
 Read the diff and report bugs.
 "
 ,
@@ -312,6 +336,8 @@ exports[`every supported cell cursor specialist user-explode/user projects deter
 name: reviewer
 description: Review a diff for correctness bugs.
 ---
+# Reviewer
+
 Read the diff and report bugs.
 "
 ,
@@ -340,6 +366,8 @@ exports[`every supported cell cursor specialist repo-materialize/project project
 name: reviewer
 description: Review a diff for correctness bugs.
 ---
+# Reviewer
+
 Read the diff and report bugs.
 "
 ,
@@ -385,6 +413,17 @@ exports[`every supported cell cursor workflow native-plugin/user projects determ
 }
 "
 ,
+      "path": "<home>/.cursor/plugins/local/role-fixtures/.cursor-plugin/plugin.json",
+    },
+    {
+      "content": 
+"{
+  "description": "Role fixtures",
+  "name": "role-fixtures",
+  "version": "1.0.0"
+}
+"
+,
       "path": "<home>/.cursor/plugins/local/role-fixtures/.claude-plugin/plugin.json",
     },
     {
@@ -392,6 +431,8 @@ exports[`every supported cell cursor workflow native-plugin/user projects determ
 "---
 description: Ship the current branch
 ---
+# Ship
+
 Ship $ARGUMENTS after checks pass.
 "
 ,
@@ -402,6 +443,8 @@ Ship $ARGUMENTS after checks pass.
 "---
 description: Summarize the open PRs
 ---
+# Summarize
+
 List open PRs with their status.
 "
 ,
@@ -443,6 +486,8 @@ exports[`every supported cell cursor workflow user-explode/user projects determi
 "---
 description: Ship the current branch
 ---
+# Ship
+
 Ship $ARGUMENTS after checks pass.
 "
 ,
@@ -453,6 +498,8 @@ Ship $ARGUMENTS after checks pass.
 "---
 description: Summarize the open PRs
 ---
+# Summarize
+
 List open PRs with their status.
 "
 ,
@@ -494,6 +541,8 @@ exports[`every supported cell cursor workflow repo-materialize/project projects 
 "---
 description: Ship the current branch
 ---
+# Ship
+
 Ship $ARGUMENTS after checks pass.
 "
 ,
@@ -504,6 +553,8 @@ Ship $ARGUMENTS after checks pass.
 "---
 description: Summarize the open PRs
 ---
+# Summarize
+
 List open PRs with their status.
 "
 ,

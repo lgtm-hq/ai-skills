@@ -1,8 +1,18 @@
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { nodeReadOnlyFs, sha256 } from "../adapters/fs.ts";
 import type { StateScope as Scope } from "../adapters/types.ts";
 import type { LockEnvironment } from "../lockfile.ts";
+import {
+  blockHash,
+  findMarkerBlock,
+  removeMarkerBlock,
+  upsertMarkerBlock,
+} from "../modes/marker-block.ts";
+import { guardTrackedRemovals, readRepoContext } from "../modes/repo.ts";
+import type { GitRunner } from "../modes/repo.ts";
 import { currentHash, JournalTxn, preHash, resultHash } from "./journal.ts";
 import type { ApplyHooks, JournalOp, Preimage } from "./journal.ts";
 import { readReceipt, scopeStateDir } from "./receipts.ts";
@@ -20,6 +30,8 @@ export interface RollbackOptions {
   exec?: ApplyHooks["exec"];
   journal?: JournalHooks;
   report?: (line: string) => void;
+  /** Reads the project's repository for the tracked-file guard; injectable for tests. */
+  git?: GitRunner;
 }
 
 /** What a rollback did (or, for a dry run, would do). */
@@ -54,7 +66,9 @@ export async function rollbackGeneration(options: RollbackOptions): Promise<Roll
   const env = options.env ?? {};
   if (options.dryRun) {
     const receipt = await readReceipt(options.scope, env);
-    return planRollback(options.scope, env, receipt);
+    const result = await planRollback(options.scope, env, receipt);
+    await guardRollbackPaths(options, receipt, result.ops);
+    return result;
   }
   return withStateSession(
     {
@@ -68,6 +82,7 @@ export async function rollbackGeneration(options: RollbackOptions): Promise<Roll
     },
     async (session) => {
       const result = await planRollback(options.scope, env, session.receipt);
+      await guardRollbackPaths(options, session.receipt, result.ops);
       const generation = await loadGeneration(session.scopeDir, session.receipt!);
       const restore = restoreReceipt(await generation.baseState(), {
         root: session.root,
@@ -185,6 +200,23 @@ async function planRollback(
       case "symlink": {
         const pre = begin.pre ?? { kind: "absent" };
         const current = await state(op.path);
+        if (
+          op.kind === "write-file" &&
+          op.shared &&
+          current !== null &&
+          current !== resultHash(op) &&
+          current !== preHash(pre)
+        ) {
+          // A shared file edited around its managed blocks: the blocks this
+          // generation wrote are undone by key and hash, every other byte stays.
+          const undone = await undoMarkerBlocks(txn, op, pre, current, label, keep);
+          if (undone !== null) {
+            push(undone);
+            simulated.set(op.path, undone.kind === "write-file" ? undone.hash : null);
+          }
+          removeCreated(begin.missing, base);
+          break;
+        }
         if (current === resultHash(op)) {
           if (pre.kind === "file") {
             const content = await txn.readObject("pre", pre.hash);
@@ -283,6 +315,124 @@ async function planRollback(
     text: formatRollback(scope, receipt.generation, to, ops, kept, remaining, env),
     to,
   };
+}
+
+/** Start marker of any managed block, capturing its key. */
+const BLOCK_START = /^<!-- >>> ai-skills:(\S+) sha256:/gm;
+
+/**
+ * The inverse of one generation's shared-file write when the file was edited
+ * since: each managed block the generation added or changed is restored to
+ * its earlier body (or removed) while it still holds exactly the bytes the
+ * generation wrote; an edited block is kept and reported. A file the
+ * generation created that is left with nothing in it is removed.
+ *
+ * @returns The op to apply, or null when nothing can be undone.
+ */
+async function undoMarkerBlocks(
+  txn: JournalTxn,
+  op: { path: string; hash: string; mode?: number; shared?: true; confined?: true },
+  pre: Preimage,
+  current: string,
+  label: string,
+  keep: (path: string, why: string) => void,
+): Promise<JournalOp | null> {
+  const decode = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  let written: string;
+  let before: string;
+  let text: string;
+  try {
+    written = decode(await txn.readObject("post", op.hash));
+    before = pre.kind === "file" ? decode(await txn.readObject("pre", pre.hash)) : "";
+    text = decode(await readFile(op.path));
+  } catch {
+    keep(op.path, `edited locally since ${label}`);
+    return null;
+  }
+  const original = text;
+  for (const match of written.matchAll(BLOCK_START)) {
+    const key = match[1]!;
+    try {
+      const ours = findMarkerBlock(written, key);
+      const earlier = findMarkerBlock(before, key);
+      if (!ours || ours.body === earlier?.body) {
+        continue;
+      }
+      const now = findMarkerBlock(text, key);
+      if (!now) {
+        continue;
+      }
+      if (blockHash(now.body) !== blockHash(ours.body)) {
+        keep(op.path, `the ai-skills block for ${key} was edited since ${label}`);
+        continue;
+      }
+      text = earlier
+        ? upsertMarkerBlock(text, key, earlier.body, op.path)
+        : removeMarkerBlock(text, key, op.path);
+    } catch (error) {
+      keep(op.path, error instanceof Error ? error.message : String(error));
+    }
+  }
+  if (text === original) {
+    if (text !== written) {
+      keep(op.path, `edited locally since ${label}`);
+    }
+    return null;
+  }
+  if (text === "" && pre.kind === "absent") {
+    return { expectHash: current, kind: "remove-owned", path: op.path };
+  }
+  const content = new TextEncoder().encode(text);
+  return {
+    ...(op.confined ? { confined: true as const } : {}),
+    content,
+    expectHash: current,
+    hash: sha256(content),
+    kind: "write-file",
+    ...(op.mode === undefined ? {} : { mode: op.mode }),
+    path: op.path,
+    shared: true,
+  };
+}
+
+/**
+ * Re-apply the current repository policy before a project rollback writes or
+ * deletes anything: a path tracked since the generation was applied is the
+ * repository's now, exactly as `remove` treats it.
+ *
+ * @throws {PolicyBlockedError} Naming every protected tracked path.
+ */
+async function guardRollbackPaths(
+  options: RollbackOptions,
+  receipt: Receipt | null,
+  ops: readonly PlannedOp[],
+): Promise<void> {
+  if (options.scope !== "project") {
+    return;
+  }
+  const cwd = options.env?.cwd ?? process.cwd();
+  const repo = await readRepoContext(cwd, options.git);
+  if (!repo) {
+    return;
+  }
+  const paths = ops.flatMap(({ op }) => {
+    if (op.kind === "host-exec" || op.kind === "mkdir" || op.kind === "rmdir") {
+      return [];
+    }
+    // A marker block is owned by key, never as a file: under committed output
+    // its hash check is the ownership check (as on remove), while excluded
+    // output still never edits a tracked file.
+    if (op.kind === "write-file" && op.shared && repo.output === "committed") {
+      return [];
+    }
+    return [op.path];
+  });
+  await guardTrackedRemovals(
+    paths,
+    repo,
+    new Set(Object.keys(receipt?.paths ?? {})),
+    nodeReadOnlyFs,
+  );
 }
 
 /**

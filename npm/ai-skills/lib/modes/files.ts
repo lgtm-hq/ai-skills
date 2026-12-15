@@ -6,7 +6,7 @@
  * as a marker block. This module turns kept items into ops through any such
  * projection, so a new role needs a projection and no change here.
  */
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 import {
   copyTreeOps,
@@ -117,7 +117,7 @@ export class CollisionError extends Error {
 /** What the file-mode planner returns, shaped like the plan fields it fills. */
 export type FilePlanParts = Pick<
   AdapterPlan,
-  "aliases" | "materialize" | "notes" | "ops" | "owns" | "projections" | "roots"
+  "aliases" | "base" | "materialize" | "notes" | "ops" | "owns" | "projections" | "roots"
 >;
 
 /**
@@ -131,10 +131,21 @@ export function fileModeBase(input: Pick<PlanInput, "env" | "mode">): string {
  * Plan one role's kept items through its projection.
  *
  * Collisions are decided before any op exists: an absent destination is
- * created, an owned one is replaced (hash-checked), identical unowned content
- * is skipped without claiming it, and anything else is rejected unless an
- * `overrides.collisions` answer keeps, skips or renames it. A capability with
- * a recorded alias keeps that destination, even after it is renamed.
+ * created, one this package owns is replaced (hash-checked), identical
+ * unowned content is skipped without claiming it (its projection record is
+ * still reported), and anything else, another package's entry included, is
+ * rejected unless an `overrides.collisions` answer keeps, skips or renames
+ * it. Destinations that differ only in case or Unicode normalization are one
+ * destination. A capability with a recorded alias keeps that destination,
+ * even after it is renamed.
+ *
+ * With a complete inventory (`kept.items` present), entries this package
+ * installed in the role's directory that it no longer keeps are retired:
+ * removed while they hold the installed hash, kept and reported when edited.
+ *
+ * Every directory from the scope base (the project, or the home at user
+ * scope) down to the role's directory must be a real directory, checked here
+ * and again when each op applies.
  *
  * @throws {Error} When the mode and scope disagree or no route is recorded.
  * @throws {CollisionError} For unresolved collisions.
@@ -162,11 +173,11 @@ export async function planProjectedFiles(
     );
   }
   const root = join(base, directory);
-  if (input.mode === "repo-materialize") {
-    await assertRealDirectories(base, root, "repo-materialize", undefined, (path) =>
-      input.fs.lstat(path).catch(nullIfAbsent),
-    );
-  }
+  // A symlinked role directory (or parent) would redirect writes, and later
+  // removals, outside the scope.
+  await assertRealDirectories(base, root, input.mode, undefined, (path) =>
+    input.fs.lstat(path).catch(nullIfAbsent),
+  );
   const repo = input.mode === "repo-materialize" ? (input.options?.repo ?? null) : null;
   const collisions = repo?.collisions ?? [];
   const aliases: Record<string, string> = {};
@@ -178,32 +189,38 @@ export async function planProjectedFiles(
   const owned = new Set(input.owned);
   const claimedBy = new Map<string, string>();
   const records: ProjectionRecord[] = [];
+  const kept = new Set<string>();
   for (const item of items) {
     const { key, name, rule } = resolveDestination(input, item, collisions);
     // Converted before anything is decided: a rejected conversion stops the
     // plan while it still has no ops.
     const rendered = await renderEntry(projection, input, item);
     const entry = rendered ? `${name}${rendered.suffix}` : name;
-    const clash = claimedBy.get(entry);
+    // `guide` and `Guide` are one file on a case-insensitive volume.
+    const clash = claimedBy.get(foldName(entry));
     if (clash !== undefined) {
       throw new Error(
         `Capabilities ${clash} and ${item.id} both resolve to destination ${entry}; ` +
           "give one of them a different overrides.collisions rename",
       );
     }
-    claimedBy.set(entry, item.id);
+    claimedBy.set(foldName(entry), item.id);
     const dest = join(root, entry);
     assertInside(root, dest);
+    kept.add(dest);
     const sourceTree = rendered ? false : (await input.fs.lstat(item.source)).isDirectory();
     const exists = await existsNoFollow(input.fs, dest);
-    // A converted entry is owned by the receipt path it was written to.
+    // A converted entry is owned by the receipt path it was written to, and
+    // only when the receipt gives that path to this package.
     const ownsDest =
-      owned.has(name) || (rendered !== null && input.options?.ownedHashes?.[dest] !== undefined);
+      owned.has(name) || (rendered !== null && ownRecordedHash(input, dest) !== undefined);
     if (!exists) {
       // A destination the receipt records but that is gone was deleted by the
       // user, not never installed: recreating it would undo that deletion.
       const recorded = Object.keys(input.options?.ownedHashes ?? {}).filter(
-        (path) => path === dest || path.startsWith(`${dest}${sep}`),
+        (path) =>
+          (path === dest || path.startsWith(`${dest}${sep}`)) &&
+          (rendered === null || ownRecordedHash(input, path) !== undefined),
       );
       if (recorded.length > 0) {
         throw new Error(
@@ -219,6 +236,10 @@ export async function planProjectedFiles(
           : await ownedPathHash(input.fs, item.source);
         if ((await ownedPathHash(input.fs, dest)) === wanted) {
           notes.push(`skipped identical ${dest} (not claiming ${item.id} on ${input.host})`);
+          // The host still delivers these bytes: their semantic loss is reported.
+          if (rendered?.record) {
+            records.push(rendered.record);
+          }
           continue;
         }
         if (rule?.action === "keep" || rule?.action === "skip") {
@@ -274,19 +295,69 @@ export async function planProjectedFiles(
   if (unresolved.length > 0) {
     throw new CollisionError(unresolved);
   }
+  if (input.kept.items !== undefined && projection.render) {
+    ops.unshift(...(await retiredEntryOps(input, root, kept, notes)));
+  }
   if (repo) {
     await guardTrackedPaths(ops, repo, ownedPathSet(input), input.fs);
   }
   return {
     aliases,
+    // The scope base confines every op (and its inverse) at apply time.
+    base,
     materialize: repoEdits(input, repo, ops, [root], []),
     notes,
     ops,
     owns: { files, root },
     roots: [root],
     ...(records.length > 0 ? { projections: records } : {}),
-    ...(input.mode === "repo-materialize" ? { base } : {}),
   };
+}
+
+/**
+ * Removals for entries this package installed directly in `root` that the
+ * current inventory no longer keeps: only those still holding the installed
+ * hash; an edited one is kept and reported, a missing one needs nothing.
+ */
+async function retiredEntryOps(
+  input: PlanInput,
+  root: string,
+  kept: ReadonlySet<string>,
+  notes: string[],
+): Promise<Op[]> {
+  const ops: Op[] = [];
+  const keptFolded = new Set([...kept].map(foldName));
+  const recorded = Object.keys(input.options?.ownedHashes ?? {})
+    .filter((path) => dirname(path) === root && !keptFolded.has(foldName(path)))
+    .sort();
+  for (const path of recorded) {
+    const installed = ownRecordedHash(input, path);
+    if (installed === undefined || !(await existsNoFollow(input.fs, path))) {
+      continue;
+    }
+    if ((await ownedPathHash(input.fs, path)) !== installed) {
+      notes.push(`kept ${path}: it changed since it was installed`);
+      continue;
+    }
+    ops.push({ expectHash: installed, kind: "remove-owned", path });
+  }
+  return ops;
+}
+
+/**
+ * The hash this package's receipt records for `path`, or undefined when the
+ * receipt does not give `path` to this package.
+ */
+function ownRecordedHash(input: Pick<PlanInput, "kept" | "options">, path: string) {
+  const hash = input.options?.ownedHashes?.[path];
+  return hash !== undefined && input.options?.ownerOf?.[path] === input.kept.pluginId
+    ? hash
+    : undefined;
+}
+
+/** Case- and normalization-insensitive form of a destination name or path. */
+function foldName(name: string): string {
+  return name.normalize("NFC").toLowerCase();
 }
 
 /**
@@ -428,6 +499,36 @@ async function planSharedFile(
 ): Promise<FilePlanParts> {
   const consentKey = markerConfigKey(path, input.kept.pluginId);
   const recorded = input.options?.markerBlocks?.[consentKey];
+  const created = input.options?.createdShared?.includes(consentKey) ?? false;
+  if (items.length === 0) {
+    // A complete inventory without this role retires its block.
+    if (recorded === undefined) {
+      return { notes: [], ops: [], roots: [] };
+    }
+    const repo = input.mode === "repo-materialize" ? (input.options?.repo ?? null) : null;
+    return {
+      base: fileModeBase(input),
+      materialize: repoEdits(
+        input,
+        repo,
+        [],
+        [],
+        [
+          {
+            body: null,
+            expected: recorded,
+            key: input.kept.pluginId,
+            path,
+            ...(created ? { created: true } : {}),
+          },
+        ],
+        true,
+      ),
+      notes: [`retire marker block ${input.kept.pluginId} in ${path}`],
+      ops: [],
+      roots: [],
+    };
+  }
   // A block the receipt already records was consented to; updates replay that.
   if (!input.options?.allowMarkerBlock && recorded === undefined) {
     throw new Error(
@@ -448,15 +549,21 @@ async function planSharedFile(
   const body = parts.map((part) => (part.endsWith("\n") ? part : `${part}\n`)).join("\n");
   const repo = input.mode === "repo-materialize" ? (input.options?.repo ?? null) : null;
   const blocks: MarkerBlockEdit[] = [
-    { body, expected: recorded ?? null, key: input.kept.pluginId, path },
+    {
+      body,
+      expected: recorded ?? null,
+      key: input.kept.pluginId,
+      path,
+      ...(created ? { created: true } : {}),
+    },
   ];
   return {
+    base: fileModeBase(input),
     materialize: repoEdits(input, repo, [], [], blocks, true),
     notes: [`marker block ${input.kept.pluginId} in ${path}`],
     ops: [],
     roots: [],
     ...(records.length > 0 ? { projections: records } : {}),
-    ...(input.mode === "repo-materialize" ? { base: fileModeBase(input) } : {}),
   };
 }
 

@@ -152,6 +152,36 @@ describe("the six disable-model-invocation skills", () => {
     });
   });
 
+  test("a project request on a user-wide CLI route is refused before any op", async () => {
+    await withWorld(async (world) => {
+      const route: [string, Mode, Scope] = ["copilot", "native-plugin", "project"];
+      const adapter = ADAPTERS.forHost(route[0], route[1])!;
+      // Accepting the invocation loss never authorizes the user-wide install.
+      const accept = (["invocation", "scope"] as const).map((field) => ({
+        capability: "lgtm-hq/agents:skill/jira",
+        field,
+      }));
+      let error: unknown;
+      try {
+        await adapter.plan(await input(world, "jira", route, accept));
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(ProjectionRejectedError);
+      expect((error as ProjectionRejectedError).losses.map((loss) => loss.field)).toEqual([
+        "scope",
+      ]);
+      expect((error as Error).message).toContain("lost scope (project → user)");
+      // At user scope the route delivers where asked: only the accepted loss remains.
+      const user = await adapter.plan(
+        await input(world, "jira", ["copilot", "native-plugin", "user"], accept),
+      );
+      expect(user.projections?.map((record) => record.accepted.map((loss) => loss.field))).toEqual([
+        ["invocation"],
+      ]);
+    });
+  });
+
   test("a model-invocable skill is unaffected on every host", async () => {
     await withWorld(async (world) => {
       for (const route of ROUTES) {
@@ -168,7 +198,7 @@ describe("dry-run output", () => {
   test("lists each accepted or narrowed loss", async () => {
     await withWorld(async (world) => {
       const route: [string, Mode, Scope] = ["cursor", "user-explode", "user"];
-      const accept = [{ capability: "jira", field: "invocation" as const }];
+      const accept = [{ capability: "lgtm-hq/agents:skill/jira", field: "invocation" as const }];
       const plan = await ADAPTERS.forHost("cursor", "user-explode")!.plan(
         await input(world, "jira", route, accept),
       );

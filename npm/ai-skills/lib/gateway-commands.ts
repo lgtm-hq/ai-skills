@@ -497,14 +497,19 @@ export async function removeSkills(
           : { deletions: [], root: null, transfer: {} };
       // Role entries (rules, agents, commands) are owned through the receipt,
       // not the lock's skill records.
+      const roleBase = resolve(
+        scope === "project" ? (environment.cwd ?? process.cwd()) : (environment.home ?? homedir()),
+      );
       const roleEntries = ownedRoleEntries(selected, lock.plugins, session.receipt, {
-        base: resolve(
-          scope === "project"
-            ? (environment.cwd ?? process.cwd())
-            : (environment.home ?? homedir()),
-        ),
+        base: roleBase,
         scope: scopeFromState(scope),
       });
+      // At user scope too, every directory from the home down to a role entry
+      // must be real: a symlinked rules directory (or plugin tree) would send
+      // the deletion outside the scope.
+      for (const { path } of roleEntries) {
+        await assertRealDirectories(roleBase, dirname(path), "remove");
+      }
       if (base !== null) {
         for (const path of [
           ...selected.flatMap((pluginId) => installedDestinations(lock.plugins[pluginId]!)),
@@ -558,6 +563,8 @@ export async function removeSkills(
               ...selected.flatMap((pluginId) => installRoots(lock.plugins[pluginId]!)),
               ...new Set(roleEntries.map(({ path }) => dirname(path))),
               ...(store.root ? [store.root] : []),
+              // Shared files the gateway generated may go once empty.
+              ...createdMarkerFiles(selected, session.receipt),
             ],
             ...(base !== null ? { base } : {}),
           },
@@ -810,6 +817,17 @@ async function removeRoleEntries(
 }
 
 /**
+ * Shared files the gateway created for marker blocks the removed plugins own.
+ */
+function createdMarkerFiles(removed: string[], receipt: Receipt | null): string[] {
+  const owners = new Set(removed);
+  return Object.entries(receipt?.configKeys ?? {}).flatMap(([configKey, owned]) => {
+    const block = parseMarkerConfigKey(configKey);
+    return block && owners.has(owned.owner) && owned.created ? [block.path] : [];
+  });
+}
+
+/**
  * Shared files holding marker blocks the removed plugins own.
  */
 function markerFiles(removed: string[], receipt: Receipt | null): string[] {
@@ -824,9 +842,10 @@ function markerFiles(removed: string[], receipt: Receipt | null): string[] {
  * Undo the shared-file edits of removed plugins, journaled with preimages.
  *
  * Each removed plugin's marker blocks come out (hash-checked: an edited
- * block is kept and reported, never removed). The exclude block then keeps
- * only patterns that still name something on disk, and goes away entirely
- * once nothing it lists remains.
+ * block is kept and reported, never removed). A shared file the gateway
+ * created that is left empty is deleted rather than left behind. The exclude
+ * block then keeps only patterns that still name something on disk, and goes
+ * away entirely once nothing it lists remains.
  */
 async function removeSharedEdits(
   removed: string[],
@@ -836,27 +855,46 @@ async function removeSharedEdits(
   warn: (message: string) => void,
 ): Promise<void> {
   const owners = new Set(removed);
+  // Files are read once per file, so several removed blocks in one file
+  // combine into one edit.
+  const created = new Set<string>();
+  const texts = new Map<string, { text: string; hash: string; original: string }>();
   for (const [configKey, owned] of Object.entries(receipt?.configKeys ?? {})) {
     const block = parseMarkerConfigKey(configKey);
     if (!block || !owners.has(owned.owner)) {
       continue;
     }
-    const read = await readShared(nodeReadOnlyFs, block.path, "utf8");
-    if (read === null) {
-      continue;
+    if (owned.created) {
+      created.add(block.path);
+    }
+    let current = texts.get(block.path);
+    if (current === undefined) {
+      const read = await readShared(nodeReadOnlyFs, block.path, "utf8");
+      if (read === null) {
+        continue;
+      }
+      current = { hash: read.hash, original: read.text, text: read.text };
+      texts.set(block.path, current);
     }
     try {
       // Checked against the receipt's hash as well as the block's own marker.
-      const after = removeMarkerBlock(read.text, block.key, block.path, owned.hash);
-      if (after !== read.text) {
-        await ops.writeShared(block.path, encodeAs(after, "utf8"), read.hash, true);
-      }
+      current.text = removeMarkerBlock(current.text, block.key, block.path, owned.hash);
     } catch (error) {
       if (!(error instanceof MarkerBlockTamperedError)) {
         throw error;
       }
       warn(`kept ${block.path}: ${error.message}`);
     }
+  }
+  for (const [path, { hash, original, text }] of texts) {
+    if (text === original) {
+      continue;
+    }
+    if (text === "" && created.has(path)) {
+      await ops.removeFile(path, hash);
+      continue;
+    }
+    await ops.writeShared(path, encodeAs(text, "utf8"), hash, true);
   }
   if (repo) {
     const pruned = await pruneExcludeBlock(repo, nodeReadOnlyFs);
@@ -1313,7 +1351,7 @@ function sourceSha(vendor: string, currentSha: string, vendors: SourceVendor[]):
  */
 function staleSkillDestPath(root: string, relative: string): string | null {
   const parts = relative.split("/");
-  if (parts[0] === ".claude-plugin") {
+  if (parts[0] === ".claude-plugin" || parts[0] === ".cursor-plugin") {
     return null;
   }
   if (parts[0] === "skills" && parts[1]) {

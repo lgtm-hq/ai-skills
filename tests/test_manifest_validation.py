@@ -276,10 +276,32 @@ def test_projection_acceptance_loads_as_typed_record(manifest_repo: Path) -> Non
             "/overrides/projection/0",
             "schema",
         ),
+        # One exact, fully qualified capability ID, as the install plane
+        # matches it: never a bare, package-only, resource or wildcard ID.
+        *(
+            (
+                {"capability": capability, "field": "invocation"},
+                "/overrides/projection/0/capability",
+                "schema",
+            )
+            for capability in (
+                "not a qualified id",
+                "execute",
+                "tools:skill/execute",
+                "local/tools",
+                "local/tools:resource/execute",
+                "local/tools:skill/*",
+                "local/tools:skill/execute\n",
+            )
+        ),
         (
-            {"capability": "not a qualified id", "field": "scope"},
-            "/overrides/projection/0/capability",
-            "invalid-id",
+            {
+                "capability": "local/tools:skill/execute",
+                "field": "invocation",
+                "host": "codex",
+            },
+            "/overrides/projection/0",
+            "schema",
         ),
     ],
 )
@@ -289,7 +311,7 @@ def test_malformed_projection_acceptance_is_rejected(
     location: str,
     code: str,
 ) -> None:
-    """A projection acceptance must name a qualified capability and a known field.
+    """A projection acceptance must name one qualified capability and a known field.
 
     Args:
         manifest_repo: Author root with the positive fixture.
@@ -301,6 +323,19 @@ def test_malformed_projection_acceptance_is_rejected(
     data["overrides"]["projection"] = [entry]
     codes = {(item.code, item.location) for item in validate_document(data)}
     assert_that(codes).contains((code, location))
+
+
+def test_projection_acceptance_extension_keys_are_allowed(manifest_repo: Path) -> None:
+    """An ``x-`` key documents an acceptance without changing what it names."""
+    data = read_document(manifest_repo / "ai-skills.yaml")
+    data["overrides"]["projection"] = [
+        {
+            "capability": "local/tools:skill/execute",
+            "field": "invocation",
+            "x-why": "ok",
+        },
+    ]
+    assert_that(validate_document(data)).is_empty()
 
 
 def test_rename_collision_without_name_is_rejected(manifest_repo: Path) -> None:

@@ -97,8 +97,12 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
       const source = route.stripSourceTag ? stripGitTag(root) : root;
       const plugin = `${input.kept.pluginId}@${ENVELOPE_MARKETPLACE}`;
       // Role entries and skill restrictions are judged before any op exists.
-      const roleEntries = await envelopeRoleOps(input, join(root, input.kept.pluginId));
-      const skillRecords = await gatePlanSkills(input);
+      // The host CLI installs user-wide whatever scope was asked for, so every
+      // projection is judged against the scope it really reaches: a project
+      // request never widens to every project through this route.
+      const effective = { effectiveScope: "user" as const };
+      const roleEntries = await envelopeRoleOps(input, join(root, input.kept.pluginId), effective);
+      const skillRecords = await gatePlanSkills(input, effective);
       return withProjections(
         {
           adapter: id,
@@ -134,7 +138,8 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
             },
           ],
           support: report,
-          notes: [],
+          notes: roleEntries.notes,
+          inventory: input.kept.items === undefined ? ["skill"] : ["skill", ...PROJECTED_ROLES],
         },
         [...roleEntries.records, ...skillRecords],
       );

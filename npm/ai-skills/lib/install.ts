@@ -818,7 +818,10 @@ export async function install(
     /**
      * Kept capabilities of other roles (instruction, specialist, workflow)
      * with local sources, delivered beside the skills through their role
-     * projections. Artifact delivery (#386) supplies these.
+     * projections. Artifact delivery (#386) supplies these. Present (even
+     * empty), it is the package's complete role inventory: every requested
+     * host is planned, so new roles land, unsupported ones are rejected and
+     * dropped ones retire. Omitted, installed role entries are left as is.
      */
     roleItems?: KeptItem[];
     storeRoot?: string;
@@ -978,7 +981,10 @@ export async function install(
             ...(await agentsWithExcludedOutput(existing, scopedOptions.agents, projectRepo)),
           ]
         : [];
-    const agentsToInstall = [...new Set([...current, ...linked])].filter((agent) =>
+    // A role inventory is judged on every requested host: skill freshness
+    // says nothing about whether its roles are delivered, supported or retired.
+    const roleHosts = extras.roleItems === undefined ? [] : scopedOptions.agents;
+    const agentsToInstall = [...new Set([...current, ...linked, ...roleHosts])].filter((agent) =>
       scopedOptions.agents.includes(agent),
     );
     const alreadyPresent = scopedOptions.agents.length - agentsToInstall.length;
@@ -1072,7 +1078,7 @@ export async function install(
       allowMarkerBlock: Boolean(scopedOptions.allowMarkerBlock),
       // Accepted semantic losses come from the repository's committed answers.
       projection: projectRepo?.projection ?? [],
-      ...(extras.roleItems?.length ? { items: extras.roleItems } : {}),
+      ...(extras.roleItems === undefined ? {} : { items: extras.roleItems }),
       publisher: vendor?.id ?? "lgtm-hq",
       receipt,
       repo,
@@ -1109,6 +1115,7 @@ export async function install(
       new Set(lanes.explode),
       ownedByAgent(plans),
       bakedPlugin,
+      roleHostsOf(plans),
     );
     if (Object.keys(entries).length === 0) {
       return { alreadyPresent: 0, installed: 0, repaired: 0 };
@@ -1276,6 +1283,22 @@ async function profileProjectorsFor(
 }
 
 /**
+ * Hosts whose plans deliver or retire role entries: the package keeps a
+ * record there even without skill files, so the receipt keeps the entries'
+ * owner.
+ */
+function roleHostsOf(plans: AdapterPlan[]): Set<string> {
+  return new Set(
+    plans.flatMap((plan) =>
+      plan.role !== "skill" &&
+      (plan.ops.length > 0 || (plan.projections?.length ?? 0) > 0 || plan.notes.length > 0)
+        ? [plan.host]
+        : [],
+    ),
+  );
+}
+
+/**
  * Ownership each lane's plan establishes, keyed by host.
  */
 function ownedByAgent(
@@ -1312,6 +1335,7 @@ function createLockEntries(
   explodeLockAgents: Set<string>,
   owned: Record<string, { root: string; files: Record<string, string> }>,
   bakedPlugin: import("./catalog.ts").BakedPlugin | null = null,
+  roleHosts: ReadonlySet<string> = new Set(),
 ): Record<string, import("./lockfile.ts").PluginLockEntry> {
   lockEnvironment = lockEnvironment ?? {};
   const installedAt = now().toISOString();
@@ -1346,11 +1370,13 @@ function createLockEntries(
       };
       continue;
     }
-    // Explode ownership is exactly what the plan claims (identical dests are not claimed).
+    // Explode ownership is exactly what the plan claims (identical dests are
+    // not claimed). A host that only receives roles still gets a record, so
+    // the receipt keeps the owner of its role entries.
     const claimed = owned[agent]?.files;
-    if (claimed && Object.keys(claimed).length > 0) {
+    if ((claimed && Object.keys(claimed).length > 0) || roleHosts.has(agent)) {
       agents[agent] = {
-        files: claimed,
+        files: claimed ?? {},
         projector,
         root: agentSkillsRoot(scope, agent, lockEnvironment),
       };

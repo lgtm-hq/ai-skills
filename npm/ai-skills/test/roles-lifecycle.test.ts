@@ -287,6 +287,7 @@ describe("role entries in a native Cursor plugin", () => {
       const pluginDir = join(world.home, ".cursor/plugins/local", PLUGIN);
       expect((await readdir(pluginDir)).sort()).toEqual([
         ".claude-plugin",
+        ".cursor-plugin",
         "agents",
         "commands",
         "rules",

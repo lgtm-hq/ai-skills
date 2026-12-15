@@ -6,13 +6,7 @@
  * the source's scope reports the loss instead of silently widening it.
  */
 import type { Activation, Projection, ProjectedFile, Semantics } from "./semantics.ts";
-import {
-  diffSemantics,
-  joinFrontmatter,
-  RawScalar,
-  splitFrontmatter,
-  stringList,
-} from "./semantics.ts";
+import { diffSemantics, joinFrontmatter, splitFrontmatter, stringList } from "./semantics.ts";
 
 /** Source dialects an instruction can be read from (artifact index). */
 export const INSTRUCTION_DIALECTS = ["markdown-instruction", "cursor-rule"] as const;
@@ -89,12 +83,23 @@ export function projectInstruction(
     };
   }
   const { activation } = instruction;
+  const split =
+    activation.kind === "glob" ? activation.globs.find((glob) => glob.includes(",")) : undefined;
+  if (split !== undefined) {
+    // Cursor splits `globs` on commas: `{a,b}` would become two other globs.
+    throw new Error(
+      `glob ${JSON.stringify(split)} contains a comma, which Cursor's comma-separated ` +
+        "globs cannot carry; list each pattern separately",
+    );
+  }
   const description =
     activation.kind === "on-request" ? activation.description : (instruction.description ?? "");
   const content = joinFrontmatter(
     [
       ["description", description === "" ? undefined : description],
-      ["globs", activation.kind === "glob" ? new RawScalar(activation.globs.join(",")) : undefined],
+      // Cursor reads one comma-separated string; it is quoted whenever a
+      // pattern would otherwise parse as a YAML alias, collection or comment.
+      ["globs", activation.kind === "glob" ? activation.globs.join(",") : undefined],
       ["alwaysApply", activation.kind === "always"],
     ],
     instruction.body,

@@ -70,6 +70,17 @@ export interface HostRoles {
   cells: Partial<Record<ProjectedRole, Partial<Record<CellKey, RoleCell>>>>;
   /** State and reason for cells the table does not list. */
   fallback: Pick<RoleCell, "state" | "reason">;
+  /**
+   * Refuse a supported cell when the consumer's environment moves the host
+   * away from the location the evidence measured (for example a configured
+   * host home the gateway does not resolve).
+   *
+   * @throws {Error} Naming the unsupported configuration.
+   */
+  assertEnvironment?(
+    cell: { mode: Mode; scope: Scope },
+    env: { home: string; vars?: Readonly<Record<string, string | undefined>> },
+  ): void;
 }
 
 /**
@@ -196,6 +207,8 @@ export interface RenderTarget {
   owner: string;
   publisher?: string;
   acceptances: readonly ProjectionAcceptance[];
+  /** Scope the route really delivers to, when it differs from `scope`. */
+  effectiveScope?: Scope;
 }
 
 /**
@@ -231,6 +244,7 @@ export function renderCapability(
       owner: target.owner,
       role,
       scope: target.scope,
+      ...(target.effectiveScope === undefined ? {} : { effectiveScope: target.effectiveScope }),
       ...(target.publisher === undefined ? {} : { publisher: target.publisher }),
     },
     projection.lost,

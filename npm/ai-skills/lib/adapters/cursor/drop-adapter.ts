@@ -1,10 +1,12 @@
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 
+import { assertRealDirectories } from "../../journal/journal.ts";
 import { verifyPlanOps } from "../execute.ts";
 import {
   assertSkillSource,
   copyTreeOps,
   jsonBytes,
+  nullIfAbsent,
   ownedPathHash,
   sha256,
   walkTree,
@@ -31,7 +33,7 @@ import {
   assertInsideRoot,
   assertSafePluginId,
   assertSafeSkillName,
-  PLUGIN_MANIFEST,
+  PLUGIN_MANIFESTS,
 } from "./drop.ts";
 import { CURSOR_HOST } from "./host.ts";
 
@@ -74,10 +76,14 @@ function dropSupport(request: SupportRequest): SupportReport {
 /**
  * Cursor local plugin drop: assemble `<plugins>/<id>/` from the kept skills.
  *
- * The plan writes the manifest and every kept skill file, replaces owned
- * files under `skills/` (hash-checked) and never touches untracked files
- * outside `skills/`, matching the staging/`.bak` swap in `installCursorPlugin`.
- * An unowned, non-empty destination refuses the plan.
+ * The plan writes the manifests (`.cursor-plugin/plugin.json`, the envelope
+ * the #563 probe measured, and `.claude-plugin/plugin.json`) and every kept
+ * skill file, replaces owned files under `skills/` (hash-checked) and never
+ * touches untracked files outside `skills/`, matching the staging/`.bak` swap
+ * in `installCursorPlugin`. Role entries (`rules/`, `agents/`, `commands/`)
+ * are replaced or retired only when this package's receipt owns them and they
+ * still hold the installed hash. An unowned, non-empty destination refuses
+ * the plan.
  */
 export const cursorDropAdapter: DestinationAdapter = {
   id: "cursor-drop",
@@ -95,6 +101,13 @@ export const cursorDropAdapter: DestinationAdapter = {
     assertSafePluginId(input.kept.pluginId);
     const pluginsRoot = hostPluginsRoot(input.host, { ...input.env, scope: input.scope })!;
     const pluginDir = join(pluginsRoot, input.kept.pluginId);
+    await assertRealDirectories(
+      input.scope === "project" ? input.env.cwd : input.env.home,
+      pluginDir,
+      "native-plugin",
+      undefined,
+      (path) => input.fs.lstat(path).catch(nullIfAbsent),
+    );
     const existing = await walkTree(input.fs, pluginDir);
     const occupied = existing.some((entry) => entry.kind !== "dir");
     const replace = input.options?.replace ?? input.owned.length > 0;
@@ -119,18 +132,21 @@ export const cursorDropAdapter: DestinationAdapter = {
       name: input.kept.pluginId,
       version: input.kept.version,
     });
-    content.push({ kind: "mkdir", path: join(pluginDir, ".claude-plugin") });
-    content.push({
-      kind: "write-file",
-      path: join(pluginDir, PLUGIN_MANIFEST),
-      content: manifest,
-      hash: sha256(manifest),
-    });
+    for (const relative of PLUGIN_MANIFESTS) {
+      content.push({ kind: "mkdir", path: dirname(join(pluginDir, relative)) });
+      content.push({
+        kind: "write-file",
+        path: join(pluginDir, relative),
+        content: manifest,
+        hash: sha256(manifest),
+      });
+    }
     content.push(...roleEntries.ops);
     const overwritten = new Set(
       content.flatMap((op) => (op.kind === "write-file" ? [op.path] : [])),
     );
-    const removals: Op[] = await staleRoleEntryOps(input.fs, pluginDir, existing, overwritten);
+    const stale = await staleRoleEntryOps(input, pluginDir, existing, roleEntries.written);
+    const removals: Op[] = [...stale.ops];
     for (const entry of existing) {
       if (entry.kind === "dir" || !entry.relative.startsWith("skills/")) {
         continue;
@@ -155,10 +171,15 @@ export const cursorDropAdapter: DestinationAdapter = {
         pluginId: input.kept.pluginId,
         recovery: "reversible",
         roots: [pluginDir],
+        // Every directory from the home (or project) down to each entry must be
+        // real, so a symlinked plugin tree cannot redirect writes outside it.
+        base: input.scope === "project" ? input.env.cwd : input.env.home,
         ops: [...removals, ...content],
         support,
-        notes: [],
+        notes: [...roleEntries.notes, ...stale.notes],
         owns: { files: ownedFiles(pluginDir, content), root: pluginDir },
+        // Without an inventory the installed role entries and their records stay.
+        inventory: input.kept.items === undefined ? ["skill"] : ["skill", ...PROJECTED_ROLES],
         ...(Object.keys(roleEntries.aliases).length > 0 ? { aliases: roleEntries.aliases } : {}),
       },
       [...roleEntries.records, ...skillRecords],

@@ -6,12 +6,12 @@
  * Host knowledge stays in `lib/adapters/<host>/roles.ts`; this module only
  * looks tables up by host ID.
  */
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { CLAUDE_CODE_ROLES } from "./claude-code/roles.ts";
 import { CODEX_ROLES } from "./codex/roles.ts";
 import { CURSOR_ROLES } from "./cursor/roles.ts";
-import { ownedPathHash, sha256 } from "./fs.ts";
+import { existsNoFollow, ownedPathHash, sha256 } from "./fs.ts";
 import { assertInsideRoot, assertSafeSkillName } from "./shared/skill-explode.ts";
 import type {
   AdapterPlan,
@@ -21,12 +21,13 @@ import type {
   Op,
   PlanInput,
   ProjectionRecord,
-  ReadOnlyFs,
   Scope,
   SupportReport,
   SupportRequest,
 } from "./types.ts";
+import { CollisionError } from "../modes/files.ts";
 import type { RoleProjection } from "../modes/files.ts";
+import { markerConfigKey } from "../modes/marker-block.ts";
 import { aliasKey } from "../modes/plan.ts";
 import type { HostRoles, ProjectedRole } from "../roles/cells.ts";
 import {
@@ -151,27 +152,77 @@ export const ROLE_FILE_PROJECTIONS: readonly RoleProjection[] = PROJECTED_ROLES.
 export const ENVELOPE_ROLE_DIRS = ["agents", "commands", "rules"] as const;
 
 /**
+ * Refuse a cell whose host configuration moves it off the measured location.
+ *
+ * @throws {Error} From the host table's `assertEnvironment`.
+ */
+export function assertRoleEnvironment(
+  input: Pick<PlanInput, "env" | "host" | "mode" | "scope">,
+): void {
+  hostRoles(input.host).assertEnvironment?.(
+    { mode: input.mode, scope: input.scope },
+    { home: input.env.home, ...(input.env.vars ? { vars: input.env.vars } : {}) },
+  );
+}
+
+/**
+ * The hash this package's receipt records for `path`, or undefined when the
+ * receipt does not give `path` to this package.
+ */
+export function ownRecordedHash(
+  input: Pick<PlanInput, "kept" | "options">,
+  path: string,
+): string | undefined {
+  const hash = input.options?.ownedHashes?.[path];
+  return hash !== undefined && input.options?.ownerOf?.[path] === input.kept.pluginId
+    ? hash
+    : undefined;
+}
+
+/** Case- and normalization-insensitive form of a destination path. */
+export function foldPath(path: string): string {
+  return path.normalize("NFC").toLowerCase();
+}
+
+/**
  * Ops that place a native plugin's role entries under `pluginDir`, with
  * their projection records.
  *
  * Every role present in the kept set must have a supported native cell on
- * the host; anything else rejects the plan before an op exists.
+ * the host; anything else rejects the plan before an op exists. An existing
+ * entry is replaced only when this package's receipt owns it and it still
+ * has the installed hash; identical unowned content is left unclaimed (its
+ * record is kept), and anything else is refused.
  *
  * @throws {UnsupportedCellError} For a kept role with no supported cell.
  * @throws {ProjectionRejectedError} For an unaccepted widening loss.
+ * @throws {CollisionError} For an entry that exists and is not this package's.
  */
 export async function envelopeRoleOps(
   input: PlanInput,
   pluginDir: string,
-): Promise<{ ops: Op[]; records: ProjectionRecord[]; aliases: Record<string, string> }> {
+  options: { effectiveScope?: Scope } = {},
+): Promise<{
+  ops: Op[];
+  records: ProjectionRecord[];
+  aliases: Record<string, string>;
+  notes: string[];
+  written: Set<string>;
+}> {
   const roles = hostRoles(input.host);
   const ops: Op[] = [];
   const records: ProjectionRecord[] = [];
   const aliases: Record<string, string> = {};
+  const notes: string[] = [];
+  const written = new Set<string>();
   const claimed = new Map<string, string>();
+  const unowned: string[] = [];
   const items = [...(input.kept.items ?? [])].sort((left, right) =>
     left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
   );
+  if (items.length > 0) {
+    assertRoleEnvironment(input);
+  }
   for (const item of items) {
     if (!isProjectedRole(item.role)) {
       throw new Error(`${item.id}: role ${item.role} has no native projection`);
@@ -181,61 +232,101 @@ export async function envelopeRoleOps(
       throw new Error(`${item.id}: a native envelope has no shared file for ${item.role}`);
     }
     assertSafeSkillName(item.name);
+    // A symlinked source could pull content from anywhere; the file modes
+    // refuse it the same way.
+    const info = await input.fs.lstat(item.source);
+    if (!info.isFile()) {
+      throw new Error(
+        `${item.id}: a converted entry needs one regular source file (${item.source})`,
+      );
+    }
     const rendered = renderCapability(item, await input.fs.readFile(item.source), {
       acceptances: input.options?.projection ?? [],
       mode: input.mode,
       owner: input.kept.pluginId,
       roles,
       scope: input.scope,
+      ...(options.effectiveScope === undefined ? {} : { effectiveScope: options.effectiveScope }),
       ...(input.kept.publisher === undefined ? {} : { publisher: input.kept.publisher }),
     });
     const dir = join(pluginDir, target.dir);
     const dest = join(dir, `${item.name}${rendered.suffix}`);
     assertInsideRoot(dir, dest);
-    const clash = claimed.get(dest);
+    const clash = claimed.get(foldPath(dest));
     if (clash !== undefined) {
       throw new Error(`Capabilities ${clash} and ${item.id} both resolve to ${dest}`);
     }
-    claimed.set(dest, item.id);
-    ops.push(
-      { kind: "mkdir", path: dir },
-      {
-        content: rendered.content,
-        hash: sha256(rendered.content),
-        kind: "write-file",
-        mode: 0o644,
-        path: dest,
-      },
-    );
+    claimed.set(foldPath(dest), item.id);
     records.push(rendered.record);
     aliases[aliasKey(input.kept.pluginId, input.host, item.role, item.id)] = item.name;
+    const hash = sha256(rendered.content);
+    if (await existsNoFollow(input.fs, dest)) {
+      const current = await ownedPathHash(input.fs, dest);
+      const recorded = ownRecordedHash(input, dest);
+      if (recorded === undefined) {
+        if (current === hash) {
+          notes.push(`skipped identical ${dest} (not claiming ${item.id} on ${input.host})`);
+          continue;
+        }
+        unowned.push(dest);
+        continue;
+      }
+      if (current !== recorded) {
+        throw new Error(`Refusing to replace ${dest}: it changed since it was installed`);
+      }
+    }
+    written.add(dest);
+    ops.push(
+      { kind: "mkdir", path: dir },
+      { content: rendered.content, hash, kind: "write-file", mode: 0o644, path: dest },
+    );
   }
-  return { aliases, ops, records };
+  if (unowned.length > 0) {
+    throw new CollisionError(unowned);
+  }
+  return { aliases, notes, ops, records, written };
 }
 
 /**
- * Removals for files a previous render left under the envelope's role
- * directories that this render no longer writes (hash-checked).
+ * Removals for entries this package installed under the envelope's role
+ * directories that its complete inventory no longer writes.
+ *
+ * Only an entry the receipt records as this package's, still holding the
+ * hash it installed, is removed; an edited one is kept and reported, and
+ * anything the receipt does not give this package (a personal file) is
+ * never touched. Without an inventory (`kept.items` omitted) nothing retires.
  */
 export async function staleRoleEntryOps(
-  fs: ReadOnlyFs,
+  input: PlanInput,
   pluginDir: string,
   existing: ReadonlyArray<{ relative: string; kind: string }>,
   written: ReadonlySet<string>,
-): Promise<Op[]> {
-  const removals: Op[] = [];
+): Promise<{ ops: Op[]; notes: string[] }> {
+  const ops: Op[] = [];
+  const notes: string[] = [];
+  if (input.kept.items === undefined) {
+    return { notes, ops };
+  }
   for (const entry of existing) {
     const top = entry.relative.split("/")[0]!;
     if (entry.kind === "dir" || !(ENVELOPE_ROLE_DIRS as readonly string[]).includes(top)) {
       continue;
     }
     const path = join(pluginDir, entry.relative);
-    if (entry.kind === "file" && written.has(path)) {
+    if (written.has(path)) {
       continue;
     }
-    removals.push({ expectHash: await ownedPathHash(fs, path), kind: "remove-owned", path });
+    const recorded = ownRecordedHash(input, path);
+    if (recorded === undefined) {
+      continue;
+    }
+    if ((await ownedPathHash(input.fs, path)) !== recorded) {
+      notes.push(`kept ${path}: it changed since it was installed`);
+      continue;
+    }
+    ops.push({ expectHash: recorded, kind: "remove-owned", path });
   }
-  return removals;
+  return { notes, ops };
 }
 
 /**
@@ -243,15 +334,61 @@ export async function staleRoleEntryOps(
  *
  * @throws {ProjectionRejectedError} For an unaccepted widening loss.
  */
-export function gatePlanSkills(input: PlanInput): Promise<ProjectionRecord[]> {
+export function gatePlanSkills(
+  input: PlanInput,
+  options: { effectiveScope?: Scope } = {},
+): Promise<ProjectionRecord[]> {
   return gateSkills(input.fs, input.kept.skills, {
     acceptances: input.options?.projection ?? [],
     mode: input.mode,
     owner: input.kept.pluginId,
     roles: hostRoles(input.host),
     scope: input.scope,
+    ...(options.effectiveScope === undefined ? {} : { effectiveScope: options.effectiveScope }),
     ...(input.kept.publisher === undefined ? {} : { publisher: input.kept.publisher }),
   });
+}
+
+/**
+ * Projected roles one package has recorded entries for on a host in a file
+ * mode: receipt paths it owns in that role's directory, or a marker block it
+ * owns in that role's shared file. A later plan with a complete inventory
+ * retires them when they are no longer kept.
+ */
+export function recordedFileRoles(
+  host: HostId,
+  mode: Mode,
+  base: string,
+  owner: string,
+  receipt: {
+    paths?: Record<string, { owner: string }>;
+    configKeys?: Record<string, { owner: string }>;
+  } | null,
+): ProjectedRole[] {
+  const scope = fileModeScope(mode);
+  const found: ProjectedRole[] = [];
+  for (const role of PROJECTED_ROLES) {
+    const cell = roleCell(hostRoles(host), role, mode, scope);
+    if (cell.state !== "supported" || !cell.target) {
+      continue;
+    }
+    if (cell.target.kind === "directory") {
+      const dir = join(base, cell.target.dir);
+      if (
+        Object.entries(receipt?.paths ?? {}).some(
+          ([path, owned]) => owned.owner === owner && dirname(path) === dir,
+        )
+      ) {
+        found.push(role);
+      }
+      continue;
+    }
+    const key = markerConfigKey(join(base, cell.target.file), owner);
+    if (receipt?.configKeys?.[key]?.owner === owner) {
+      found.push(role);
+    }
+  }
+  return found;
 }
 
 /**

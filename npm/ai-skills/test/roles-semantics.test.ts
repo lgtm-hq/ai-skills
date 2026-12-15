@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { SEMANTIC_FIELDS } from "../lib/adapters/types.ts";
 import { PACKAGE_ROOT } from "../lib/paths.ts";
 import { parseInstruction, projectInstruction } from "../lib/roles/instruction.ts";
 import {
@@ -119,22 +120,67 @@ describe("strict gate", () => {
     }
   });
 
-  test("an accepted widening loss is recorded as partial with the field", () => {
-    for (const capability of ["lgtm-hq/ai-skills:workflow/sweep-prs", "sweep-prs"]) {
-      const record = gateProjection(SUBJECT, widening, [{ capability, field: "invocation" }]);
-      expect(record).toEqual({
-        accepted: widening,
-        capability: "lgtm-hq/ai-skills:workflow/sweep-prs",
-        host: "cursor",
-        id: "sweep-prs",
-        mode: "user-explode",
-        narrowed: [],
-        owner: "ai-skills",
-        role: "workflow",
-        scope: "user",
-        state: "partial",
-      });
+  test("only the exact fully qualified capability ID accepts a loss", () => {
+    // Bare, package-relative and package-only IDs are not consent.
+    for (const capability of [
+      "sweep-prs",
+      "ai-skills:workflow/sweep-prs",
+      "lgtm-hq/ai-skills",
+      "lgtm-hq/ai-skills:resource/sweep-prs",
+      "LGTM-HQ/ai-skills:workflow/sweep-prs",
+    ]) {
+      expect(() =>
+        gateProjection(SUBJECT, widening, [{ capability, field: "invocation" }]),
+      ).toThrow(ProjectionRejectedError);
     }
+    // Without a known publisher no acceptance can name the capability.
+    const { publisher: _publisher, ...unpublished } = SUBJECT;
+    expect(() =>
+      gateProjection(unpublished, widening, [
+        { capability: "lgtm-hq/ai-skills:workflow/sweep-prs", field: "invocation" },
+        { capability: "ai-skills:workflow/sweep-prs", field: "invocation" },
+      ]),
+    ).toThrow(ProjectionRejectedError);
+  });
+
+  test("an accepted widening loss is recorded as partial with the field", () => {
+    const record = gateProjection(SUBJECT, widening, [
+      { capability: "lgtm-hq/ai-skills:workflow/sweep-prs", field: "invocation" },
+    ]);
+    expect(record).toEqual({
+      accepted: widening,
+      capability: "lgtm-hq/ai-skills:workflow/sweep-prs",
+      host: "cursor",
+      id: "sweep-prs",
+      mode: "user-explode",
+      narrowed: [],
+      owner: "ai-skills",
+      role: "workflow",
+      scope: "user",
+      state: "partial",
+    });
+  });
+
+  test("a project request delivered user-wide is refused whatever is accepted", () => {
+    const project = { ...SUBJECT, effectiveScope: "user" as const, scope: "project" as const };
+    const every = SEMANTIC_FIELDS.map((field) => ({
+      capability: "lgtm-hq/ai-skills:workflow/sweep-prs",
+      field,
+    }));
+    let error: unknown;
+    try {
+      gateProjection(project, widening, every);
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(ProjectionRejectedError);
+    expect((error as ProjectionRejectedError).losses).toEqual([
+      { effect: "widening", field: "scope", from: "project", to: "user" },
+    ]);
+    expect((error as Error).message).toContain("install it at user scope explicitly (--global)");
+    // The same route at user scope delivers where asked: no scope loss.
+    const user = { ...SUBJECT, effectiveScope: "user" as const, scope: "user" as const };
+    expect(gateProjection(user, []).state).toBe("supported");
   });
 
   test("narrowing passes without an acceptance and reports partial; no loss is supported", () => {
@@ -174,13 +220,54 @@ describe("role parsing and projection", () => {
     ).toThrow("alwaysApply must be true or false");
   });
 
+  test("glob values round-trip as valid YAML whatever they start with", () => {
+    for (const globs of [["*.ts"], ["**/*.ts"], ["[ab].md"], ["{src}/**"], ["#x", "a: b"]]) {
+      const source = `---\npaths: ${JSON.stringify(globs)}\n---\nBody\n`;
+      const rule = projectInstruction(
+        parseInstruction(source, "markdown-instruction", "x"),
+        "cursor-rule",
+      );
+      const { data } = splitFrontmatter(rule.output.content, "rule");
+      expect(data.globs).toBe(globs.join(","));
+      expect(parseInstruction(rule.output.content, "cursor-rule", "x").activation).toEqual({
+        globs,
+        kind: "glob",
+      });
+    }
+  });
+
+  test("a glob with a comma is refused rather than split into other globs", () => {
+    const source = '---\npaths: ["{src,test}/**"]\n---\nBody\n';
+    expect(() =>
+      projectInstruction(parseInstruction(source, "markdown-instruction", "x"), "cursor-rule"),
+    ).toThrow("contains a comma");
+  });
+
+  test("CR and CRLF line endings never hide a scope or a restriction", () => {
+    for (const newline of ["\r", "\r\n"]) {
+      const text = ["---", "paths: [src/**]", "---", "Body", ""].join(newline);
+      expect(parseInstruction(text, "markdown-instruction", "x").activation).toEqual({
+        globs: ["src/**"],
+        kind: "glob",
+      });
+      const skill = ["---", "name: x", "disable-model-invocation: true", "---", "Body"].join(
+        newline,
+      );
+      expect(skillInvocation(skill)).toBe("user-only");
+      // Not strict YAML either: the line scan normalizes the same way.
+      expect(
+        skillInvocation(["---", "a: [", "disable-model-invocation: true", "---", ""].join(newline)),
+      ).toBe("user-only");
+    }
+  });
+
   test("a Cursor rule keeps activation; AGENTS.md widens anything not always-on", async () => {
     const glob = parseInstruction(await fixture("glob-scoped.md"), "markdown-instruction", "x");
     const rule = projectInstruction(glob, "cursor-rule");
     expect(rule.lost).toEqual([]);
     expect(rule.output.suffix).toBe(".mdc");
     expect(rule.output.content).toBe(
-      "---\nglobs: src/**/*.ts,test/**/*.ts\nalwaysApply: false\n---\n# TypeScript rules\n\nUse strict mode.\n",
+      '---\nglobs: "src/**/*.ts,test/**/*.ts"\nalwaysApply: false\n---\n# TypeScript rules\n\nUse strict mode.\n',
     );
     expect(projectInstruction(glob, "agents-md").lost[0]).toMatchObject({
       effect: "widening",

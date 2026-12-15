@@ -11,7 +11,6 @@
  */
 import { parse } from "yaml";
 
-import { collisionTargets } from "../modes/plan.ts";
 import type {
   CellState,
   HostId,
@@ -66,24 +65,33 @@ export interface Frontmatter {
   present: boolean;
 }
 
-const FENCE = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+const FENCE = /^---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/;
 
 /**
- * Split Markdown into its YAML frontmatter and body.
+ * Text with CRLF and lone CR line endings turned into LF, as the engine's
+ * frontmatter reader treats them, so no line ending hides a field.
+ */
+export function normalizeNewlines(text: string): string {
+  return text.replace(/\r\n?/g, "\n");
+}
+
+/**
+ * Split Markdown into its YAML frontmatter and body (line endings normalized).
  *
  * @throws {Error} When the frontmatter is not a string-keyed mapping.
  */
 export function splitFrontmatter(text: string, label: string): Frontmatter {
-  const match = FENCE.exec(text);
+  const normalized = normalizeNewlines(text);
+  const match = FENCE.exec(normalized);
   if (!match) {
-    return { body: text, data: {}, present: false };
+    return { body: normalized, data: {}, present: false };
   }
   const parsed = parse(match[1]!, { uniqueKeys: true }) as unknown;
   if (parsed !== null && (typeof parsed !== "object" || Array.isArray(parsed))) {
     throw new Error(`${label}: frontmatter must be a mapping`);
   }
   return {
-    body: text.slice(match[0].length),
+    body: normalized.slice(match[0].length),
     data: (parsed ?? {}) as Record<string, unknown>,
     present: true,
   };
@@ -100,30 +108,17 @@ export function joinFrontmatter(entries: Array<[string, unknown]>, body: string)
   return `---\n${lines.join("\n")}\n---\n${body.startsWith("\n") ? body.slice(1) : body}`;
 }
 
-/**
- * A scalar written verbatim. Cursor reads `globs` as an unquoted,
- * comma-separated list (`globs: src/**,*.ts`).
- */
-export class RawScalar {
-  readonly value: string;
-
-  constructor(value: string) {
-    if (/[\n\r]/.test(value)) {
-      throw new Error(`Scalar ${JSON.stringify(value)} cannot span lines`);
-    }
-    this.value = value;
-  }
-}
-
 /** Plain YAML scalars that need no quoting and read back as the same string. */
 const PLAIN = /^[A-Za-z0-9][A-Za-z0-9 ,.()'/_+-]*$/;
 
+/**
+ * One frontmatter value as YAML. Strings that would not read back as the
+ * same string (a leading `*` alias, `[`/`{` collections, `#` comments, a
+ * `: ` mapping) are written as quoted scalars.
+ */
 function yamlScalar(value: unknown): string {
   if (typeof value === "boolean") {
     return String(value);
-  }
-  if (value instanceof RawScalar) {
-    return value.value;
   }
   const text = String(value);
   if (PLAIN.test(text) && !/^(?:true|false|null|yes|no|on|off|~)$/i.test(text)) {
@@ -260,8 +255,22 @@ export interface GateSubject {
   id: string;
   host: HostId;
   mode: Mode;
+  /** Scope the consumer requested. */
   scope: Scope;
+  /**
+   * Scope the route really delivers to, when it differs from `scope` (a host
+   * CLI that installs user-wide even for a project request).
+   */
+  effectiveScope?: Scope;
 }
+
+/**
+ * Exact qualified capability IDs an `overrides.projection` entry may name:
+ * `<publisher>/<package>:<role>/<id>`, the same grammar the engine's
+ * `parse_id` accepts minus package-only and resource IDs.
+ */
+export const ACCEPTANCE_CAPABILITY =
+  /^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*:(?:skill|instruction|specialist|workflow|lifecycle|integration)\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
  * Qualified capability ID: `<publisher>/<package>:<role>/<id>`, or
@@ -280,11 +289,21 @@ export class ProjectionRejectedError extends Error {
 
   constructor(subject: GateSubject, losses: SemanticLoss[], alternatives: string[]) {
     const capability = qualifiedId(subject);
-    const fields = [...new Set(losses.map((loss) => loss.field))];
+    // A repository's answers never widen delivery beyond that repository.
+    const fields = [
+      ...new Set(losses.filter((loss) => loss.field !== "scope").map((loss) => loss.field)),
+    ];
     const options = [
       ...alternatives,
-      `accept the loss with an overrides.projection entry (capability: ${capability}, ` +
-        `field: ${fields.join(" | ")}) in the repository's ai-skills.yaml`,
+      ...(fields.length > 0 && subject.publisher !== undefined
+        ? [
+            `accept the loss with an overrides.projection entry (capability: ${capability}, ` +
+              `field: ${fields.join(" | ")}) in the repository's ai-skills.yaml`,
+          ]
+        : []),
+      ...(losses.some((loss) => loss.field === "scope")
+        ? ["install it at user scope explicitly (--global), where the route really delivers"]
+        : []),
       "exclude the capability",
     ];
     super(
@@ -335,11 +354,32 @@ export class UnsupportedCellError extends Error {
 }
 
 /**
+ * The scope loss of a route that delivers somewhere other than requested,
+ * or null when it delivers where asked.
+ */
+export function scopeLoss(subject: Pick<GateSubject, "effectiveScope" | "scope">) {
+  const effective = subject.effectiveScope ?? subject.scope;
+  if (effective === subject.scope) {
+    return null;
+  }
+  return {
+    effect: effective === "user" ? "widening" : "narrowing",
+    field: "scope",
+    from: subject.scope,
+    to: effective,
+  } satisfies SemanticLoss;
+}
+
+/**
  * Judge one projection's losses.
  *
  * Projection is strict by default: every widening loss needs an
- * `overrides.projection` entry naming this capability and that field.
- * Narrowing losses pass and are reported.
+ * `overrides.projection` entry naming exactly this fully qualified
+ * capability and that field; an entry for one field never covers another.
+ * The requested and effective scope are always compared: a project request
+ * delivered user-wide is refused outright, because a repository's answers
+ * cannot consent for every other project. Narrowing losses pass and are
+ * reported.
  *
  * @returns The receipt record for the projection.
  * @throws {ProjectionRejectedError} For any unaccepted widening loss.
@@ -350,18 +390,16 @@ export function gateProjection(
   acceptances: readonly ProjectionAcceptance[] = [],
   alternatives: string[] = [],
 ): ProjectionRecord {
+  const scope = scopeLoss(subject);
+  const all =
+    scope === null ? [...lost] : [...lost.filter((loss) => loss.field !== "scope"), scope];
+  // Without a publisher there is no fully qualified ID to accept.
+  const capability = subject.publisher === undefined ? null : qualifiedId(subject);
   const accepts = (field: SemanticField) =>
-    acceptances.some(
-      (entry) =>
-        entry.field === field &&
-        collisionTargets(entry.capability, {
-          id: subject.id,
-          owner: subject.owner,
-          role: subject.role,
-          ...(subject.publisher === undefined ? {} : { publisher: subject.publisher }),
-        }),
-    );
-  const widening = lost.filter((loss) => loss.effect === "widening");
+    field !== "scope" &&
+    capability !== null &&
+    acceptances.some((entry) => entry.field === field && entry.capability === capability);
+  const widening = all.filter((loss) => loss.effect === "widening");
   const refused = widening.filter((loss) => !accepts(loss.field));
   if (refused.length > 0) {
     throw new ProjectionRejectedError(subject, refused, alternatives);
@@ -372,11 +410,11 @@ export function gateProjection(
     host: subject.host,
     id: subject.id,
     mode: subject.mode,
-    narrowed: lost.filter((loss) => loss.effect === "narrowing"),
+    narrowed: all.filter((loss) => loss.effect === "narrowing"),
     owner: subject.owner,
     role: subject.role,
     scope: subject.scope,
-    state: lost.length > 0 ? "partial" : "supported",
+    state: all.length > 0 ? "partial" : "supported",
   };
 }
 

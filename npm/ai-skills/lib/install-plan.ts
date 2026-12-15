@@ -1,8 +1,9 @@
-import { resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { readDoctorCache } from "./doctor.ts";
 import { ADAPTERS, adapterFor, assertBuiltinPlan } from "./adapters/index.ts";
 import { nodeReadOnlyFs, sha256 } from "./adapters/fs.ts";
+import { ENVELOPE_ROLE_DIRS, recordedFileRoles } from "./adapters/roles.ts";
 import { destUsesCopyMaterialization } from "./adapters/shared/skill-explode.ts";
 import type {
   AdapterId,
@@ -63,6 +64,8 @@ export interface InstallComposition {
   /**
    * Kept capabilities of the projected roles, with local sources. File lanes
    * plan one extra plan per role; native lanes place them in the envelope.
+   * Omitted, the role inventory is unavailable and installed role entries
+   * (and their records) are left as they are; an empty list retires them.
    */
   items?: KeptItem[];
   /** Accepted semantic losses (`overrides.projection`). */
@@ -90,9 +93,16 @@ function receiptOptions(composition: InstallComposition): PlanInput["options"] {
           ownedHashes: Object.fromEntries(
             Object.entries(receipt.paths).map(([path, owned]) => [path, owned.hash]),
           ),
+          // Converted role entries are replaced or retired only by their owner.
+          ownerOf: Object.fromEntries(
+            Object.entries(receipt.paths).map(([path, owned]) => [path, owned.owner]),
+          ),
         }
       : {}),
     markerBlocks,
+    createdShared: Object.entries(receipt?.configKeys ?? {}).flatMap(([key, owned]) =>
+      key.startsWith(MARKER_KEY_PREFIX) && owned.created ? [key] : [],
+    ),
     ...(composition.projection?.length ? { projection: composition.projection } : {}),
     // With a receipt, store ownership is the receipt's owned paths only: a
     // host link to a store directory does not make it ours (an identical
@@ -150,8 +160,10 @@ export async function composeInstallPlans(
       plannedStores.add(store);
     }
     plans.push(plan);
-    // Other roles land through their projections, one plan per role.
-    for (const role of keptRoles(composition)) {
+    // Other roles land through their projections, one plan per role: every
+    // kept role, and with a complete inventory every role this package has
+    // entries for, so dropped capabilities retire.
+    for (const role of laneRoles(composition, agent)) {
       plans.push(await planLane(composition, agent, PROJECTOR_EXPLODE, fs, {}, role));
     }
   }
@@ -162,12 +174,63 @@ export async function composeInstallPlans(
       }),
     );
   }
+  assertDistinctRoleDestinations(plans);
   // One exclude edit and one edit per shared file for the whole transaction;
   // a caller composing several plugins into one transaction finalizes once.
   if (options.finalize !== false) {
     await finalizeRepoPlans(plans, fs);
   }
   return plans;
+}
+
+/**
+ * Whether `path` is a role entry of a native plan: directly inside a role
+ * directory of the plugin tree (`<plugin>/rules/x.mdc`), not a skill file.
+ */
+function isEnvelopeRoleEntry(plan: AdapterPlan, path: string): boolean {
+  if (plan.mode !== "native-plugin" || plan.roots.length === 0) {
+    return false;
+  }
+  const dir = dirname(path);
+  const pluginDirs = [plan.roots[0]!, join(plan.roots[0]!, plan.pluginId)].map((root) =>
+    resolve(root),
+  );
+  return (
+    (ENVELOPE_ROLE_DIRS as readonly string[]).includes(basename(dir)) &&
+    pluginDirs.includes(resolve(dirname(dir)))
+  );
+}
+
+/**
+ * Refuse two role entries of one transaction that land on the same file,
+ * including names that differ only in case or Unicode normalization (one
+ * file on a case-insensitive volume), before any op applies.
+ *
+ * @throws {Error} Naming both writers of the shared destination.
+ */
+export function assertDistinctRoleDestinations(plans: readonly AdapterPlan[]): void {
+  const writers = new Map<string, string>();
+  for (const plan of plans) {
+    for (const op of plan.ops) {
+      if (op.kind !== "write-file" || op.shared) {
+        continue;
+      }
+      // Skill lanes may relink one shared store; role entries never share.
+      if (plan.role === "skill" && !isEnvelopeRoleEntry(plan, op.path)) {
+        continue;
+      }
+      const key = op.path.normalize("NFC").toLowerCase();
+      const writer = `${plan.pluginId} on ${plan.host} (${op.path})`;
+      const earlier = writers.get(key);
+      if (earlier !== undefined && earlier !== writer) {
+        throw new Error(
+          `Destination collision: ${earlier} and ${writer} write the same file. ` +
+            "Nothing was written.",
+        );
+      }
+      writers.set(key, writer);
+    }
+  }
 }
 
 /**
@@ -184,11 +247,14 @@ export function receiptDelivery(
   const aliases = { ...receipt?.aliases };
   const configKeys = { ...receipt?.configKeys };
   const projections = { ...receipt?.projections };
-  // A plan replaces every record its package had on its host: a loss that
-  // no longer occurs is no longer recorded.
+  // A plan replaces the records of the roles whose complete inventory it
+  // judged for its package and host: a loss that no longer occurs is no
+  // longer recorded. Roles it did not judge (an update without a role
+  // inventory) keep their records, since their entries stay installed.
   for (const plan of plans) {
+    const judged = new Set<string>(plan.inventory ?? [plan.role]);
     for (const [key, record] of Object.entries(projections)) {
-      if (record.owner === plan.pluginId && record.host === plan.host) {
+      if (record.owner === plan.pluginId && record.host === plan.host && judged.has(record.role)) {
         delete projections[key];
       }
     }
@@ -207,7 +273,12 @@ export function receiptDelivery(
       if (block.body === null) {
         delete configKeys[key];
       } else {
-        configKeys[key] = { hash: blockHash(markerBody(block.body)), owner: plan.pluginId };
+        const created = Boolean(block.created) || Boolean(configKeys[key]?.created);
+        configKeys[key] = {
+          hash: blockHash(markerBody(block.body)),
+          owner: plan.pluginId,
+          ...(created ? { created: true as const } : {}),
+        };
       }
     }
   }
@@ -372,9 +443,25 @@ function displayPath(path: string, env: { cwd: string; home: string }): string {
   return path;
 }
 
-/** Roles other than skill present in the composition, sorted. */
-function keptRoles(composition: InstallComposition): Role[] {
-  return [...new Set((composition.items ?? []).map((item) => item.role))].sort();
+/**
+ * Roles one explode lane plans besides skills, sorted: every kept role, and
+ * with a complete inventory every role the package has receipt entries for
+ * on that host.
+ */
+function laneRoles(composition: InstallComposition, agent: string): Role[] {
+  if (composition.items === undefined) {
+    return [];
+  }
+  const mode = fileModeFor(scopeFromState(composition.scope));
+  const base = mode === "repo-materialize" ? composition.env.cwd : composition.env.home;
+  const recorded = recordedFileRoles(
+    agent,
+    mode,
+    resolve(base),
+    composition.pluginId,
+    composition.receipt ?? null,
+  );
+  return [...new Set([...composition.items.map((item) => item.role), ...recorded])].sort();
 }
 
 async function planLane(
@@ -412,7 +499,7 @@ async function planLane(
 function keptSet(composition: InstallComposition, sources: Record<string, string>): KeptSet {
   return {
     description: composition.description,
-    ...(composition.items?.length ? { items: composition.items } : {}),
+    ...(composition.items === undefined ? {} : { items: composition.items }),
     pluginId: composition.pluginId,
     ...(composition.publisher === undefined ? {} : { publisher: composition.publisher }),
     skills: composition.skills.map((name) => {
