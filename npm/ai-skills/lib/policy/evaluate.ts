@@ -57,6 +57,13 @@ export function requireTransport(policy: Policy, transport: string): void {
   }
 }
 
+/** The legacy catalog has no signed package tar to authenticate. */
+export function requireUnsignedCatalogAllowed(policy: Policy): void {
+  if (policy.attestation.required) {
+    throw new Error("policy requires an attestation; missing bundle in legacy catalog");
+  }
+}
+
 /** The legacy catalog has only skill packages. Full lineage is engine-owned. */
 export function checkCatalogPackage(policy: Policy, repo: string): void {
   if (policy.strict) {

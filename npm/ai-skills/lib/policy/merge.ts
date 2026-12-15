@@ -1,6 +1,6 @@
 import { sha256 } from "../adapters/fs.ts";
 import type { Mode, Role } from "../adapters/types.ts";
-import type { PolicyDocument, Transport } from "./schema.ts";
+import type { AttestationRule, PolicyDocument, Transport } from "./schema.ts";
 
 export interface PolicySource {
   path: string;
@@ -17,6 +17,7 @@ export interface Policy {
   vendorAllows: string[][];
   vendorDenies: string[];
   strict: boolean;
+  attestation: { required: boolean; rules: AttestationRule[] };
   fingerprint: string | null;
 }
 
@@ -33,6 +34,7 @@ export function mergePolicy(inputs: PolicySource[]): Policy {
     vendorAllows: [],
     vendorDenies: [],
     strict: false,
+    attestation: { required: false, rules: [] },
     fingerprint: null,
   };
   let output: string | undefined;
@@ -63,6 +65,12 @@ export function mergePolicy(inputs: PolicySource[]): Policy {
     // Manifest provenance.mode controls build-time copy diagnostics. Only
     // provenance.strict requires embedded lineage from a legacy install.
     policy.strict ||= doc.provenance?.strict === true;
+    if (doc.attestation) {
+      const { required, identities, trustedRoot } = doc.attestation;
+      policy.attestation.required ||= required === true;
+      // Preserve conjunctive lists, including empty lists and overlapping SAN globs.
+      if (identities || trustedRoot) policy.attestation.rules.push({ identities, trustedRoot });
+    }
     output = doc.repoMaterialize ?? output;
   }
   policy.vendorDenies = [...new Set(policy.vendorDenies)].sort();
@@ -78,6 +86,21 @@ export function mergePolicy(inputs: PolicySource[]): Policy {
           allow: policy.vendorAllows.map((list) => JSON.stringify(list)).sort(),
           deny: policy.vendorDenies,
           strict: policy.strict,
+          attestation: {
+            required: policy.attestation.required,
+            rules: policy.attestation.rules
+              .map(({ identities, trustedRoot }) =>
+                JSON.stringify({
+                  trustedRoot,
+                  identities: identities
+                    ?.map(({ origin, issuer, san, trustedRoot }) =>
+                      JSON.stringify([origin, issuer, san, trustedRoot]),
+                    )
+                    .sort(),
+                }),
+              )
+              .sort(),
+          },
           output,
         }),
       );

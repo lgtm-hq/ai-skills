@@ -16,7 +16,9 @@ from pathlib import Path
 from typing import Any
 
 from ai_skills_engine.install.artifact_index import artifact_name, embedded_index
+from ai_skills_engine.install.attestation import verify_attestation
 from ai_skills_engine.install.errors import InstallError
+from ai_skills_engine.install.policy import Policy
 from ai_skills_engine.install.profile import DIGEST
 from ai_skills_engine.install.strict_json import load_object
 from ai_skills_engine.lockmodel.lock import LOCK_VERSION
@@ -60,12 +62,14 @@ class VerifiedPackage:
         digest: Verified ``sha256:`` digest of the uncompressed tar.
         source: Where the pin came from.
         index: Schema-valid index embedded in the verified tar.
+        attestation: Verified provenance or an absent optional bundle.
     """
 
     id: str
     digest: str
     source: PinSource
     index: Mapping[str, Any]
+    attestation: str
 
 
 def read_lock_pins(path: Path) -> dict[str, str]:
@@ -208,13 +212,14 @@ def choose_pin(*, directory: Path, package: str, pins: Pins) -> tuple[str, PinSo
 
 
 def verify_packages(
-    *, directory: Path, packages: Sequence[str], pins: Pins
+    *, directory: Path, packages: Sequence[str], pins: Pins, policy: Policy
 ) -> tuple[VerifiedPackage, ...]:
     """Hash every selected tar, compare it with its pin, then read its index.
 
     Args:
         directory: Artifact directory.
         packages: Selected package IDs.
+        policy: Effective consumer restrictions.
         pins: Candidate pins.
 
     Returns:
@@ -236,12 +241,16 @@ def verify_packages(
                 f"{package}: digest mismatch: {source} pin {expected}, "
                 f"artifact {actual}"
             )
+        index = embedded_index(data, package=package)
         verified.append(
             VerifiedPackage(
                 id=package,
                 digest=actual,
                 source=source,
-                index=embedded_index(data, package=package),
+                index=index,
+                attestation=verify_attestation(
+                    path=path, digest=actual, index=index, policy=policy
+                ),
             )
         )
     return tuple(verified)

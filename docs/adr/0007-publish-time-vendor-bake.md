@@ -145,9 +145,10 @@ re-verify digests; cache writes use a temporary file, fsync and rename, so
 concurrent CI jobs are safe. The compatibility vendor bake reads pinned trees
 through the same cache.
 
-`scripts/validate.sh` runs `lock --check --inputs-only`. CI's lock gate and
-`publish-npm.yml` run `lock --fetch`, `lock --check` and `build`; publishing
-fails closed if any `artifactDigest` differs. The release version hook
+`scripts/validate.sh` and npm publishing run `lock --check --inputs-only`.
+CI's lock gate runs `lock --fetch`, `lock --check` and `build`. Only
+`release-artifact.yml` builds release tars. Its frozen build rejects any
+`artifactDigest` mismatch before attestation. The release version hook
 regenerates the lock for the new builder identity with `ai-skills-engine lock`.
 `ai-skills-engine bake artifacts` remains an explicit-input development writer
 that never reads or writes the lock.

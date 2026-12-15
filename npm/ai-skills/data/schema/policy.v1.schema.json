@@ -11,6 +11,7 @@
     "roles": { "$ref": "#/$defs/roles" },
     "vendors": { "$ref": "#/$defs/vendors" },
     "transports": { "$ref": "#/$defs/transports" },
+    "attestation": { "$ref": "#/$defs/attestation" },
     "provenance": {
       "type": "object",
       "required": ["strict"],
@@ -19,6 +20,32 @@
     }
   },
   "$defs": {
+    "trustedRoot": {
+      "type": "string",
+      "pattern": "^(?:/|[A-Za-z]:[\\\\/])[^\\u0000]+$"
+    },
+    "attestation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "required": { "type": "boolean" },
+        "trustedRoot": { "$ref": "#/$defs/trustedRoot" },
+        "identities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["origin", "issuer", "san"],
+            "additionalProperties": false,
+            "properties": {
+              "origin": { "type": "string", "pattern": "^[^\\s*]+/[^\\s*]+$" },
+              "issuer": { "type": "string", "pattern": "^https://[^\\s*]+$" },
+              "san": { "type": "string", "pattern": "^https://[^\\s*]+\\*?$" },
+              "trustedRoot": { "$ref": "#/$defs/trustedRoot" }
+            }
+          }
+        }
+      }
+    },
     "hosts": {
       "type": "object",
       "propertyNames": { "enum": ["claude-code", "codex", "copilot", "cursor"] },

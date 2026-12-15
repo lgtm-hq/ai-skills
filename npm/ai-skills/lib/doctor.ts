@@ -30,6 +30,7 @@ import { resolveScope } from "./options.ts";
 
 import type { PolicyMarkers } from "./adapters/types.ts";
 import { candidateModes, detectPolicyMarkers, requireMode } from "./policy/evaluate.ts";
+import { artifactReceiptLines, defaultProfilePath } from "./profile.ts";
 import { loadPolicy } from "./policy/load.ts";
 import type { PolicyInputs } from "./policy/load.ts";
 import type { Policy } from "./policy/merge.ts";
@@ -256,6 +257,17 @@ export async function runDoctor(
     yes: options.yes,
   };
   const policy = await loadPolicy({ ...environment, ...dependencies.policyInputs });
+  const profile =
+    dependencies.policyInputs?.profilePath ??
+    defaultProfilePath(dependencies.policyInputs?.env ?? process.env, environment.home);
+  try {
+    for (const line of await artifactReceiptLines(profile)) log(line);
+  } catch (error) {
+    if (options.repair || options.migrate) throw error;
+    log(
+      `artifacts\tattestation=unknown\t${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   if (options.repair) {
     // Finish or undo any transaction a crash left behind before judging state.
     const recovered = await recoverState(

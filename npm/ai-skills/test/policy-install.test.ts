@@ -263,3 +263,10 @@ test("doctor reports an invalid marker without losing other hosts", async () => 
   expect(lines.join("\n")).toContain("host\tcodex\tcapability=");
   await expect(deliver()).rejects.toThrow("AI_SKILLS_CURSOR_ALLOW_LOCAL_PLUGIN_IMPORTS");
 });
+
+test("required provenance stops unsigned catalog delivery before any write", async () => {
+  await writeFile(systemPath, api + "attestation: {required: true}\n");
+  await expect(deliver()).rejects.toThrow("missing bundle");
+  expect(await readdir(home)).toEqual([]);
+  expect(await readdir(cwd)).toEqual([]);
+});

@@ -176,3 +176,70 @@ def test_profile_role_filter_survives_write_and_update(
             {"capabilities": [], "resources": []}
         )
         assert_that(load_profile(path).policy).is_equal_to(original)
+
+
+def test_attestation_rules_intersect_and_round_trip(tmp_path: Path) -> None:
+    """A later empty identity list denies all and cannot clear required."""
+    system = tmp_path / "system"
+    identity = {
+        "origin": X_ORIGIN,
+        "issuer": "https://token.actions.githubusercontent.com",
+        "san": "https://github.com/fixture/x/.github/workflows/build.yml@refs/tags/v*",
+        "trustedRoot": "/etc/ai-skills/private.json",
+    }
+    source = {"required": True, "identities": [identity]}
+    system.write_text(API + yaml.safe_dump({"attestation": source}))
+    repo = tmp_path / "ai-skills.yaml"
+    repo.write_text(
+        "apiVersion: ai-skills.dev/v1\npublisher: {id: test}\n"
+        "policy:\n  attestation: {required: false, identities: []}\n"
+    )
+    policy = load_policy(
+        system=system,
+        env={},
+        repo_root=tmp_path,
+        profile_path=tmp_path / "profile",
+        profile=None,
+    )
+    assert_that(policy.attestation_required).is_true()
+    assert_that(policy.attestation_rules).is_equal_to(
+        [{"identities": [identity]}, {"identities": []}]
+    )
+    assert_that(encode(load_manifest(repo))["policy"]["attestation"]).is_equal_to(
+        {"required": False, "identities": []}
+    )
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "required: 'false'",
+        "required: true, extra: true",
+        "identities: [{origin: x}]",
+        "trustedRoot: relative.json",
+        (
+            "identities: [{origin: github.com/x/y, issuer: https://issuer, "
+            "san: https://example/v*, extra: bad}]"
+        ),
+    ],
+)
+def test_invalid_attestation_policy_before_read(
+    consumer: Path, capsys: pytest.CaptureFixture[str], rule: str
+) -> None:
+    """Do not silently discard unknown attestation or identity fields."""
+    Path("ai-skills.yaml").write_text(f"policy:\n  attestation: {{{rule}}}\n")
+    status, _, error = run(capsys, "install", "--artifacts", "never-open")
+    assert_that(status).is_equal_to(1)
+    assert_that(error).contains("invalid policy").does_not_contain("never-open")
+    assert_that(profile_path(consumer).exists()).is_false()
+
+
+def test_required_attestation_precedes_writes(
+    golden: Path, consumer: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A missing mandatory bundle blocks profile and receipt creation."""
+    Path("ai-skills.yaml").write_text("policy: {attestation: {required: true}}")
+    status, _, error = run(capsys, "install", "--artifacts", str(golden))
+    assert_that(status).is_equal_to(1)
+    assert_that(error).contains("missing bundle", "fixture--tools.tar.sigstore.json")
+    assert_that(list(consumer.iterdir())).is_empty()

@@ -17,6 +17,7 @@ def release_workflows() -> dict[str, Any]:
         for name in (
             "release-version-pr",
             "release-auto-tag",
+            "release-artifact",
             "release-manifest",
             "release-sbom",
             "publish-npm",
@@ -85,7 +86,9 @@ def test_release_tagging_stays_enabled(release_workflows: dict[str, Any]) -> Non
     assert_that(job["with"]["egress-policy"]).is_equal_to("block")
 
 
-@pytest.mark.parametrize("name", ["release-manifest", "release-sbom", "publish-npm"])
+@pytest.mark.parametrize(
+    "name", ["release-artifact", "release-manifest", "release-sbom", "publish-npm"]
+)
 def test_published_release_consumers_stay_enabled(
     release_workflows: dict[str, Any],
     name: str,
