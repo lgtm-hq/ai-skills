@@ -134,6 +134,16 @@ const forbidSkillsCli = async () => {
 };
 
 describe("gateway maintenance commands", () => {
+  test("remove suggests the owning bundle only for individual skill names", async () => {
+    await withProject(null, async (project) => {
+      const remove = (name: string) =>
+        removeSkills({ ...options, skills: [name] }, { lockEnvironment: project.env });
+      await expect(remove("commit")).rejects.toThrow("sk remove --bundle git-pr");
+      await expect(remove("raycast")).rejects.toThrow("not managed");
+      await expectUncommitted(project);
+    });
+  });
+
   test("updates surviving lock entries through the explode lane", async () => {
     await withProject(lock, async (project) => {
       const result = await updateSkills(options, {

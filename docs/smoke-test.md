@@ -10,18 +10,18 @@ Use a throwaway plugin (`review` is small) and an explicit scope.
 
 1. `sk doctor -y --global -a claude-code` — capability should be `native` when
    `claude plugin` responds.
-2. `sk install -y --global -a claude-code --skill review`
+2. `sk install -y --global -a claude-code --bundle review`
 3. In Claude Code, invoke a skill from the `review` plugin (for example lint).
-4. `sk remove -y --global -a claude-code --skill review`
+4. `sk remove -y --global -a claude-code --bundle review`
 5. Confirm the plugin is gone from `claude plugin list` / the host UI.
 
 ## Cursor
 
 1. `sk doctor -y --global -a cursor` — capability should be `native` when
    `~/.cursor/plugins/local/` exists.
-2. From a catalog checkout: `sk install -y --global -a cursor --skill review`
+2. From a catalog checkout: `sk install -y --global -a cursor --bundle review`
 3. Confirm `~/.cursor/plugins/local/review` exists and the skill fires in Cursor.
-4. `sk remove -y --global -a cursor --skill review`
+4. `sk remove -y --global -a cursor --bundle review`
 5. Confirm the local plugin directory is gone.
 
 Published npm / `bunx` installs have no catalog checkout. Cursor then stays
@@ -31,9 +31,9 @@ on explode (`~/.cursor/skills`) unless you run from this repository.
 
 1. `sk doctor -y --global -a copilot` — capability should be `native` when
    `copilot plugin` responds.
-2. `sk install -y --global -a copilot --skill review`
+2. `sk install -y --global -a copilot --bundle review`
 3. Invoke a review skill in Copilot.
-4. `sk remove -y --global -a copilot --skill review`
+4. `sk remove -y --global -a copilot --bundle review`
 5. Confirm the plugin is gone from `copilot plugin list`.
 
 ## Repair and migrate

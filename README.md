@@ -22,12 +22,14 @@ content stays first-party only.
 
 ## Install
 
-The unit of install is a **plugin**. A plugin is a named group of skills (and,
-later, other components). Contents stay visible; native hosts install the
-plugin as a whole. The gateway (`sk`) installs plugins atomically — the
-TUI is a plugin checklist, `--skill` / `--bundle` name a plugin, and
-`--vendor` installs every baked slice for that vendor. Native projectors are the
-default for Cursor, Claude Code, and GitHub Copilot when the doctor cache
+The gateway (`sk`) installs whole **skill bundles**. Each bundle is a
+plugin with a name and a list of skills. Run `sk` to choose from the
+available bundles or use `--bundle <id>` to select one by ID.
+`--skill <id>` is an alias for `--bundle <id>`. The `--vendor` flag
+installs every baked bundle from that vendor.
+
+Native projectors are the default for Cursor, Claude Code, and GitHub
+Copilot when the doctor cache
 (`~/.ai-skills/doctor.json`) says native — install probes and writes that
 cache on a miss. Ambiguous Claude Code / Copilot probes ask once; `-y`
 fails closed without writing the cache (`--mode user-explode` still
@@ -95,11 +97,16 @@ bunx --package=@lgtm-hq/ai-skills@0.33.0 sk install -y --scope user \
 > `--unmanaged` to hand the install to the upstream skills CLI instead, which
 > writes no gateway lock.
 
-Unattended installs need an explicit scope and agent. `--bundle` and
-`--skill` take a plugin id from the table below (`git-pr`, `review`,
-`standards`, …) or a baked vendor plugin id (`document-skills`,
-`hookify`, …). `--vendor <id>` installs every baked slice for that
-vendor.
+Run `sk --help` for the command list, `sk install --help` for install
+options and `sk --version` for the installed gateway version.
+Unattended managed installs need an explicit scope and agent.
+Use `--bundle <id>` with a first-party ID from the table below
+(`git-pr`, `review`, `standards`) or a baked vendor ID (`document-skills`,
+`hookify`). Use `--vendor <id>` for all bundles from a vendor.
+
+For example, `sk install --bundle git-pr` includes the `commit` skill.
+To install just that skill, run `npx skills add lgtm-hq/ai-skills --skill commit`.
+This install is unmanaged and updated separately from `sk update`.
 
 Every install has a delivery mode and a scope (`--mode`, `--scope`):
 

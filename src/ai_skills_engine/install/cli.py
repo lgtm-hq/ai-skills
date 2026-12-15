@@ -41,8 +41,23 @@ def _parser(command: Command) -> argparse.ArgumentParser:
     parser.add_argument("--frozen", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--skill", action="append", default=[])
-    parser.add_argument("--bundle")
+    selectors = parser.add_mutually_exclusive_group()
+    selectors.add_argument(
+        "--bundle",
+        dest="bundles",
+        metavar="ID",
+        action="append",
+        default=[],
+        help="Select a whole skill bundle by ID or publisher/package. "
+        "Repeat --bundle for multiple bundles.",
+    )
+    selectors.add_argument(
+        "--skill",
+        dest="bundles",
+        metavar="ID",
+        action="append",
+        help="Alias for --bundle.",
+    )
     parser.add_argument("--vendor")
     parser.add_argument("-a", "--agent", action="append", default=[])
     parser.add_argument("-g", "--global", dest="global_scope", action="store_true")
@@ -91,8 +106,7 @@ def _request(command: Command, args: argparse.Namespace) -> Request:
         denies=tuple(parse_origin(item) for item in getattr(args, "deny_origin", [])),
         digests=tuple(args.digest),
         frozen=args.frozen,
-        skills=tuple(args.skill),
-        bundle=args.bundle,
+        skills=tuple(args.bundles),
         vendor=args.vendor,
     )
 

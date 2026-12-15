@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { singleSkillNote } from "./help.ts";
 import { CHECKOUT_ROOT, DATA_ROOT } from "./paths.ts";
 
 const PLUGIN_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -18,8 +19,38 @@ async function readCatalog<T>(fileName: string): Promise<T> {
  */
 export function loadBundles(): Promise<{
   groups: Record<string, { name: string; description: string; skills: string[] }>;
+  ungrouped: string[];
 }> {
   return readCatalog("bundles.json");
+}
+
+/** Explain a mistaken individual skill ID without guessing for unknown names. */
+export function unknownBundleMessage(
+  id: string,
+  bundles: Awaited<ReturnType<typeof loadBundles>>,
+  command: "install" | "remove" | "update" = "install",
+): string {
+  const unknown =
+    command === "install"
+      ? `Unknown bundle: ${id}`
+      : `Bundle is not managed by this gateway lockfile: ${id}`;
+  if (Object.hasOwn(bundles.groups, id)) {
+    return unknown;
+  }
+  const owner = Object.keys(bundles.groups).find((key) => bundles.groups[key]!.skills.includes(id));
+  if (command !== "install") {
+    return owner
+      ? `"${id}" is an individual skill in bundle "${owner}". Use sk ${command} --bundle ${owner} to ${command} the whole bundle.`
+      : unknown;
+  }
+  if (owner) {
+    return [
+      unknown,
+      `"${id}" is an individual skill in bundle "${owner}". Use --bundle ${owner} for a managed install.`,
+      singleSkillNote(id),
+    ].join("\n");
+  }
+  return bundles.ungrouped?.includes(id) ? `${unknown}\n${singleSkillNote(id)}` : unknown;
 }
 
 /** One vendor record from the baked registry. */
@@ -66,7 +97,10 @@ export function retiredPluginMessage(
   vendorId?: string,
 ): string | null {
   for (const vendor of vendors) {
-    const reason = vendor.retired?.[pluginId];
+    const reason =
+      vendor.retired && Object.hasOwn(vendor.retired, pluginId)
+        ? vendor.retired[pluginId]
+        : undefined;
     if (reason !== undefined && (vendorId === undefined || vendor.id === vendorId)) {
       return `Plugin ${pluginId} (vendor ${vendor.id}) is retired: ${reason}`;
     }

@@ -9,6 +9,7 @@ import {
   loadVendorIndex,
   loadVendors,
   retiredPluginMessage,
+  unknownBundleMessage,
 } from "./catalog.ts";
 import type { VendorRecord } from "./catalog.ts";
 import {
@@ -145,7 +146,7 @@ export async function updateSkills(
         session.view,
         dependencies.isInstalled,
       );
-      const selected = selectPlugins(prunedLock.plugins, options.skills);
+      const selected = await selectPlugins(prunedLock.plugins, options.skills, "update");
       const { vendors } = await loadVendors();
       const updated = [];
       // Plugins named on the command line fail loudly; when updating everything,
@@ -377,7 +378,7 @@ export async function removeSkills(
     },
     async (session) => {
       const lock = session.view;
-      const selected = Object.keys(selectPlugins(lock.plugins, options.skills));
+      const selected = Object.keys(await selectPlugins(lock.plugins, options.skills, "remove"));
       if (selected.length === 0) {
         return [];
       }
@@ -820,21 +821,19 @@ async function pluginNeedsRefresh(
  *
  * @throws {Error} When a requested plugin is not lock-managed.
  */
-function selectPlugins(
+async function selectPlugins(
   plugins: Record<string, import("./lockfile.ts").PluginLockEntry>,
   names: string[],
-): Record<string, import("./lockfile.ts").PluginLockEntry> {
+  command: "remove" | "update",
+): Promise<Record<string, import("./lockfile.ts").PluginLockEntry>> {
   if (names.length === 0) {
     return plugins;
   }
-  return Object.fromEntries(
-    names.map((name) => {
-      if (!plugins[name]) {
-        throw new Error(`Plugin is not managed by this gateway lockfile: ${name}`);
-      }
-      return [name, plugins[name]];
-    }),
-  );
+  const missing = names.find((name) => !Object.hasOwn(plugins, name));
+  if (missing !== undefined) {
+    throw new Error(unknownBundleMessage(missing, await loadBundles(), command));
+  }
+  return Object.fromEntries(names.map((name) => [name, plugins[name]!]));
 }
 
 /** Registry fields the update path reads for a vendor. */
