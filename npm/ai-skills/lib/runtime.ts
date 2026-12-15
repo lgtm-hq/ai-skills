@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { constants } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -48,7 +49,23 @@ export function resolvePackagedRuntime({
 
 /** Forward the process contract without interpreting Python command semantics. */
 export async function runPackagedRuntime(runtime: PackagedRuntime, argv: string[]): Promise<void> {
-  const child = spawn(runtime.interpreter, [runtime.entryPoint, ...argv], { stdio: "inherit" });
+  // The engine selects packages and pins. Supply only the local crypto helper,
+  // never an environment verdict or a command discovered through PATH.
+  const extension = import.meta.url.endsWith(".ts") ? "ts" : "js";
+  const child = spawn(runtime.interpreter, [runtime.entryPoint, ...argv], {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      // Even runtime caches must stay untouched on a rejected install.
+      PYTHONDONTWRITEBYTECODE: "1",
+      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+      NODE_DISABLE_COMPILE_CACHE: "1",
+      _AI_SKILLS_JS_RUNTIME: process.execPath,
+      _AI_SKILLS_VERIFIER: fileURLToPath(
+        new URL(`./verify-artifact.${extension}`, import.meta.url),
+      ),
+    },
+  });
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   const handlers = signals.map((signal) => {
     const forward = () => {

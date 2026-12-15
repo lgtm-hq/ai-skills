@@ -231,7 +231,7 @@ def plan(request: Request) -> Plan:
         frozen=request.frozen,
     )
     verified = verify_packages(
-        directory=request.artifacts, packages=packages, pins=pins
+        directory=request.artifacts, packages=packages, pins=pins, policy=policy
     )
     _check_roots(verified, catalog)
     rules = [DenyRule(origin=item, source="profile") for item in profile.deny]
@@ -243,6 +243,13 @@ def plan(request: Request) -> Plan:
         policy=policy,
     )
     following = Profile(
+        receipts={
+            **profile.receipts,
+            **{
+                item.id: {"digest": item.digest, "attestation": item.attestation}
+                for item in verified
+            },
+        },
         artifacts={**profile.artifacts, **{item.id: item.digest for item in verified}},
         exclude=tuple(sorted(set(profile.exclude) | set(request.excludes))),
         deny=tuple(sorted(set(profile.deny) | set(request.denies))),
@@ -251,6 +258,7 @@ def plan(request: Request) -> Plan:
     )
     current = Profile(
         artifacts=dict(profile.artifacts),
+        receipts=profile.receipts,
         exclude=tuple(sorted(set(profile.exclude))),
         deny=tuple(sorted(set(profile.deny))),
         modes=dict(profile.modes),

@@ -98,6 +98,10 @@ def test_install_persists_excludes_denies_and_pins(
         {
             "apiVersion": "ai-skills.dev/selection/v1",
             "artifacts": {item["id"]: item["digest"] for item in report["packages"]},
+            "receipts": {
+                item["id"]: {"digest": item["digest"], "attestation": "none"}
+                for item in report["packages"]
+            },
             "exclude": [{"capability": "z/tools:skill/own"}],
             "deny": [{"origin": VENDOR_Q}],
             "modes": {},

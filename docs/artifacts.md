@@ -196,8 +196,9 @@ through the same cache.
   It replaces `dist/artifacts/` only when every rebuilt digest equals the lock.
   Network access during `build` is a bug.
 
-CI's lock gate and `publish-npm.yml` run `lock --fetch`, `lock --check` and
-`build`, so publishing fails closed if any `artifactDigest` differs. The engine
+CI's lock gate runs `lock --fetch`, `lock --check` and `build`. The release
+job runs the input check and one frozen build, which compares every rebuilt
+`artifactDigest` with the committed lock before attestation. The engine
 never reads or writes the v1 gateway install state (`ai-skills-lock.json` or
 `~/.ai-skills/lock.json`); machine-local install receipts are a separate file.
 
@@ -270,6 +271,43 @@ bundled engine it refuses them and never falls back to TypeScript.
 the golden artifact. pytest checks the builder and the install entry point
 against it, and `bun test` checks that the launcher reproduces the engine's
 output and exit status.
+
+### Offline attestation
+
+Keep the Sigstore sidecar next to each tar as `<package>.tar.sigstore.json`.
+The engine checks each selected tar's bytes and takes its publishing origin
+from the final lineage hop of its root package. The offline Sigstore helper
+authenticates the certificate, issuer, workflow SAN, source repository and
+signed SLSA subject against those bytes and the named checksum sidecar.
+A re-export needs its own publisher identity, even when its package ID still
+names the upstream publisher.
+
+```yaml
+apiVersion: ai-skills.dev/policy/v1
+attestation:
+  required: true
+  identities:
+    - origin: github.com/lgtm-hq/ai-skills
+      issuer: https://token.actions.githubusercontent.com
+      san: 'https://github.com/lgtm-hq/ai-skills/.github/workflows/release-artifact.yml@refs/tags/v*'
+```
+
+Any source can require provenance. Every supplied identity list must match.
+An empty list permits no signer. The SAN accepts an exact value or a trailing
+`*`. With no identity list the default signer is the release workflow above.
+Set `trustedRoot` on an identity or its enclosing `attestation` block to an
+absolute path to a trusted Sigstore root JSON file or the JSONL output of
+`gh attestation trusted-root`. Provision it separately from the artifact.
+Private GitHub roots use signed timestamps in place of public logs.
+An unreadable or stale root fails verification. Refresh the installed
+snapshot by upgrading the gateway or provision an updated policy root.
+
+A missing optional sidecar records `attestation: none`. A valid one records
+`verified`. An invalid sidecar always stops install or update before writes.
+The profile's `receipts` mapping commits each package's digest and attestation
+with its pin in one atomic rename. `sk doctor` reports the last recorded state,
+or `unknown` for pre-attestation pins. Receipts never authorize a later install.
+The legacy unsigned catalog cannot satisfy required provenance.
 
 ### Organization policy
 

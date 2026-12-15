@@ -5,7 +5,7 @@ import { resolvePackagedRuntime, runPackagedRuntime } from "../lib/runtime.ts";
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const runtime = resolvePackagedRuntime();
-  if (runtime) {
+  if (runtime && argv[0] !== "doctor") {
     await runPackagedRuntime(runtime, argv);
     return;
   }

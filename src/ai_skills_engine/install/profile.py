@@ -37,7 +37,9 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # keeps the two in step so both readers accept the same profiles.
 PROFILE_HOSTS = frozenset({"claude-code", "codex", "copilot", "cursor"})
 MODES = frozenset(get_args(Mode.__value__))
-_KEYS = frozenset({"apiVersion", "artifacts", "exclude", "deny", "modes", "policy"})
+_KEYS = frozenset(
+    {"apiVersion", "artifacts", "exclude", "deny", "modes", "policy", "receipts"}
+)
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,7 @@ class Profile:
     """Typed consumer profile.
 
     Attributes:
+        receipts: Digest-bound attestation state, committed atomically with pins.
         artifacts: Pinned digest per qualified package ID.
         exclude: Persisted capability and package excludes.
         deny: Persisted origin denies.
@@ -57,6 +60,7 @@ class Profile:
     deny: tuple[str, ...] = ()
     modes: Mapping[str, Mode] = field(default_factory=dict)
     policy: Document | None = None
+    receipts: Mapping[str, dict[str, str]] = field(default_factory=dict)
 
 
 def default_path(*, env: Mapping[str, str], home: Path) -> Path:
@@ -147,6 +151,22 @@ def _artifacts(value: object) -> dict[str, str]:
     return dict(value)
 
 
+def _receipts(value: object, pins: Mapping[str, str]) -> dict[str, dict[str, str]]:
+    """Reject detached or malformed records without using them as trust inputs."""
+    if not isinstance(value, dict):
+        raise InstallError("profile receipts must be a mapping")
+    for package, record in value.items():
+        if (
+            package not in pins
+            or not isinstance(record, dict)
+            or set(record) != {"digest", "attestation"}
+            or record["digest"] != pins[package]
+            or record["attestation"] not in ("verified", "none")
+        ):
+            raise InstallError(f"invalid artifact receipt for {package}")
+    return value
+
+
 def _modes(value: object) -> dict[str, Mode]:
     """Parse ``modes``: a delivery mode per host ID.
 
@@ -216,8 +236,10 @@ def parse_profile(text: str, *, source: str) -> Profile:
     if document.get("apiVersion") != PROFILE_API_VERSION:
         raise InstallError(f"{source}: apiVersion must be {PROFILE_API_VERSION}")
     try:
+        artifacts = _artifacts(_present(document, "artifacts", {}))
         return Profile(
-            artifacts=_artifacts(_present(document, "artifacts", {})),
+            artifacts=artifacts,
+            receipts=_receipts(document.get("receipts", {}), artifacts),
             exclude=_excludes(_present(document, "exclude", [])),
             deny=_denies(_present(document, "deny", [])),
             policy=(
@@ -270,6 +292,8 @@ def dump_profile(profile: Profile) -> bytes:
         "deny": [{"origin": origin} for origin in sorted(set(profile.deny))],
         "modes": dict(sorted(profile.modes.items())),
     }
+    if profile.receipts:
+        document["receipts"] = dict(sorted(profile.receipts.items()))
     if profile.policy is not None:
         document["policy"] = profile.policy
     return yaml.safe_dump(document, sort_keys=False).encode("utf-8")

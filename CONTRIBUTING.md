@@ -860,6 +860,33 @@ attaches it to the GitHub Release. The manifest is generated **at release time
 only** — it is not committed, so skill edits do not churn a checked-in file. CI
 (`scripts/validate.sh`) verifies the generator is deterministic.
 
+### Release artifact verification
+
+`release-artifact.yml` builds the locked packages once and attests all tars
+in one GitHub Actions run. Manual recovery requires selecting the release
+tag as both the workflow ref and the tag input. The uploader refuses to
+overwrite assets. Mirror `index.json` and each package's `.tar`, `.tar.sha256`
+and `.tar.sigstore.json` unchanged. The bundle contains all package subjects.
+
+After downloading a release, replace `<package>` with the filename stem
+(for example `lgtm-hq--analysis`) and check the provenance with GitHub CLI.
+
+```sh
+gh attestation verify <package>.tar -R lgtm-hq/ai-skills
+```
+
+The [install policy](docs/artifacts.md#offline-attestation) verifies the same
+provenance offline. The npm release job runs
+`bash scripts/ci/release_artifact.sh refresh-root` before building the launcher.
+Run that command and commit the updated public snapshot when rotating trust
+material. It uses GitHub CLI's TUF verification and fails on refresh errors.
+
+The launcher invokes the verifier with its own local runtime. For a standalone
+Python payload, compile the same verifier beside the bundled interpreter
+(`verify-artifact.exe` on Windows). From `npm/ai-skills` on the target platform,
+run `bun build --compile lib/verify-artifact.ts --outfile <bin>/verify-artifact`.
+A signed artifact fails closed if the helper is missing.
+
 ## Publishing `@lgtm-hq/ai-skills` (npm)
 
 The gateway package lives in `npm/ai-skills/` (version `0.0.0-dev` on `main`).

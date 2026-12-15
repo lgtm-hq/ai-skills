@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -209,3 +210,123 @@ describe("artifact install delegation", () => {
     );
   });
 });
+
+test("signed install, optional update, receipts and doctor use the selected package", async () => {
+  const artifacts = join(engine.root, "signed");
+  const fixtures = join(PACKAGE_ROOT, "test/fixtures/attestation");
+  const policy = join(engine.root, "signers.yaml");
+  const home = join(engine.root, "signed-home");
+  const env = { ...engine.env, HOME: home, AI_SKILLS_POLICY: policy };
+  const command = [process.execPath, join(PACKAGE_ROOT, "bin/skill.ts")];
+  const install = [...command, "install", "--artifacts", artifacts, "--json"];
+  const file = "fixture--tools.tar.sigstore.json";
+  await cp(GOLDEN, artifacts, { recursive: true });
+  const rules = {
+    apiVersion: "ai-skills.dev/policy/v1",
+    attestation: {
+      required: true,
+      trustedRoot: join(fixtures, "private-root.json"),
+      identities: [
+        {
+          origin: "github.com/fixture/artifacts",
+          issuer: "https://token.actions.githubusercontent.com",
+          san: "https://github.com/fixture/artifacts/.github/workflows/release-artifact.yml@refs/tags/v*",
+        },
+      ],
+    },
+  };
+  await writeFile(policy, JSON.stringify(rules));
+  expect(invoke(install, env).stderr).toContain("missing bundle");
+  expect(existsSync(home)).toBe(false);
+  await cp(join(fixtures, file), join(artifacts, file));
+  const tar = "fixture--tools.tar";
+  const bytes = readFileSync(join(artifacts, tar));
+  bytes[bytes.length - 1] = 1;
+  await writeFile(join(artifacts, tar), bytes);
+  await writeFile(
+    join(artifacts, tar + ".sha256"),
+    createHash("sha256").update(bytes).digest("hex") + "  " + tar + "\n",
+  );
+  for (const required of [false, true]) {
+    rules.attestation.required = required;
+    await writeFile(policy, JSON.stringify(rules));
+    expect(invoke(install, env).stderr).toContain("subject digest mismatch");
+    expect(existsSync(home)).toBe(false);
+  }
+  await cp(GOLDEN, artifacts, { recursive: true });
+  const result = invoke(install, env);
+  expect(result.stderr).toBe("");
+  expect(result.status).toBe(0);
+  const doctor = [...command, "doctor", "-a", "cursor", "--global", "-y"];
+  const report = invoke(doctor, env);
+  expect(report.stdout).toContain("artifact\tfixture/tools");
+  expect(report.stdout).toContain("attestation=verified");
+  const profile = JSON.parse(result.stdout).profile.path;
+  const before = readFileSync(profile, "utf8");
+  rules.attestation.required = false;
+  await writeFile(policy, JSON.stringify(rules));
+  await writeFile(join(artifacts, file), "{}");
+  const update = [...command, "update", "--artifacts", artifacts];
+  expect(invoke(update, env).stderr).toContain("invalid signature");
+  expect(readFileSync(profile, "utf8")).toBe(before);
+  await rm(join(artifacts, file));
+  expect(invoke(update, env).status).toBe(0);
+  expect(readFileSync(profile, "utf8")).toContain("attestation: none");
+  expect(invoke(doctor, env).stdout).toContain("attestation=none");
+}, 30000);
+
+test("the final re-exporter signs an upstream package under its own origin", async () => {
+  const fixtures = join(PACKAGE_ROOT, "test/fixtures/attestation");
+  const built = invoke(
+    [
+      engine.python,
+      "-c",
+      "from pathlib import Path\nfrom install_helpers import build_two_hop\n" +
+        "build_two_hop(Path('reexport-source'), Path('reexport'), " +
+        "lambda doc, root: doc['publisher'].update(repo='fixture/artifacts'))",
+    ],
+    {
+      ...engine.env,
+      PYTHONPATH: [join(CHECKOUT_ROOT, "tests"), engine.env.PYTHONPATH].join(delimiter),
+    },
+  );
+  expect(built.status).toBe(0);
+  await cp(
+    join(fixtures, "fixture--tools.tar.sigstore.json"),
+    join(engine.work, "reexport/x--tools.tar.sigstore.json"),
+  );
+  const file = join(engine.root, "reexport.yaml");
+  const env = { ...engine.env, AI_SKILLS_POLICY: file };
+  const argv = [
+    process.execPath,
+    join(PACKAGE_ROOT, "bin/skill.ts"),
+    "install",
+    "--artifacts",
+    "reexport",
+    "--bundle",
+    "x/tools",
+    "--dry-run",
+  ];
+  for (const origin of ["github.com/fixture/x", "github.com/fixture/artifacts"]) {
+    await writeFile(
+      file,
+      JSON.stringify({
+        apiVersion: "ai-skills.dev/policy/v1",
+        attestation: {
+          required: true,
+          identities: [
+            {
+              origin,
+              issuer: "https://token.actions.githubusercontent.com",
+              san: "https://github.com/fixture/artifacts/.github/workflows/release-artifact.yml@refs/tags/v*",
+              trustedRoot: join(fixtures, "private-root.json"),
+            },
+          ],
+        },
+      }),
+    );
+    const result = invoke(argv, env);
+    if (origin.endsWith("/x")) expect(result.stderr).toContain("missing origin identity");
+    else expect(result.status).toBe(0);
+  }
+}, 30000);

@@ -28,7 +28,9 @@ export async function readProfilePolicy(path: string): Promise<PolicyDocument | 
   const value = document.toJS() as Record<string, unknown> | null;
   if (!value) throw new Error(`${path}: expected a profile mapping`);
   for (const key of Object.keys(value)) {
-    if (!["apiVersion", "artifacts", "exclude", "deny", "modes", "policy"].includes(key)) {
+    if (
+      !["apiVersion", "artifacts", "exclude", "deny", "modes", "policy", "receipts"].includes(key)
+    ) {
       throw new Error(`${path}: unknown profile key ${key}`);
     }
   }
@@ -50,6 +52,28 @@ export async function readProfilePolicy(path: string): Promise<PolicyDocument | 
     return entry.origin;
   });
   return origins.length ? { ...policy, deny: { origins } } : policy;
+}
+
+/** Engine receipts are committed with their pins in a single profile rename. */
+export async function artifactReceiptLines(path: string): Promise<string[]> {
+  const document = await loadDocument(path);
+  if (!document) return [];
+  const { artifacts = {}, receipts = {} } = document.toJS();
+  if (!artifacts || typeof artifacts !== "object" || !receipts || typeof receipts !== "object") {
+    throw new Error(`${path}: invalid artifact receipts`);
+  }
+  return Object.keys(artifacts)
+    .sort()
+    .map((id) => {
+      const record = receipts[id];
+      if (
+        record !== undefined &&
+        (record?.digest !== artifacts[id] || !["verified", "none"].includes(record.attestation))
+      ) {
+        throw new Error(`${path}: invalid artifact receipt for ${id}`);
+      }
+      return `artifact\t${id}\t${artifacts[id]}\tattestation=${record?.attestation ?? "unknown"}`;
+    });
 }
 
 /** Profile schema identifier, shared with the engine. */

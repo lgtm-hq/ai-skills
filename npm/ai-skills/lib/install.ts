@@ -38,6 +38,7 @@ import {
   detectPolicyMarkers,
   requireMode,
   requireTransport,
+  requireUnsignedCatalogAllowed,
 } from "./policy/evaluate.ts";
 import { loadPolicy } from "./policy/load.ts";
 import type { PolicyInputs } from "./policy/load.ts";
@@ -864,6 +865,7 @@ export async function install(
     extras.policyInputs?.profilePath ??
     defaultProfilePath(extras.policyInputs?.env ?? process.env, env.home);
   const policy = await loadPolicy({ ...extras.policyInputs, ...env, profilePath });
+  requireUnsignedCatalogAllowed(policy);
   requireTransport(policy, options.unmanaged ? "git" : "file");
   const markerFor = (agent: string) => detectPolicyMarkers(agent, extras.policyInputs?.env);
   const deliveryScope = scopeFromState(resolveScope(options));
