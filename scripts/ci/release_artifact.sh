@@ -15,7 +15,7 @@ build)
 upload)
   : "${BUNDLE:?missing provenance bundle}"
   : "${TAG:?missing release tag}"
-  assets=(dist/artifacts/index.json)
+  assets=()
   for tar in dist/artifacts/*.tar; do
     name="${tar##*/}"
     digest="$(sha256sum "$tar" | cut -d ' ' -f1)"
@@ -27,11 +27,14 @@ upload)
         .dsseEnvelope.payload | @base64d | fromjson |
         [.subject[] | select(.name == $name) | .digest.sha256] == [$digest]
       ' "$BUNDLE" >/dev/null
-    gh attestation verify "$tar" -R "$GITHUB_REPOSITORY" --bundle "$BUNDLE"
+    gh attestation verify "$tar" -R "$GITHUB_REPOSITORY" --bundle "$BUNDLE" \
+      --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-artifact.yml" \
+      --source-ref "refs/tags/$TAG"
     cp "$BUNDLE" "$tar.sigstore.json"
     assets+=("$tar" "$tar.sha256" "$tar.sigstore.json")
   done
-  # Check every subject before making the first irreversible upload.
+  # Publish the discovery index only after all referenced files are available.
+  assets+=(dist/artifacts/index.json)
   jq -e --argjson count "${#assets[@]}" '
       (.packages | length) * 3 + 1 == $count' ai-skills.lock >/dev/null
   for asset in "${assets[@]}"; do

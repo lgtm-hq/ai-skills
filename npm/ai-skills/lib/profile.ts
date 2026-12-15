@@ -58,22 +58,38 @@ export async function readProfilePolicy(path: string): Promise<PolicyDocument | 
 export async function artifactReceiptLines(path: string): Promise<string[]> {
   const document = await loadDocument(path);
   if (!document) return [];
-  const { artifacts = {}, receipts = {} } = document.toJS();
-  if (!artifacts || typeof artifacts !== "object" || !receipts || typeof receipts !== "object") {
+  const { artifacts: pins, receipts = {} } = document.toJS();
+  // The engine accepts both a bare YAML key and explicit null as no pins.
+  const artifacts = pins ?? {};
+  if (
+    typeof artifacts !== "object" ||
+    Array.isArray(artifacts) ||
+    !receipts ||
+    typeof receipts !== "object" ||
+    Array.isArray(receipts)
+  ) {
     throw new Error(`${path}: invalid artifact receipts`);
+  }
+  for (const [id, record] of Object.entries(receipts)) {
+    if (
+      !Object.hasOwn(artifacts, id) ||
+      !record ||
+      typeof record !== "object" ||
+      Object.keys(record).length !== 2 ||
+      !("digest" in record) ||
+      record.digest !== artifacts[id] ||
+      !("attestation" in record) ||
+      (record.attestation !== "verified" && record.attestation !== "none")
+    ) {
+      throw new Error(`${path}: invalid artifact receipt for ${id}`);
+    }
   }
   return Object.keys(artifacts)
     .sort()
-    .map((id) => {
-      const record = receipts[id];
-      if (
-        record !== undefined &&
-        (record?.digest !== artifacts[id] || !["verified", "none"].includes(record.attestation))
-      ) {
-        throw new Error(`${path}: invalid artifact receipt for ${id}`);
-      }
-      return `artifact\t${id}\t${artifacts[id]}\tattestation=${record?.attestation ?? "unknown"}`;
-    });
+    .map(
+      (id) =>
+        `artifact\t${id}\t${artifacts[id]}\tattestation=${receipts[id]?.attestation ?? "unknown"}`,
+    );
 }
 
 /** Profile schema identifier, shared with the engine. */

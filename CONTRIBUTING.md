@@ -865,7 +865,10 @@ only** — it is not committed, so skill edits do not churn a checked-in file. C
 `release-artifact.yml` builds the locked packages once and attests all tars
 in one GitHub Actions run. Manual recovery requires selecting the release
 tag as both the workflow ref and the tag input. The uploader refuses to
-overwrite assets. Mirror `index.json` and each package's `.tar`, `.tar.sha256`
+overwrite assets and publishes the index last. After a partial upload, a
+maintainer must inspect and remove the incomplete artifact set before retrying.
+Each new run signs a fresh bundle, so keep all sidecars from the same run.
+Mirror `index.json` and each package's `.tar`, `.tar.sha256`
 and `.tar.sigstore.json` unchanged. The bundle contains all package subjects.
 
 After downloading a release, replace `<package>` with the filename stem

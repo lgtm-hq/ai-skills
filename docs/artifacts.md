@@ -309,6 +309,13 @@ with its pin in one atomic rename. `sk doctor` reports the last recorded state,
 or `unknown` for pre-attestation pins. Receipts never authorize a later install.
 The legacy unsigned catalog cannot satisfy required provenance.
 
+Use the gateway for signed installs. It sets `_AI_SKILLS_JS_RUNTIME` and
+`_AI_SKILLS_VERIFIER` to its own executable and local helper, overriding any
+inherited values. The engine trusts this launcher environment. Do not pass
+those variables from untrusted sources when invoking Python directly.
+A standalone payload uses `verify-artifact` beside its interpreter in preference
+to either variable.
+
 ### Organization policy
 
 Install and update read the system file (`/etc/ai-skills/policy.yaml` or

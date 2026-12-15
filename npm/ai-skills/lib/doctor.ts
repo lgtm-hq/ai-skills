@@ -257,6 +257,17 @@ export async function runDoctor(
     yes: options.yes,
   };
   const policy = await loadPolicy({ ...environment, ...dependencies.policyInputs });
+  const profile =
+    dependencies.policyInputs?.profilePath ??
+    defaultProfilePath(dependencies.policyInputs?.env ?? process.env, environment.home);
+  try {
+    for (const line of await artifactReceiptLines(profile)) log(line);
+  } catch (error) {
+    if (options.repair || options.migrate) throw error;
+    log(
+      `artifacts\tattestation=unknown\t${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   if (options.repair) {
     // Finish or undo any transaction a crash left behind before judging state.
     const recovered = await recoverState(
@@ -267,10 +278,6 @@ export async function runDoctor(
       log(line);
     }
   }
-  const profile =
-    dependencies.policyInputs?.profilePath ??
-    defaultProfilePath(dependencies.policyInputs?.env ?? process.env, environment.home);
-  for (const line of await artifactReceiptLines(profile)) log(line);
   const hosts = doctorHosts(options.agents);
   for (const agent of hosts) {
     let markers: PolicyMarkers;

@@ -273,6 +273,11 @@ test("signed install, optional update, receipts and doctor use the selected pack
   expect(invoke(update, env).status).toBe(0);
   expect(readFileSync(profile, "utf8")).toContain("attestation: none");
   expect(invoke(doctor, env).stdout).toContain("attestation=none");
+  await writeFile(profile, before.replace("attestation: verified", "attestation: stale"));
+  const stale = invoke(doctor, env);
+  expect(stale.stdout).toContain("invalid artifact receipt");
+  expect(stale.stdout).toContain("host\tcursor");
+  expect(invoke([...doctor, "--repair"], env).stderr).toContain("invalid artifact receipt");
 }, 30000);
 
 test("the final re-exporter signs an upstream package under its own origin", async () => {

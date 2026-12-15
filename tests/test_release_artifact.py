@@ -28,14 +28,19 @@ def test_artifact_workflow_builds_and_attests_one_generation() -> None:
     for step in steps:
         if "uses" in step:
             assert_that(step["uses"]).matches(r"^.+@[0-9a-f]{40}$")
-    hardening = steps[0]["with"]
+    named = {step["name"]: step for step in steps}
+    hardening = named["Harden runner"]["with"]
     assert_that(hardening["egress-policy"]).is_equal_to("block")
     sbom = yaml.safe_load((workflows / "release-sbom.yml").read_text())
     endpoints = sbom["jobs"]["sbom"]["with"]["allowed-endpoints"]
     for endpoint in endpoints.split():
         if "sigstore" in endpoint:
             assert_that(hardening["allowed-endpoints"].split()).contains(endpoint)
-    build, sign, publish = steps[-3:]
+    build = named["Build once and verify committed digests"]
+    sign = next(step for step in steps if step.get("id") == "provenance")
+    publish = named["Verify and attach immutable assets"]
+    assert_that(steps.index(build)).is_less_than(steps.index(sign))
+    assert_that(steps.index(sign)).is_less_than(steps.index(publish))
     assert_that(build["run"]).is_equal_to("bash scripts/ci/release_artifact.sh build")
     assert_that(sign["uses"]).starts_with("actions/attest-build-provenance@")
     assert_that(sign["with"]["subject-path"]).is_equal_to("dist/artifacts/*.tar")
@@ -49,8 +54,15 @@ def test_artifact_workflow_builds_and_attests_one_generation() -> None:
     assert_that(script.count("uv run ai-skills-engine build")).is_equal_to(1)
     assert_that(script).contains("lock --check --inputs-only")
     npm = (workflows / "publish-npm.yml").read_text()
-    assert_that(npm).contains("release_artifact.sh refresh-root").does_not_contain(
-        "ai-skills-engine build"
+    assert_that(npm).does_not_contain("ai-skills-engine build")
+    npm_steps = yaml.safe_load(npm)["jobs"]["publish"]["steps"]
+    refresh = next(step for step in npm_steps if "refresh-root" in step.get("run", ""))
+    assert_that(refresh["env"]["GH_TOKEN"]).is_equal_to("${{ github.token }}")
+    runner = next(step for step in npm_steps if step["name"] == "Harden runner")
+    assert_that(runner["with"]["allowed-endpoints"].split()).contains(
+        "tuf-repo-cdn.sigstore.dev:443",
+        "sigstore-tuf-root.storage.googleapis.com:443",
+        "tuf-repo.github.com:443",
     )
 
 
@@ -85,7 +97,10 @@ def generation(tmp_path: Path) -> Path:
     shutil.copy(ROOT / "scripts/upload-release-asset.sh", tmp_path / "scripts")
     fake = tmp_path / "gh"
     fake.write_text(
-        '#!/bin/sh\nif [ "$1 $2" = "attestation verify" ]; then exit 0; fi\n'
+        '#!/bin/sh\nif [ "$1 $2" = "attestation verify" ]; then\n'
+        '  [ "$8" = "--signer-workflow" ] &&\n'
+        '  [ "$9" = "fixture/skills/.github/workflows/release-artifact.yml" ] &&\n'
+        '  [ "${10} ${11}" = "--source-ref refs/tags/v1" ]\n  exit $?\nfi\n'
         '[ "$#" = 4 ] && [ "$1 $2 $3" = "release upload v1" ] || exit 1\n'
         'echo "$4" >> calls\n[ ! -e "published/${4##*/}" ] || exit 2\n'
         'cp "$4" published/\n'
@@ -133,6 +148,9 @@ def test_verify_before_upload_and_never_clobber(generation: Path, damage: str) -
         assert_that((generation / "calls").exists()).is_false()
         return
     assert_that(upload()).is_zero()
+    assert_that((generation / "calls").read_text().splitlines()[-1]).ends_with(
+        "/index.json"
+    )
     published = generation / "published"
     assert_that(sorted(item.name for item in published.iterdir())).is_equal_to(
         sorted(item.name for item in files.iterdir())
