@@ -1,4 +1,4 @@
-"""Map the gateway's ``--skill``/``--bundle``/``--vendor`` to package selection.
+"""Map the gateway's ``--bundle``/``--skill``/``--vendor`` to package selection.
 
 A plugin ID names one package: either its qualified ``publisher/package`` ID or
 the unique package whose second segment equals it (``git-pr`` selects
@@ -30,9 +30,9 @@ def _plugin(plugin: str, packages: Sequence[str]) -> str:
         return matches[0]
     if matches:
         raise InstallError(
-            f"ambiguous plugin {plugin!r}: use one of {', '.join(sorted(matches))}"
+            f"ambiguous bundle {plugin!r}: use one of {', '.join(sorted(matches))}"
         )
-    raise InstallError(f"Unknown plugin: {plugin}")
+    raise InstallError(f"Unknown bundle: {plugin}")
 
 
 def select_packages(
@@ -58,10 +58,10 @@ def select_packages(
     """
     if vendor and (bundle or skills):
         raise InstallError(
-            "Vendor installs are plugin-atomic; omit --skill and --bundle"
+            "Vendor installs include whole bundles. Omit --bundle and --skill"
         )
     if bundle and skills:
-        raise InstallError("Choose plugins via --skill or --bundle, not both")
+        raise InstallError("Choose either --bundle or its alias --skill, not both")
     if vendor:
         selected = [item for item in packages if item.split("/", 1)[0] == vendor]
         if not selected:

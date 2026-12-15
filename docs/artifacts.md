@@ -240,9 +240,9 @@ sk update             # replay the profile against the new artifact
   Filtering reads only the verified tars' embedded indexes.
 - **Subtract.** `kept = inventory - excluded packages - excluded capabilities -
 denied origins`, using qualified IDs only. Resources are kept as dependencies
-  of kept capabilities, as the builder selects them. `--skill`, `--bundle` and
-  `--vendor` select package artifacts (a short plugin ID must name exactly one
-  package; a vendor selects every package it publishes).
+  of kept capabilities, as the builder selects them. `--bundle` (alias
+  `--skill`) selects a whole package artifact by ID. A short ID must
+  name exactly one package. `--vendor` selects every package from a publisher.
 - **Closure.** A kept capability whose precomputed closure, including its own
   `_shared/` copies, meets the removed set fails. The message walks embedded
   `requires` edges for the chain and lists the extra `--exclude` values that

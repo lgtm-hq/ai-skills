@@ -20,6 +20,7 @@ from install_helpers import (
     run,
 )
 
+from ai_skills_engine import cli
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.filter import ClosureError, filter_inventory
 from ai_skills_engine.install.inventory import merge_indexes
@@ -320,9 +321,9 @@ LEGACY_PACKAGES = (
         ),
         ({"bundle": "review"}, ("lgtm-hq/review",)),
         ({"vendor": "anthropics"}, LEGACY_PACKAGES[:2]),
-        ({"skills": ["absent"]}, "Unknown plugin: absent"),
+        ({"skills": ["absent"]}, "Unknown bundle: absent"),
         ({"vendor": "absent"}, "Unknown vendor: absent"),
-        ({"vendor": "anthropics", "skills": ["git-pr"]}, "plugin-atomic"),
+        ({"vendor": "anthropics", "skills": ["git-pr"]}, "whole bundles"),
         ({"bundle": "review", "skills": ["git-pr"]}, "not both"),
     ],
     ids=[
@@ -340,7 +341,7 @@ LEGACY_PACKAGES = (
 def test_legacy_selectors_map_to_packages(
     flags: dict[str, Any], expected: tuple[str, ...] | str
 ) -> None:
-    """``--skill``/``--bundle``/``--vendor`` select package artifacts."""
+    """``--bundle``/``--skill``/``--vendor`` select package artifacts."""
     call: dict[str, Any] = {"skills": [], "bundle": None, "vendor": None} | flags
     if isinstance(expected, str):
         with pytest.raises(InstallError, match=expected):
@@ -357,3 +358,46 @@ def test_ambiguous_plugin_id_names_candidates() -> None:
         select_packages(
             packages=["x/tools", "y/tools"], skills=["tools"], bundle=None, vendor=None
         )
+
+
+@pytest.mark.parametrize("command", ["install", "update"])
+def test_bundle_selection_help(
+    command: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Document whole bundles before the compatibility alias."""
+    with pytest.raises(SystemExit) as result:
+        cli.main([command, "--help"])
+    assert_that(result.value.code).is_zero()
+    output = capsys.readouterr().out
+    assert_that(" ".join(output.split())).contains(
+        "whole skill bundle",
+        "Repeat --bundle",
+        "Alias for --bundle",
+    )
+    assert_that(output.index("--bundle ID")).is_less_than(output.index("--skill ID"))
+
+
+@pytest.mark.parametrize("flag", ["--bundle", "--skill"])
+def test_install_selects_every_requested_bundle(
+    flag: str,
+    tmp_path: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Keep both requested packages and omit the unselected third package."""
+    artifacts = build_two_hop(root=tmp_path / "src", destination=tmp_path / "out")
+    status, report, err = run(
+        capsys,
+        "install",
+        "--artifacts",
+        str(artifacts),
+        "--dry-run",
+        flag,
+        "x/tools",
+        flag,
+        "y/tools",
+    )
+    assert_that(status).described_as(err).is_zero()
+    packages = report["packages"] if report else []
+    assert_that([item["id"] for item in packages]).is_equal_to(["x/tools", "y/tools"])

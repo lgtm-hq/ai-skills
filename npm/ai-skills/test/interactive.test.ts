@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   batchesFromCart,
@@ -13,6 +16,7 @@ import {
   vendorDisplayLabel,
   vendorSkillGroupKey,
 } from "../lib/install.ts";
+import manifest from "../package.json" with { type: "json" };
 import { KNOWN_AGENTS } from "../lib/ui.ts";
 import bundleCatalog from "../data/bundles.json" with { type: "json" };
 
@@ -254,7 +258,7 @@ describe("cart helpers", () => {
         skills: ["pdf"],
         bundle: null,
       }),
-    ).rejects.toThrow(/plugin-atomic/);
+    ).rejects.toThrow(/whole bundles/);
     const batches = await batchesFromCliOptions({
       vendor: "anthropics",
       skills: [],
@@ -338,6 +342,118 @@ describe("cart helpers", () => {
 });
 
 describe("completeInteractively", () => {
+  test("hides unbacked first-party bundles and explains the single-skill alternative", async () => {
+    const ui = scriptedUi([["document-skills"], ["cursor"], "global", false]);
+    const messages: string[] = [];
+    ui.intro = (text) => messages.push(text);
+    ui.note = (text) => messages.push(text);
+    const prompt = ui.multiselect;
+    ui.multiselect = async (input) => {
+      if (!input.message.includes("agents")) {
+        expect(messages.join(" ")).toContain("first-party bundles need an ai-skills checkout");
+        expect(messages.join(" ")).toContain("--unmanaged");
+        messages.push(input.message);
+        expect(input.message).toContain("unmanaged, updated separately from sk update");
+        expect(input.message).toContain("whole skill bundles");
+        expect(input.message).toContain("--bundle <id>");
+        const ids = input.options.map((choice) => choice.value);
+        expect(ids).not.toContain("review");
+        expect(ids).toContain("document-skills");
+      }
+      return prompt(input);
+    };
+    await completeInteractively({ ...blankOptions }, ui, {
+      ...offlineDependencies,
+      sourceRoot: null,
+    });
+    expect(messages[0]).toContain(manifest.version);
+    expect(messages.join(" ")).toContain("npx skills add lgtm-hq/ai-skills --skill <name>");
+  });
+
+  test("offers --unmanaged when no local bundles are available", async () => {
+    const previous = process.env.AI_SKILLS_PLUGINS_BAKED;
+    process.env.AI_SKILLS_PLUGINS_BAKED = "/nonexistent";
+    try {
+      await expect(
+        completeInteractively({ ...blankOptions }, scriptedUi([]), {
+          ...offlineDependencies,
+          sourceRoot: null,
+        }),
+      ).rejects.toThrow(/No skill bundles available.*--unmanaged/);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.AI_SKILLS_PLUGINS_BAKED;
+      } else {
+        process.env.AI_SKILLS_PLUGINS_BAKED = previous;
+      }
+    }
+  });
+
+  test("rejects a named bundle before agent prompts unless explicitly unmanaged", async () => {
+    const dependencies = { ...offlineDependencies, sourceRoot: null };
+    await expect(
+      completeInteractively({ ...blankOptions, bundle: "review" }, scriptedUi([]), dependencies),
+    ).rejects.toThrow('No local artifact for "review"');
+    const result = await completeInteractively(
+      { ...blankOptions, bundle: "review", unmanaged: true },
+      scriptedUi([["cursor"], "global", false]),
+      dependencies,
+    );
+    expect(result.installBatches[0]?.skills).toEqual(reviewSkills);
+  });
+
+  test("rejects a named baked vendor bundle missing SKILL.md before agent prompts unless unmanaged", async () => {
+    const bakedRoot = mkdtempSync(join(tmpdir(), "ai-skills-baked-missing-"));
+    const previous = process.env.AI_SKILLS_PLUGINS_BAKED;
+    try {
+      mkdirSync(join(bakedRoot, ".claude-plugin"), { recursive: true });
+      mkdirSync(join(bakedRoot, "broken-baked", "skills", "broken-skill"), { recursive: true });
+      writeFileSync(
+        join(bakedRoot, ".claude-plugin", "marketplace.json"),
+        JSON.stringify({
+          plugins: [{ name: "broken-baked", version: "1.0.0", description: "Broken baked bundle" }],
+        }),
+      );
+      writeFileSync(
+        join(bakedRoot, "BAKE.json"),
+        JSON.stringify({
+          vendors: [
+            {
+              id: "anthropics",
+              repo: "anthropics/skills",
+              sha: "0000000",
+              plugins: [{ id: "broken-baked" }],
+            },
+          ],
+        }),
+      );
+      process.env.AI_SKILLS_PLUGINS_BAKED = bakedRoot;
+
+      await expect(
+        completeInteractively(
+          { ...blankOptions, bundle: "broken-baked" },
+          scriptedUi([]),
+          offlineDependencies,
+        ),
+      ).rejects.toThrow('No local artifact for "broken-baked"');
+
+      const result = await completeInteractively(
+        { ...blankOptions, bundle: "broken-baked", unmanaged: true },
+        scriptedUi([["cursor"], "global", false]),
+        offlineDependencies,
+      );
+      expect(result.installBatches[0]?.pluginId).toBe("broken-baked");
+      expect(result.installBatches[0]?.skills).toEqual(["broken-skill"]);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.AI_SKILLS_PLUGINS_BAKED;
+      } else {
+        process.env.AI_SKILLS_PLUGINS_BAKED = previous;
+      }
+      rmSync(bakedRoot, { recursive: true, force: true });
+    }
+  });
+
   test("honors CLI vendor plugin without opening the checklist", async () => {
     const options = await completeInteractively(
       { ...blankOptions, vendor: "anthropics" },
