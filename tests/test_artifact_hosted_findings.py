@@ -160,7 +160,10 @@ def test_complete_index_paths_reject_hidden_traversal(
     ],
 )
 def test_alias_components_at_input_and_pinned_public_build_boundaries(
-    inventory_repo: tuple[Path, Path], target: str, accepted: bool
+    inventory_repo: tuple[Path, Path],
+    target: str,
+    accepted: bool,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Aliases preserve all path bytes/modes and reject erased unsafe components."""
     root, vendor = inventory_repo
@@ -200,7 +203,13 @@ def test_alias_components_at_input_and_pinned_public_build_boundaries(
             f"vendor={vendor}",
         ]
     )
-    assert_that(result).is_equal_to(0 if accepted else 1)
+    # Only the private checkout drops unusable navigation links. Direct
+    # inspection above still rejects malformed or escaping targets.
+    assert_that(result).is_zero()
+    if not accepted:
+        assert_that(capsys.readouterr().err).contains(
+            "skipping symlink navigation/alias"
+        )
     assert_that(_snapshot(vendor)).is_equal_to(before)
     assert_that(alias.readlink().as_posix()).is_equal_to(target)
 

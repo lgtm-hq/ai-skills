@@ -25,6 +25,7 @@ from ai_skills_engine.manifest.load import read_document
 from ai_skills_engine.registry.ingest_checks import parse_limits
 from ai_skills_engine.registry.ingest_limits import IngestLimits
 from ai_skills_engine.registry.vendor import Vendor
+from ai_skills_engine.registry.vendor_links import materialize_file_links
 from ai_skills_engine.selection.load import load_inputs
 from ai_skills_engine.selection.model import SelectionResult
 from ai_skills_engine.source_cache import (
@@ -143,7 +144,10 @@ def materialize_sources(
             vendor = _vendor(entry, alias)
             destination = scratch / str(len(roots))
             if alias in explicit:
-                data = canonical_snapshot(tree=explicit.pop(alias), vendor=vendor)
+                data = canonical_snapshot(
+                    tree=explicit.pop(alias),
+                    vendor=vendor,
+                )
                 digest = cache.store(
                     data=data,
                     repo=vendor.repo,
@@ -161,6 +165,9 @@ def materialize_sources(
                     fetcher=acquire,
                     expected=expected,
                 )
+            materialize_file_links(
+                root=destination, vendor=vendor, mapping=entry.get("mapping")
+            )
             roots[alias] = destination
             records.append(
                 LockedVendor(

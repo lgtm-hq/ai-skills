@@ -338,6 +338,8 @@ def _plan(*, root: Path, args: argparse.Namespace) -> tuple[str | None, bool]:
     with TemporaryDirectory(prefix="ai-skills-add-") as temporary:
         tree = Path(temporary) / "tree"
         fetch(alias=alias, repo=repo, sha=sha, destination=tree)
+        if (tree / "ai-skills.yaml").is_symlink():
+            raise ValueError("symlink rejected: ai-skills.yaml")
         manifest = (tree / "ai-skills.yaml").is_file()
         entry = (
             _upstream_entry(tree=tree, args=args, base=base)

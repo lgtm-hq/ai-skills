@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 from ai_skills_engine.inventory.payload import payload_files, source_path
 from ai_skills_engine.inventory.payload_file import PayloadFile
 from ai_skills_engine.registry.safe_tree import iter_directory_entries
+from ai_skills_engine.registry.vendor_links import alias_target
 
 
 def input_files(
@@ -40,7 +41,9 @@ def input_files(
                     for payload in protected
                 ):
                     raise ValueError(f"symlink rejected in payload: {path}")
-                _validate_alias(root=root, path=path)
+                target = alias_target(root=root, path=path)
+                if target is None or target.is_symlink() or not target.is_file():
+                    raise ValueError(f"symlink rejected: {path}: unsafe alias")
             elif path.is_dir():
                 stack.append(path)
             elif path.is_file():
@@ -51,37 +54,3 @@ def input_files(
             else:
                 raise ValueError(f"unsupported file type rejected: {path}")
     return tuple(sorted(files, key=lambda item: item.path.as_posix()))
-
-
-def _validate_alias(*, root: Path, path: Path) -> None:
-    """Check an alias lexically before inspecting any target components.
-
-    Args:
-        root: Pinned input boundary.
-        path: Unrelated symlink, which will never be opened or modified.
-
-    Raises:
-        ValueError: Unless the target is an internal, non-symlink regular file.
-    """
-    target = path.readlink().as_posix()
-    if PurePosixPath(target).is_absolute() or "\\" in target:
-        raise ValueError(f"symlink rejected: {path}: non-relative alias")
-    parts = list(path.relative_to(root).parent.parts)
-    components = target.split("/")
-    for index, part in enumerate(components):
-        if part == "..":
-            if not parts:
-                raise ValueError(f"symlink rejected: {path}: alias escapes pin")
-            parts.pop()
-        elif part not in {".", ""}:
-            parts.append(part)
-            component = source_path(
-                root=root, relative=PurePosixPath(*parts).as_posix()
-            )
-            if index < len(components) - 1 and not component.is_dir():
-                raise ValueError(
-                    f"symlink rejected: {path}: non-directory alias component"
-                )
-    resolved = source_path(root=root, relative=PurePosixPath(*parts).as_posix())
-    if not resolved.is_file():
-        raise ValueError(f"symlink rejected: {path}: alias target is not a file")
