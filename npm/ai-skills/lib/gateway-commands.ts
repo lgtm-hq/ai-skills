@@ -301,6 +301,14 @@ export async function updateSkills(
               base,
               warn,
               (path) => [...retiredStores].some((dir) => path.startsWith(`${dir}${sep}`)),
+              // Links this update is about to create are consumers too.
+              plans.flatMap((plan) =>
+                plan.ops.flatMap((op) =>
+                  op.kind === "symlink"
+                    ? [{ owner: plan.pluginId, target: resolve(dirname(op.path), op.target) }]
+                    : [],
+                ),
+              ),
             )
           : { deletions: [], root: null, transfer: {} };
       if (base !== null) {
@@ -561,6 +569,7 @@ async function planStoreRelease(
   base: string,
   warn: (message: string) => void,
   include: (path: string) => boolean = () => true,
+  planned: Array<{ owner: string; target: string }> = [],
 ): Promise<{
   deletions: Array<{ path: string; hash: string }>;
   root: string | null;
@@ -574,7 +583,7 @@ async function planStoreRelease(
   if (candidates.length === 0) {
     return { deletions: [], root: null, transfer: {} };
   }
-  const consumers = await linkedTargets(remaining);
+  const consumers = [...(await linkedTargets(remaining)), ...planned];
   const transfer: Record<string, string> = {};
   const deletions: Array<{ path: string; hash: string }> = [];
   for (const [path, owned] of candidates) {
@@ -742,7 +751,7 @@ async function removeSharedEdits(
       // Checked against the receipt's hash as well as the block's own marker.
       const after = removeMarkerBlock(read.text, block.key, block.path, owned.hash);
       if (after !== read.text) {
-        await ops.writeShared(block.path, encodeAs(after, "utf8"), read.hash);
+        await ops.writeShared(block.path, encodeAs(after, "utf8"), read.hash, true);
       }
     } catch (error) {
       if (!(error instanceof MarkerBlockTamperedError)) {

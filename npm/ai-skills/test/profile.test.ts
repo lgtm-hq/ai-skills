@@ -1,12 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { lstat, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 
 import type { AdapterPlan } from "../lib/adapters/types.ts";
 import { install } from "../lib/install.ts";
-import { defaultProfilePath, readProfileModes, writeProfileModes } from "../lib/profile.ts";
+import {
+  defaultProfilePath,
+  readProfileModes,
+  withProfileLock,
+  writeProfileModes,
+} from "../lib/profile.ts";
 import { skillSources } from "./fixtures/state.ts";
 
 async function withDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
@@ -82,6 +87,38 @@ describe("consumer profile modes", () => {
       await utimes(`${path}.lock`, old, old);
       await writeProfileModes(path, { codex: "user-explode" });
       expect(await readProfileModes(path)).toEqual({ codex: "user-explode" });
+    });
+  });
+
+  test("writers that all find one stale lock still serialize", async () => {
+    await withDir(async (dir) => {
+      const path = join(dir, "selection.yaml");
+      await writeFile(`${path}.lock`, "12345\n");
+      const old = new Date(Date.now() - 120_000);
+      await utimes(`${path}.lock`, old, old);
+      await Promise.all(
+        (["claude-code", "codex", "copilot", "cursor"] as const).map((host) =>
+          writeProfileModes(path, { [host]: "user-explode" }),
+        ),
+      );
+      expect(Object.keys(await readProfileModes(path)).sort()).toEqual([
+        "claude-code",
+        "codex",
+        "copilot",
+        "cursor",
+      ]);
+      expect((await readdir(dir)).sort()).toEqual(["selection.yaml"]);
+    });
+  });
+
+  test("release never removes a lock that another writer now holds", async () => {
+    await withDir(async (dir) => {
+      const path = join(dir, "selection.yaml");
+      await withProfileLock(path, async () => {
+        // Our lock was broken as stale and a successor took it.
+        await writeFile(`${path}.lock`, "successor\n");
+      });
+      expect(await readFile(`${path}.lock`, "utf8")).toBe("successor\n");
     });
   });
 

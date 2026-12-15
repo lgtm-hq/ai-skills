@@ -79,6 +79,13 @@ describe("marker blocks", () => {
     );
   });
 
+  test("extra or orphaned end markers make the block unbalanced", () => {
+    const end = "<!-- <<< ai-skills:pkg <<< -->";
+    const added = upsertMarkerBlock(HAND_WRITTEN, "pkg", "body");
+    expect(() => removeMarkerBlock(`${added}${end}\n`, "pkg")).toThrow("unbalanced end markers");
+    expect(() => removeMarkerBlock(`${end}\n${added}`, "pkg")).toThrow("unbalanced end markers");
+  });
+
   test("a body containing this block's marker lines is refused", () => {
     const end = "<!-- <<< ai-skills:pkg <<< -->";
     expect(() => upsertMarkerBlock(HAND_WRITTEN, "pkg", `intro\n${end}\noutro`)).toThrow(
@@ -86,6 +93,10 @@ describe("marker blocks", () => {
     );
     const start = upsertMarkerBlock("", "pkg", "x").split("\n")[0]!;
     expect(() => upsertMarkerBlock(HAND_WRITTEN, "pkg", `${start}\nbody`)).toThrow(
+      "contains a marker line",
+    );
+    // A line the parser would take for the end marker is refused too.
+    expect(() => upsertMarkerBlock(HAND_WRITTEN, "pkg", `${end} extra`)).toThrow(
       "contains a marker line",
     );
     // Another package's markers are ordinary text in this block.

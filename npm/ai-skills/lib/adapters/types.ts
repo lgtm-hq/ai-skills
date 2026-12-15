@@ -84,6 +84,11 @@ export interface WriteFileOp {
    */
   shared?: true;
   /**
+   * A shared edit inside the project (a marker block): it is still checked
+   * against the project base. The exclude file, resolved separately, is not.
+   */
+  confined?: true;
+  /**
    * Hash the file must still have when the write runs (`null`: absent). Set
    * on shared edits computed from an earlier read, so a concurrent edit by
    * the user fails the write instead of being overwritten.

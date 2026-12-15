@@ -1137,6 +1137,12 @@ export async function assertRealDirectories(
   if (offset === ".." || offset.startsWith(`..${sep}`) || isAbsolute(offset)) {
     throw new Error(`Refusing ${kind} outside the project: ${dir}`);
   }
+  // The project directory itself must still be a real directory: swapped
+  // for a symlink, every path below it would resolve somewhere else.
+  const top = await lstatPath(base);
+  if (top && (top.isSymbolicLink() || !top.isDirectory())) {
+    throw new Error(`Refusing ${kind} through a symlinked directory: ${base}`);
+  }
   let current = base;
   for (const part of offset.split(sep).filter(Boolean)) {
     current = join(current, part);

@@ -55,7 +55,9 @@ export function planOps(plans: AdapterPlan[]): PlannedOp[] {
       roots: plan.roots,
       // Shared files (the exclude file may live outside the work tree) are
       // resolved separately and never take the project base.
-      ...(plan.base && !(op.kind === "write-file" && op.shared) ? { base: plan.base } : {}),
+      ...(plan.base && !(op.kind === "write-file" && op.shared && !op.confined)
+        ? { base: plan.base }
+        : {}),
     })),
   );
 }
@@ -78,7 +80,7 @@ export async function assertPlansInsideRoots(plans: AdapterPlan[]): Promise<void
       if (op.kind === "host-exec") {
         continue;
       }
-      const base = op.kind === "write-file" && op.shared ? undefined : plan.base;
+      const base = op.kind === "write-file" && op.shared && !op.confined ? undefined : plan.base;
       await assertInsideRoots(op.path, op.kind, plan.roots, base, replaced);
       if (op.kind === "remove-owned") {
         removed.push(resolve(op.path));

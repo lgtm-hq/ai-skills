@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { applyPlan } from "../lib/adapters/execute.ts";
@@ -294,6 +294,46 @@ describe("owned content and consent", () => {
       await writeFile(join(world.home, ".dummy/user/thing/MAIN.md"), "# thing\n");
       await rm(join(world.home, ".dummy/user/thing/nested/extra.txt"));
       await expect(replan()).rejects.toThrow("nested/extra.txt");
+    });
+  });
+
+  test("an owned file replaced by a directory is refused, not replaced", async () => {
+    await withWorld({}, async (world) => {
+      const items = await dummyItems(world, ["note.md"]);
+      const first = await planDummy(dummyProjection(), await input(world, "user-explode", items));
+      await (await apply(world, first)).commit();
+      const recorded = Object.fromEntries(
+        first.ops.flatMap((op) => (op.kind === "write-file" ? [[op.path, op.hash]] : [])),
+      );
+      const note = join(world.home, ".dummy/user/note.md");
+      await rm(note);
+      await mkdir(note);
+      await expect(
+        planProjectedFiles(
+          dummyProjection(),
+          {
+            ...(await input(world, "user-explode", items, { ownedHashes: recorded })),
+            owned: ["note.md"],
+          },
+          items,
+        ),
+      ).rejects.toThrow("changed since it was installed");
+    });
+  });
+
+  test("a marker file whose parent is swapped for a symlink is not written through it", async () => {
+    await withWorld({}, async (world) => {
+      await writeFiles(world.repo, { "docs/AGENTS.md": "# docs\n" });
+      const items = await dummyItems(world, ["note.md"]);
+      const plan = await planDummy(
+        dummyProjection("docs/AGENTS.md"),
+        await input(world, "repo-materialize", items, { allowMarkerBlock: true }),
+      );
+      const outside = join(world.root, "outside-docs");
+      await rename(join(world.repo, "docs"), outside);
+      await symlink(outside, join(world.repo, "docs"));
+      await expect(apply(world, plan)).rejects.toThrow("symlinked directory");
+      expect(await readOrNull(join(outside, "AGENTS.md"))).toBe("# docs\n");
     });
   });
 

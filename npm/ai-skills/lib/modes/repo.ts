@@ -108,8 +108,9 @@ export async function readRepoContext(
   const excludePath = isAbsolute(excludeRaw) ? excludeRaw : resolve(cwd, excludeRaw);
   const listed = await git(["ls-files", "-z", "--full-name"], top);
   const tracked = new Set(listed.split("\0").filter((path) => path !== ""));
-  const worktrees = (await git(["worktree", "list", "--porcelain"], top))
-    .split("\n")
+  // `-z` keeps paths verbatim (no core.quotePath escaping or quoting).
+  const worktrees = (await git(["worktree", "list", "--porcelain", "-z"], top))
+    .split("\0")
     .filter((line) => line.startsWith("worktree "))
     .map((line) => line.slice("worktree ".length));
   const policy = await readRepoPolicy(top);
@@ -370,7 +371,7 @@ export async function finalizeRepoPlans(plans: AdapterPlan[], fs: ReadOnlyFs): P
     if (after === (before?.text ?? "")) {
       continue;
     }
-    pushShared(group.plan, path, before?.hash ?? null, encodeAs(after, "utf8"));
+    pushShared(group.plan, path, before?.hash ?? null, encodeAs(after, "utf8"), true);
     if (before === null && repo && repo.output === "excluded") {
       const exclude = byExclude.get(repo.excludePath);
       exclude?.adds.push(excludePattern(relative(repo.top, path).split(sep).join("/"), false));
@@ -523,8 +524,10 @@ function pushShared(
   path: string,
   beforeHash: string | null,
   content: Uint8Array,
+  confined = false,
 ): void {
   plan.ops.push({
+    ...(confined ? { confined: true as const } : {}),
     content,
     // The hash of the bytes as read, so an edit in between fails the write.
     expectHash: beforeHash,

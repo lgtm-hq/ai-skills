@@ -71,6 +71,39 @@ const PROFILE_LOCK_WAIT_MS = 10_000;
 const PROFILE_LOCK_STALE_MS = 60_000;
 
 /**
+ * Remove a stale lock without ever removing a replacement: only the holder
+ * of `<lock>.break` (created exclusively) may break it, and it re-checks the
+ * lock's age under that guard. A stale lock cannot be replaced while it
+ * still exists, so the check and the removal see the same lock.
+ */
+async function breakStaleLock(lock: string): Promise<void> {
+  const breaker = `${lock}.break`;
+  let handle;
+  try {
+    handle = await open(breaker, "wx");
+  } catch (error) {
+    if (!isCode(error, "EEXIST")) {
+      throw error;
+    }
+    // Another writer is breaking it; a guard left by a crash is cleared.
+    const info = await stat(breaker).catch(() => null);
+    if (info && Date.now() - info.mtimeMs > PROFILE_LOCK_STALE_MS) {
+      await rm(breaker, { force: true });
+    }
+    return;
+  }
+  try {
+    await handle.close();
+    const info = await stat(lock).catch(() => null);
+    if (info && Date.now() - info.mtimeMs > PROFILE_LOCK_STALE_MS) {
+      await rm(lock, { force: true });
+    }
+  } finally {
+    await rm(breaker, { force: true });
+  }
+}
+
+/**
  * Run `body` holding `<profile>.lock` (created exclusively; shared with the
  * engine's `write_profile`).
  *
@@ -80,10 +113,13 @@ export async function withProfileLock<T>(path: string, body: () => Promise<T>): 
   const lock = `${path}.lock`;
   await mkdir(dirname(path), { recursive: true });
   const deadline = Date.now() + PROFILE_LOCK_WAIT_MS;
+  // Release removes the lock only while it still carries this token, so a
+  // writer whose lock was broken as stale never removes its successor's.
+  const token = `${process.pid} ${Date.now()} ${Math.random().toString(16).slice(2)}\n`;
   for (;;) {
     try {
       const handle = await open(lock, "wx");
-      await handle.writeFile(`${process.pid}\n`);
+      await handle.writeFile(token);
       await handle.close();
       break;
     } catch (error) {
@@ -92,7 +128,7 @@ export async function withProfileLock<T>(path: string, body: () => Promise<T>): 
       }
       const info = await stat(lock).catch(() => null);
       if (info && Date.now() - info.mtimeMs > PROFILE_LOCK_STALE_MS) {
-        await rm(lock, { force: true });
+        await breakStaleLock(lock);
         continue;
       }
       if (Date.now() > deadline) {
@@ -104,7 +140,9 @@ export async function withProfileLock<T>(path: string, body: () => Promise<T>): 
   try {
     return await body();
   } finally {
-    await rm(lock, { force: true });
+    if ((await readFile(lock, "utf8").catch(() => null)) === token) {
+      await rm(lock, { force: true });
+    }
   }
 }
 

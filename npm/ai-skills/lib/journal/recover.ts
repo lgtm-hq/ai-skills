@@ -67,7 +67,12 @@ export interface DynamicOps {
    * `expectHash` is the hash the content was computed from (`null`: absent);
    * a file changed since then is refused rather than overwritten.
    */
-  writeShared(path: string, content: Uint8Array, expectHash: string | null): Promise<void>;
+  writeShared(
+    path: string,
+    content: Uint8Array,
+    expectHash: string | null,
+    confined?: boolean,
+  ): Promise<void>;
 }
 
 /** What `transact` commits. */
@@ -553,12 +558,22 @@ function dynamicOps(
       const done = await txn.applyDynamic(op, opOrigin, [], hooks);
       return Boolean(done.effective);
     },
-    async writeShared(path, content, expectHash) {
+    async writeShared(path, content, expectHash, confined) {
       await txn.applyDynamic(
-        { content, expectHash, hash: sha256(content), kind: "write-file", path, shared: true },
+        {
+          content,
+          expectHash,
+          hash: sha256(content),
+          kind: "write-file",
+          path,
+          shared: true,
+          ...(confined ? { confined: true as const } : {}),
+        },
         { ...origin, owner: "" },
         [path],
         hooks,
+        // A marker file inside the project keeps the project base.
+        confined ? base : undefined,
       );
     },
   };

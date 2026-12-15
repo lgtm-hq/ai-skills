@@ -4,8 +4,9 @@
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { lstat, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
+import { assertRealDirectories } from "../lib/journal/journal.ts";
 import { readReceipt } from "../lib/journal/receipts.ts";
 import { recoverState } from "../lib/journal/recover.ts";
 import { rollbackGeneration } from "../lib/journal/rollback.ts";
@@ -81,6 +82,22 @@ describe("project output never leaves the project through a symlink", () => {
       await expect(updateIn(world)).rejects.toThrow("symlinked directory");
       expect(await readOrNull(join(outside, "zeta-alpha/SKILL.md"))).toBe("# drifted\n");
       expect(await readOrNull(join(outside, "zeta-beta/SKILL.md"))).toBe("# zeta-beta\n");
+    });
+  });
+});
+
+describe("the project directory itself", () => {
+  test("the journal refuses ops when the project directory became a symlink", async () => {
+    await withWorld({}, async (world) => {
+      const target = join(world.repo, ".agents/skills/x/SKILL.md");
+      await assertRealDirectories(world.repo, dirname(target), "write-file");
+      const moved = join(world.root, "moved-repo");
+      await rename(world.repo, moved);
+      await symlink(moved, world.repo);
+      // Swapped after planning: every path below the base would resolve elsewhere.
+      await expect(
+        assertRealDirectories(world.repo, dirname(target), "write-file"),
+      ).rejects.toThrow(`symlinked directory: ${world.repo}`);
     });
   });
 });
@@ -256,7 +273,55 @@ describe("retired renamed skills", () => {
   });
 });
 
+describe("stores shared across plugins during one update", () => {
+  test("a store one plugin retires is kept for the link another plugin adds", async () => {
+    await withWorld({}, async (world) => {
+      const sources = await raycastSources(world);
+      for (const skill of [
+        "analyze-code",
+        "analyze-project",
+        "analyze-tests",
+        "audit-merges",
+        "sweep-prs",
+      ]) {
+        const dir = join(world.root, "sources", skill);
+        await writeFiles(dir, { "SKILL.md": `# ${skill}\n` });
+        sources[skill] = dir;
+      }
+      // `analysis` carries a skill its catalog no longer has; `raycast`
+      // lacks one its catalog now adds, on another host.
+      await installInto(world, {
+        agents: ["codex"],
+        bundle: "analysis",
+        skills: ["analyze-code", "pr-raycast"],
+        sources,
+      });
+      await installInto(world, {
+        agents: ["cursor"],
+        bundle: "raycast",
+        skills: ["raycast"],
+        sources,
+      });
+      await ageReceipt(world);
+      await updateIn(world, sources);
+      expect(await readOrNull(join(world.repo, ".codex/skills/pr-raycast"))).toBeNull();
+      expect(await readOrNull(join(world.repo, ".cursor/skills/pr-raycast/SKILL.md"))).toBe(
+        "# pr-raycast\n",
+      );
+      expect(await gitStatus(world.repo)).toEqual([]);
+    });
+  });
+});
+
 describe("repository paths and exclude bytes", () => {
+  test("worktree paths that git would quote are read verbatim", async () => {
+    await withWorld({}, async (world) => {
+      const tree = join(world.root, "tree-é\tx");
+      await git(world.repo, "worktree", "add", "-q", tree, "-b", "side");
+      expect((await readRepoContext(world.repo))?.worktrees).toContain(tree);
+    });
+  });
+
   test("a repository whose path ends in a space is read correctly", async () => {
     await withWorld({}, async (world) => {
       const spaced = join(world.root, "space ");

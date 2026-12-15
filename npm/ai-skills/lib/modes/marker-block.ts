@@ -93,6 +93,10 @@ export function findMarkerBlock(text: string, key: string): MarkerBlock | null {
   if (lineIndexOf(text, open, first + 1) !== -1) {
     throw new Error(`the file has more than one ai-skills block for ${key}`);
   }
+  const closes = lineIndices(text, close);
+  if (closes.length > 1 || (closes.length === 1 && closes[0]! < first)) {
+    throw new Error(`the ai-skills block for ${key} has unbalanced end markers`);
+  }
   const startLineEnd = text.indexOf("\n", first);
   if (startLineEnd === -1) {
     throw new Error(`the ai-skills block for ${key} has no end marker`);
@@ -150,7 +154,8 @@ export function upsertMarkerBlock(
   const open = `<!-- >>> ai-skills:${key} sha256:`;
   const reserved = normalized
     .split("\n")
-    .find((line) => line.startsWith(open) || line.replace(/\r$/, "") === endMarker(key));
+    // Any line the parser would take for a delimiter (it matches prefixes).
+    .find((line) => line.startsWith(open) || line.startsWith(endMarker(key)));
   if (reserved !== undefined) {
     // The block could not be found again (or would look tampered with).
     throw new Error(
@@ -213,6 +218,17 @@ function assertKey(key: string): void {
   if (!KEY.test(key)) {
     throw new Error(`Invalid marker block key ${JSON.stringify(key)}`);
   }
+}
+
+/**
+ * Every offset where `needle` starts a line.
+ */
+function lineIndices(text: string, needle: string): number[] {
+  const found: number[] = [];
+  for (let at = lineIndexOf(text, needle, 0); at !== -1; at = lineIndexOf(text, needle, at + 1)) {
+    found.push(at);
+  }
+  return found;
 }
 
 /**

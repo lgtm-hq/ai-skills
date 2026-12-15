@@ -283,6 +283,9 @@ def profile_lock(path: Path) -> Iterator[None]:
     lock = path.with_name(f"{path.name}.lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    # Release removes the lock only while it still carries this token, so a
+    # writer whose lock was broken as stale never removes its successor's.
+    token = f"{os.getpid()} {time.time_ns()} {os.urandom(8).hex()}\n"
     while True:
         try:
             descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
@@ -292,7 +295,7 @@ def profile_lock(path: Path) -> Iterator[None]:
             except FileNotFoundError:
                 continue
             if age > LOCK_STALE_SECONDS:
-                lock.unlink(missing_ok=True)
+                _break_stale_lock(lock)
                 continue
             if time.monotonic() > deadline:
                 raise InstallError(
@@ -301,12 +304,48 @@ def profile_lock(path: Path) -> Iterator[None]:
             time.sleep(0.05)
             continue
         with os.fdopen(descriptor, "w") as handle:
-            handle.write(f"{os.getpid()}\n")
+            handle.write(token)
         break
     try:
         yield
     finally:
-        lock.unlink(missing_ok=True)
+        try:
+            if lock.read_text(encoding="utf-8") == token:
+                lock.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
+
+
+def _break_stale_lock(lock: Path) -> None:
+    """Remove a stale lock without ever removing a replacement.
+
+    Only the holder of ``<lock>.break`` (created exclusively) may break it,
+    and it re-checks the lock's age under that guard: a stale lock cannot be
+    replaced while it still exists, so the check and the removal see the
+    same lock.
+
+    Args:
+        lock: Lock path.
+    """
+    breaker = lock.with_name(f"{lock.name}.break")
+    try:
+        descriptor = os.open(breaker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        try:
+            if time.time() - breaker.stat().st_mtime > LOCK_STALE_SECONDS:
+                breaker.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
+        return
+    os.close(descriptor)
+    try:
+        try:
+            if time.time() - lock.stat().st_mtime > LOCK_STALE_SECONDS:
+                lock.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass
+    finally:
+        breaker.unlink(missing_ok=True)
 
 
 def write_profile(path: Path, profile: Profile) -> None:

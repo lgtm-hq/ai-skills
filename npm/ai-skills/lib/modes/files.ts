@@ -322,7 +322,8 @@ export async function modifiedOwnedContent(
   // would silently bring it back.
   const present = new Set(entries);
   for (const path of Object.keys(recorded)) {
-    if (path.startsWith(`${dest}${sep}`) && !present.has(path)) {
+    // The destination itself counts: a recorded file now a directory is gone.
+    if ((path === dest || path.startsWith(`${dest}${sep}`)) && !present.has(path)) {
       modified.push(path);
     }
   }
@@ -361,6 +362,7 @@ async function planSharedFile(
     notes: [`marker block ${input.kept.pluginId} in ${path}`],
     ops: [],
     roots: [],
+    ...(input.mode === "repo-materialize" ? { base: fileModeBase(input) } : {}),
   };
 }
 

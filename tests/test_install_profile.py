@@ -464,3 +464,34 @@ def test_engine_writes_keep_modes_written_meanwhile(tmp_path: Path) -> None:
         {"codex": "repo-materialize"}
     )
     assert_that(path.with_name("selection.yaml.lock").exists()).is_false()
+
+
+def test_profile_lock_contention_is_a_controlled_error(
+    tmp_path: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A profile held by another writer fails the command with a diagnostic."""
+    from ai_skills_engine.install import profile as profile_module
+
+    monkeypatch.setattr(profile_module, "LOCK_WAIT_SECONDS", 0.1)
+    artifacts = build_two_hop(tmp_path / "src", tmp_path / "out")
+    path = profile_path(consumer)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.with_name("selection.yaml.lock").write_text("1\n")
+    status, _, err = run(capsys, "install", "--artifacts", str(artifacts))
+    assert_that(status).is_equal_to(1)
+    assert_that(err).contains("locked by another writer")
+    assert_that(err).does_not_contain("Traceback")
+
+
+def test_lock_release_keeps_a_successor_lock(tmp_path: Path) -> None:
+    """Releasing a lock that was broken and retaken leaves the successor's."""
+    from ai_skills_engine.install.profile import profile_lock
+
+    path = tmp_path / "selection.yaml"
+    lock = path.with_name("selection.yaml.lock")
+    with profile_lock(path):
+        lock.write_text("successor\n")
+    assert_that(lock.read_text()).is_equal_to("successor\n")

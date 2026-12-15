@@ -202,7 +202,7 @@ def run(command: Command, argv: list[str] | None) -> int:
     if written:
         try:
             write_profile(request.profile_path, result.profile)
-        except OSError as error:
+        except (OSError, InstallError) as error:
             message = f"cannot write profile {request.profile_path}: {error}"
             print(f"{command}: {safe_diagnostic(message)}", file=sys.stderr)
             return 1
