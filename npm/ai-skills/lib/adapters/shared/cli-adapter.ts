@@ -58,13 +58,13 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
     ...(route.stripSourceTag ? [SOURCE_TAG] : []),
   ];
   const support = (request: SupportRequest): SupportReport => {
-    const reason = routeGate(request, { hosts, mode: "native" });
+    const reason = routeGate(request, { hosts, modes: ["native-plugin"] });
     return supportReport(id, request, reason ? { route: "unavailable", reason } : { deviations });
   };
   return {
     id,
     hosts,
-    mode: "native",
+    modes: ["native-plugin"],
     opKinds: ["mkdir", "write-file", "remove-owned", "symlink", "host-exec"],
     hostExec: [
       {

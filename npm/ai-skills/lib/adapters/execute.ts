@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { JournalTxn, PlanApplyError, assertInsideRoots } from "../journal/journal.ts";
 import type { ApplyHooks, ExecFn, JournalIo } from "../journal/journal.ts";
 import type { PlannedOp } from "../journal/recover.ts";
+import { stateScopeFor } from "../modes/plan.ts";
 import { existsNoFollow, isAbsent, nodeReadOnlyFs, sha256 } from "./fs.ts";
 import type { AdapterPlan, Op, ReadOnlyFs, VerifyResult } from "./types.ts";
 
@@ -39,13 +40,18 @@ export interface Transaction {
 
 /**
  * Journal ops for composed plans, in application order, each tagged with its
- * plan's owner and declared roots.
+ * plan's owner and declared roots. Shared-file edits (exclude and marker
+ * blocks) carry no owner, so the receipt never records those files as owned.
  */
 export function planOps(plans: AdapterPlan[]): PlannedOp[] {
   return plans.flatMap((plan) =>
     plan.ops.map((op) => ({
       op,
-      origin: { adapter: plan.adapter, host: plan.host, owner: plan.pluginId },
+      origin: {
+        adapter: plan.adapter,
+        host: plan.host,
+        owner: op.kind === "write-file" && op.shared ? "" : plan.pluginId,
+      },
       roots: plan.roots,
     })),
   );
@@ -91,7 +97,7 @@ export async function applyPlan(plan: AdapterPlan, options: ExecuteOptions): Pro
     ops: planOps([plan]),
     planned: true,
     root: options.journalRoot,
-    scope: plan.scope,
+    scope: stateScopeFor(plan.scope),
     scopeDir: options.journalRoot,
   });
   const hooks: ApplyHooks = {

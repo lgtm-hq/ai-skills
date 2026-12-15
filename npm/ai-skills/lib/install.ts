@@ -22,16 +22,18 @@ import {
   PROJECTOR_NATIVE,
   reconcileLock,
   skillNamesFromFiles,
+  stampDelivery,
 } from "./lockfile.ts";
 import type { LockEnvironment } from "./lockfile.ts";
 import { resolveScope } from "./options.ts";
 import { getPackageVersion } from "./package-version.ts";
+import { defaultProfilePath, readProfileModes, writeProfileModes } from "./profile.ts";
 import { resolveDoctorCapabilities, removeLockedAgentProjection } from "./doctor.ts";
 import { assertProjectorSupported, resolveProjector } from "./adapters/defaults.ts";
 import { hostPluginsRoot, nativeRoute } from "./adapters/hosts.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
-import type { AdapterPlan } from "./adapters/types.ts";
+import type { AdapterPlan, Mode } from "./adapters/types.ts";
 import { defaultStoreRoot, resolveExplodeSourceSkills } from "./adapters/shared/skill-explode.ts";
 import {
   adapterFingerprints,
@@ -39,7 +41,11 @@ import {
   composeInstallPlans,
   formatPlans,
   irreversibleEffects,
+  receiptDelivery,
 } from "./install-plan.ts";
+import { modeScopeGate, projectorFor, scopeFromState } from "./modes/plan.ts";
+import { readRepoContext } from "./modes/repo.ts";
+import type { GitRunner } from "./modes/repo.ts";
 import type { InstallComposition } from "./install-plan.ts";
 import { readInstallState } from "./journal/receipts.ts";
 import { withStateSession } from "./journal/recover.ts";
@@ -717,6 +723,13 @@ export async function install(
     onConflict: string | null;
     project: boolean;
     projector?: "native" | "explode" | null;
+    /**
+     * Explicit delivery mode (`--mode`, or a mapped `--projector`). It must
+     * match the scope, and it is persisted per host in the consumer profile.
+     */
+    mode?: Mode | null;
+    /** `--allow-marker-block`: shared single files may get a managed block. */
+    allowMarkerBlock?: boolean;
     skills: string[];
     unmanaged?: boolean;
     vendor: string | null;
@@ -747,10 +760,19 @@ export async function install(
     sourceSkills?: Record<string, string>;
     storeRoot?: string;
     warn?: (message: string) => void;
+    /** Reads the project's repository (`repo-materialize`); injectable for tests. */
+    git?: GitRunner;
+    /** Consumer profile path; defaults to the engine's location under the home. */
+    profilePath?: string;
   } = {},
 ): Promise<{ alreadyPresent: number; installed: number; repaired: number }> {
   lockEnvironment = lockEnvironment ?? {};
   extras = extras ?? {};
+  if (options.mode) {
+    // An explicit mode decides the projector lanes; the scope check follows
+    // once the scope is resolved, and never changes the scope.
+    options = { ...options, projector: projectorFor(options.mode) };
+  }
   if (options.onConflict && options.onConflict !== "overwrite") {
     throw new Error(
       `--on-conflict=${options.onConflict} is unsupported: upstream skills CLI has no conflict policy. Omit the flag, use overwrite, or remove the existing skill first.`,
@@ -835,6 +857,14 @@ export async function install(
     global: scope === "global",
     project: scope === "project",
   };
+  if (scopedOptions.mode) {
+    const reason = modeScopeGate(scopedOptions.mode, scopeFromState(scope));
+    if (reason) {
+      throw new Error(
+        `--mode ${scopedOptions.mode} cannot deliver to ${scopeFromState(scope)} scope: ${reason}`,
+      );
+    }
+  }
   if (scopedOptions.unmanaged) {
     if (extras.dryRun) {
       // A dry run never executes anything, including the unmanaged handoff.
@@ -855,6 +885,7 @@ export async function install(
   };
   const warn = extras.warn ?? ((message: string) => console.warn(message));
   const environment = lockEnvironment;
+  const profilePath = extras.profilePath ?? defaultProfilePath(process.env, env.home);
   const proceed = async (
     lock: import("./lockfile.ts").GatewayLock,
     session: StateSession | null,
@@ -876,12 +907,19 @@ export async function install(
     if (agentsToInstall.length === 0 && !extras.dryRun) {
       return { alreadyPresent, installed, repaired };
     }
-    const doctorCapabilities =
+    // A host's persisted profile mode sits between its locked record and
+    // doctor: it picks native or file delivery, and the scope picks the file mode.
+    const profileProjectors =
       vendor || scopedOptions.projector
         ? {}
+        : await profileProjectorsFor(agentsToInstall, existing, profilePath);
+    const probed = agentsToInstall.filter((agent) => !profileProjectors[agent]);
+    const doctorCapabilities = {
+      ...(vendor || scopedOptions.projector
+        ? {}
         : extras.dryRun
-          ? await cachedCapabilities(agentsToInstall, existing, extras.hostCapabilities, env.home)
-          : await resolveDoctorCapabilities(agentsToInstall, existing, {
+          ? await cachedCapabilities(probed, existing, extras.hostCapabilities, env.home)
+          : await resolveDoctorCapabilities(probed, existing, {
               cwd: environment.cwd,
               exec: extras.exec,
               home: environment.home,
@@ -889,7 +927,9 @@ export async function install(
               prompt: extras.prompt,
               scope,
               yes: scopedOptions.yes,
-            });
+            })),
+      ...profileProjectors,
+    };
     const lanes = partitionProjectorLanes(
       agentsToInstall,
       scopedOptions.projector,
@@ -943,7 +983,17 @@ export async function install(
       }
       throw new Error(unmanagedRequiredMessage(pluginId));
     }
+    // Project-scope file delivery is repo-materialize: read the repository
+    // (tracked paths, exclude file, its ai-skills.yaml policy) before planning.
+    const repo =
+      scope === "project" && lanes.explode.length > 0
+        ? await readRepoContext(env.cwd, extras.git)
+        : null;
     const composition: InstallComposition = {
+      aliases: session?.receipt?.aliases ?? {},
+      allowMarkerBlock: Boolean(scopedOptions.allowMarkerBlock),
+      ownedPaths: Object.keys(session?.receipt?.paths ?? {}),
+      repo,
       copy: scopedOptions.copy,
       description: await pluginDescription(pluginId, vendor, bakedPlugin),
       destRoots: allAgentSkillRoots(scope, environment, lock),
@@ -996,7 +1046,8 @@ export async function install(
             adapters: { ...session.receipt?.fingerprints.adapters, ...adapterFingerprints(plans) },
             policy: session.receipt?.fingerprints.policy ?? null,
           },
-          plugins: mergeLockEntries(lock, entries).plugins,
+          ...receiptDelivery(session.receipt, plans),
+          plugins: stampDelivery(mergeLockEntries(lock, entries).plugins, scope),
         },
         ops: planOps(plans),
       });
@@ -1005,6 +1056,20 @@ export async function install(
         throw new Error(`Install rolled back: ${error.message}`);
       }
       throw error;
+    }
+    if (scopedOptions.mode) {
+      // The explicit choice becomes each host's mode for later installs.
+      try {
+        await writeProfileModes(
+          profilePath,
+          Object.fromEntries(agentsToInstall.map((agent) => [agent, scopedOptions.mode!])),
+        );
+      } catch (error) {
+        warn(
+          `installed, but could not record the delivery mode in ${profilePath}: ` +
+            (error instanceof Error ? error.message : String(error)),
+        );
+      }
     }
     await removeSupersededProjections({
       agents: agentsToInstall,
@@ -1035,6 +1100,33 @@ export async function install(
     },
     (session) => proceed(session.view, session),
   );
+}
+
+/**
+ * Projectors the consumer profile's `modes:` picks for agents without a
+ * locked record. Native entries for hosts without a native route are ignored.
+ *
+ * @throws {Error} When the profile is malformed.
+ */
+async function profileProjectorsFor(
+  agents: string[],
+  existing: import("./lockfile.ts").PluginLockEntry | undefined,
+  profilePath: string,
+): Promise<Record<string, "native" | "explode">> {
+  const modes = await readProfileModes(profilePath);
+  const projectors: Record<string, "native" | "explode"> = {};
+  for (const agent of agents) {
+    const mode = modes[agent];
+    if (!mode || existing?.agents?.[agent]) {
+      continue;
+    }
+    const projector = projectorFor(mode);
+    if (projector === PROJECTOR_NATIVE && nativeRoute(agent) === null) {
+      continue;
+    }
+    projectors[agent] = projector;
+  }
+  return projectors;
 }
 
 /**

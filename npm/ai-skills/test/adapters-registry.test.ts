@@ -17,7 +17,7 @@ function adapter(overrides: Partial<Record<keyof DestinationAdapter, unknown>> =
     hostExec: [],
     hosts: ["codex"],
     id: "skill-explode",
-    mode: "explode",
+    modes: ["user-explode"],
     opKinds: ["mkdir", "write-file"],
     plan: async () => {
       throw new Error("not planned in registry tests");
@@ -113,34 +113,34 @@ describe("adapter registration", () => {
         .map((item) => item.id)
         .sort(),
     ).toEqual([...BUILTIN_ADAPTER_IDS].sort());
-    expect(adapterFor("cursor", "native").id).toBe("cursor-drop");
-    expect(adapterFor("claude-code", "native").id).toBe("claude-cli");
-    expect(adapterFor("copilot", "native").id).toBe("copilot-cli");
-    expect(adapterFor("codex", "explode").id).toBe("skill-explode");
-    expect(() => adapterFor("codex", "native")).toThrow("No native adapter");
+    expect(adapterFor("cursor", "native-plugin").id).toBe("cursor-drop");
+    expect(adapterFor("claude-code", "native-plugin").id).toBe("claude-cli");
+    expect(adapterFor("copilot", "native-plugin").id).toBe("copilot-cli");
+    expect(adapterFor("codex", "user-explode").id).toBe("skill-explode");
+    expect(() => adapterFor("codex", "native-plugin")).toThrow("No native-plugin adapter");
   });
 });
 
 describe("adapter lookup", () => {
   test("resolves explode adapters from what is registered, not a fixed id", () => {
     const registry = createRegistry();
-    registry.register(adapter({ hosts: ["cursor"], id: "cursor-drop", mode: "native" }));
-    expect(registry.forHost("codex", "explode")).toBeUndefined();
-    expect(() => resolveAdapter(registry, "codex", "explode")).toThrow(
-      "No explode adapter is registered for host codex",
+    registry.register(adapter({ hosts: ["cursor"], id: "cursor-drop", modes: ["native-plugin"] }));
+    expect(registry.forHost("codex", "user-explode")).toBeUndefined();
+    expect(() => resolveAdapter(registry, "codex", "user-explode")).toThrow(
+      "No user-explode adapter is registered for host codex",
     );
     const custom = adapter({ hosts: ["codex"], id: "codex-copy" });
     registry.register(custom);
-    expect(resolveAdapter(registry, "codex", "explode")).toBe(custom);
-    expect(registry.forHost("codex", "native")).toBeUndefined();
+    expect(resolveAdapter(registry, "codex", "user-explode")).toBe(custom);
+    expect(registry.forHost("codex", "native-plugin")).toBeUndefined();
   });
 
   test("prefers the adapter a host's native route names", () => {
     const registry = createRegistry();
     registry.register(adapter({ hosts: ["cursor"], id: "skill-explode" }));
-    const drop = adapter({ hosts: ["cursor"], id: "cursor-drop", mode: "native" });
+    const drop = adapter({ hosts: ["cursor"], id: "cursor-drop", modes: ["native-plugin"] });
     registry.register(drop);
-    expect(resolveAdapter(registry, "cursor", "native")).toBe(drop);
+    expect(resolveAdapter(registry, "cursor", "native-plugin")).toBe(drop);
   });
 });
 

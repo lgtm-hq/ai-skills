@@ -5,6 +5,6 @@ export const COPILOT_HOST: HostDefinition = {
   id: "copilot",
   label: "GitHub Copilot (plugin CLI)",
   skillDir: ".copilot/skills",
-  defaultMode: "native",
+  defaultMode: "native-plugin",
   native: { kind: "cli", adapter: "copilot-cli", binary: "copilot", stripSourceTag: true },
 };

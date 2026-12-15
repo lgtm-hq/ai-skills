@@ -218,11 +218,13 @@ def plan(request: Request) -> Plan:
         artifacts={**profile.artifacts, **{item.id: item.digest for item in verified}},
         exclude=tuple(sorted(set(profile.exclude) | set(request.excludes))),
         deny=tuple(sorted(set(profile.deny) | set(request.denies))),
+        modes=dict(profile.modes),
     )
     current = Profile(
         artifacts=dict(profile.artifacts),
         exclude=tuple(sorted(set(profile.exclude))),
         deny=tuple(sorted(set(profile.deny))),
+        modes=dict(profile.modes),
     )
     return Plan(
         packages=verified,

@@ -286,10 +286,8 @@ def test_unwritable_profile_directory_is_reported_without_traceback(
     [
         ("apiVersion: ai-skills.dev/selection/v2\n", "apiVersion must be"),
         ("apiVersion: ai-skills.dev/selection/v1\nextra: 1\n", "unknown key"),
-        (
-            "apiVersion: ai-skills.dev/selection/v1\nmodes: {codex: user-explode}\n",
-            "modes is reserved",
-        ),
+        (f"{API}modes: {{codex: plugin}}\n", "expected one of"),
+        (f"{API}modes: {{Codex: user-explode}}\n", "invalid host ID"),
         ("apiVersion: a\napiVersion: b\n", "duplicate key"),
         (
             "apiVersion: ai-skills.dev/selection/v1\nartifacts: {x/y: sha256:00}\n",
@@ -310,11 +308,11 @@ def test_unwritable_profile_directory_is_reported_without_traceback(
         (f"{API}exclude: 0\n", "exclude must be a list"),
         (f"{API}deny: false\n", "deny must be a list"),
         (f"{API}deny: ''\n", "deny must be a list"),
-        (f"{API}modes: 0\n", "modes is reserved"),
+        (f"{API}modes: 0\n", "modes must be a mapping"),
     ],
 )
 def test_profile_reading_is_strict(text: str, message: str) -> None:
-    """Unknown versions, keys, reserved data and malformed values fail."""
+    """Unknown versions, keys and malformed values fail."""
     with pytest.raises(InstallError, match=message):
         parse_profile(text, source="selection.yaml")
 
@@ -422,3 +420,17 @@ def test_text_report_lists_verification_and_kept_set(
     assert_that(lines[-1]).is_equal_to(
         f"install: profile written: {profile_path(consumer)}"
     )
+
+
+def test_profile_modes_round_trip_and_survive_engine_writes(tmp_path: Path) -> None:
+    """Delivery modes per host parse, serialize sorted and are preserved."""
+    text = f"{API}modes:\n  cursor: repo-materialize\n  codex: user-explode\n"
+    profile = parse_profile(text, source="selection.yaml")
+    assert_that(dict(profile.modes)).is_equal_to(
+        {"codex": "user-explode", "cursor": "repo-materialize"},
+    )
+    path = tmp_path / "selection.yaml"
+    write_profile(path, profile)
+    document = yaml.safe_load(path.read_text())
+    assert_that(list(document["modes"])).is_equal_to(["codex", "cursor"])
+    assert_that(load_profile(path)).is_equal_to(profile)

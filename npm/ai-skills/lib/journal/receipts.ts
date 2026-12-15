@@ -3,7 +3,7 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import type { AdapterId, Scope } from "../adapters/types.ts";
+import type { AdapterId, StateScope as Scope } from "../adapters/types.ts";
 import { arePluginEntriesValid, LOCKFILE_VERSION, readLockfile } from "../lockfile.ts";
 import type { GatewayLock, LockEnvironment, PluginLockEntry } from "../lockfile.ts";
 import { isCode, writeDurable } from "./durable.ts";

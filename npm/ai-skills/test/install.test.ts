@@ -1343,7 +1343,7 @@ describe("native projectors", () => {
         agents: ["codex"],
         projector: "native" as const,
       }),
-    ).rejects.toThrow('Native projector is not supported for agent "codex"');
+    ).rejects.toThrow('Native plugin delivery is not supported for agent "codex"');
   });
 
   test("does not uninstall when Claude Code plugin install fails", async () => {

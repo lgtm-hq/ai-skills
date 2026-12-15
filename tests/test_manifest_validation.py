@@ -123,6 +123,7 @@ def test_every_record_matches_its_closed_schema(manifest_repo: Path) -> None:
         ("bad-role", "schema"),
         ("bad-mode", "schema"),
         ("bad-transport", "schema"),
+        ("bad-repo-materialize", "schema"),
         ("extension-does-not-open-object", "schema"),
     ],
 )

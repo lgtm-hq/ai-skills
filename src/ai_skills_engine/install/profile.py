@@ -1,16 +1,17 @@
-"""Machine-local consumer profile: pins, excludes and origin denies.
+"""Machine-local consumer profile: pins, excludes, origin denies and modes.
 
 ``~/.config/ai-skills/selection.yaml`` (or ``$XDG_CONFIG_HOME/ai-skills/``
 when that is absolute) records one digest pin per installed package artifact
-plus the consumer's excludes and denies, so ``update`` replays them. ``modes``
-is reserved for delivery modes (#581) and must stay empty here. Reading is
-strict; writes are atomic (temporary file, fsync, rename).
+plus the consumer's excludes and denies, so ``update`` replays them, and the
+delivery mode chosen per host (``modes``, written by the gateway; #581).
+Reading is strict; writes are atomic (temporary file, fsync, rename).
 """
 
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import get_args
 
 import yaml
 
@@ -23,10 +24,13 @@ from ai_skills_engine.install.selectors import (
     make_selector,
     parse_origin,
 )
+from ai_skills_engine.manifest.identity import Mode
 from ai_skills_engine.registry.registry import load_unique_yaml_text
 
 PROFILE_API_VERSION = "ai-skills.dev/selection/v1"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+HOST_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+MODES = frozenset(get_args(Mode.__value__))
 _KEYS = frozenset({"apiVersion", "artifacts", "exclude", "deny", "modes"})
 
 
@@ -38,11 +42,13 @@ class Profile:
         artifacts: Pinned digest per qualified package ID.
         exclude: Persisted capability and package excludes.
         deny: Persisted origin denies.
+        modes: Delivery mode per host ID.
     """
 
     artifacts: Mapping[str, str] = field(default_factory=dict)
     exclude: tuple[Selector, ...] = ()
     deny: tuple[str, ...] = ()
+    modes: Mapping[str, Mode] = field(default_factory=dict)
 
 
 def default_path(*, env: Mapping[str, str], home: Path) -> Path:
@@ -133,6 +139,30 @@ def _artifacts(value: object) -> dict[str, str]:
     return dict(value)
 
 
+def _modes(value: object) -> dict[str, Mode]:
+    """Parse ``modes``: a delivery mode per host ID.
+
+    Args:
+        value: Raw YAML value.
+
+    Returns:
+        Mode by host ID.
+
+    Raises:
+        InstallError: For a malformed host ID or an unknown mode.
+    """
+    if not isinstance(value, dict):
+        raise InstallError("profile modes must be a mapping")
+    for host, mode in value.items():
+        if not isinstance(host, str) or not HOST_ID.fullmatch(host):
+            raise InstallError(f"profile modes: invalid host ID {host!r}")
+        if mode not in MODES:
+            raise InstallError(
+                f"profile modes.{host}: expected one of {', '.join(sorted(MODES))}",
+            )
+    return dict(value)
+
+
 def _present(document: dict[object, object], key: str, empty: object) -> object:
     """Return a field's raw value, mapping only absent or ``null`` to empty.
 
@@ -164,7 +194,7 @@ def parse_profile(text: str, *, source: str) -> Profile:
         Typed profile.
 
     Raises:
-        InstallError: For unknown keys, versions, reserved data or bad values.
+        InstallError: For unknown keys, versions or bad values.
     """
     try:
         document = load_unique_yaml_text(text=text, source=source)
@@ -177,13 +207,12 @@ def parse_profile(text: str, *, source: str) -> Profile:
         raise InstallError(f"{source}: unknown key(s) {', '.join(map(str, unknown))}")
     if document.get("apiVersion") != PROFILE_API_VERSION:
         raise InstallError(f"{source}: apiVersion must be {PROFILE_API_VERSION}")
-    if document.get("modes") not in (None, {}):
-        raise InstallError(f"{source}: modes is reserved for delivery modes (#581)")
     try:
         return Profile(
             artifacts=_artifacts(_present(document, "artifacts", {})),
             exclude=_excludes(_present(document, "exclude", [])),
             deny=_denies(_present(document, "deny", [])),
+            modes=_modes(_present(document, "modes", {})),
         )
     except InstallError as error:
         raise InstallError(f"{source}: {error}") from error
@@ -224,7 +253,7 @@ def dump_profile(profile: Profile) -> bytes:
         "artifacts": dict(sorted(profile.artifacts.items())),
         "exclude": [{str(item.kind): item.id} for item in sorted(set(profile.exclude))],
         "deny": [{"origin": origin} for origin in sorted(set(profile.deny))],
-        "modes": {},
+        "modes": dict(sorted(profile.modes.items())),
     }
     return yaml.safe_dump(document, sort_keys=False).encode("utf-8")
 

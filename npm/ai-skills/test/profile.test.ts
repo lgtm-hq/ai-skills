@@ -1,0 +1,110 @@
+import { describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parse } from "yaml";
+
+import type { AdapterPlan } from "../lib/adapters/types.ts";
+import { install } from "../lib/install.ts";
+import { defaultProfilePath, readProfileModes, writeProfileModes } from "../lib/profile.ts";
+import { skillSources } from "./fixtures/state.ts";
+
+async function withDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(tmpdir(), "ai-skills-profile-"));
+  try {
+    return await run(dir);
+  } finally {
+    await rm(dir, { force: true, recursive: true });
+  }
+}
+
+describe("consumer profile modes", () => {
+  test("follows the engine's location rule", () => {
+    expect(defaultProfilePath({}, "/home/u")).toBe("/home/u/.config/ai-skills/selection.yaml");
+    expect(defaultProfilePath({ XDG_CONFIG_HOME: "/xdg" }, "/home/u")).toBe(
+      "/xdg/ai-skills/selection.yaml",
+    );
+    expect(defaultProfilePath({ XDG_CONFIG_HOME: "relative" }, "/home/u")).toBe(
+      "/home/u/.config/ai-skills/selection.yaml",
+    );
+  });
+
+  test("creates the profile, merges modes and keeps the engine's other keys", async () => {
+    await withDir(async (dir) => {
+      const path = join(dir, "selection.yaml");
+      expect(await readProfileModes(path)).toEqual({});
+      await writeProfileModes(path, { cursor: "repo-materialize" });
+      expect(await readProfileModes(path)).toEqual({ cursor: "repo-materialize" });
+
+      const engine =
+        "apiVersion: ai-skills.dev/selection/v1\n" +
+        "artifacts:\n  lgtm-hq/review: sha256:" +
+        "a".repeat(64) +
+        "\n" +
+        "exclude:\n  - capability: lgtm-hq/review:skill/lint\n" +
+        "deny: []\nmodes:\n  codex: user-explode\n";
+      await writeFile(path, engine);
+      await writeProfileModes(path, { "claude-code": "native-plugin" });
+      const document = parse(await readFile(path, "utf8"));
+      expect(document).toEqual({
+        apiVersion: "ai-skills.dev/selection/v1",
+        artifacts: { "lgtm-hq/review": `sha256:${"a".repeat(64)}` },
+        deny: [],
+        exclude: [{ capability: "lgtm-hq/review:skill/lint" }],
+        modes: { "claude-code": "native-plugin", codex: "user-explode" },
+      });
+    });
+  });
+
+  test("rejects a malformed profile", async () => {
+    await withDir(async (dir) => {
+      const path = join(dir, "selection.yaml");
+      await writeFile(path, "apiVersion: ai-skills.dev/selection/v2\n");
+      await expect(readProfileModes(path)).rejects.toThrow("apiVersion must be");
+      await writeFile(
+        path,
+        "apiVersion: ai-skills.dev/selection/v1\nmodes:\n  notepad: user-explode\n",
+      );
+      await expect(readProfileModes(path)).rejects.toThrow("modes.notepad");
+      await writeFile(path, "apiVersion: ai-skills.dev/selection/v1\nmodes:\n  codex: explode\n");
+      await expect(readProfileModes(path)).rejects.toThrow("modes.codex");
+      await writeFile(path, "apiVersion: a\napiVersion: b\n");
+      await expect(readProfileModes(path)).rejects.toThrow();
+    });
+  });
+
+  test("a host's profile mode picks its delivery when nothing is locked", async () => {
+    await withDir(async (dir) => {
+      const home = join(dir, "home");
+      await mkdir(home, { recursive: true });
+      const profilePath = join(dir, "selection.yaml");
+      await writeProfileModes(profilePath, { cursor: "user-explode" });
+      const plans: AdapterPlan[] = [];
+      await install(
+        {
+          agents: ["cursor"],
+          bundle: null,
+          copy: false,
+          global: true,
+          onConflict: null,
+          project: false,
+          skills: ["lint"],
+          vendor: null,
+          yes: true,
+        },
+        undefined,
+        undefined,
+        { cwd: dir, home },
+        {
+          dryRun: (composed) => plans.push(...composed),
+          profilePath,
+          sourceRoot: null,
+          sourceSkills: await skillSources(["lint"]),
+        },
+      );
+      expect(plans.map((plan) => [plan.adapter, plan.mode, plan.scope])).toEqual([
+        ["skill-explode", "user-explode", "user"],
+      ]);
+    });
+  });
+});

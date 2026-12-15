@@ -1,4 +1,5 @@
-import type { AdapterId, Deviation, SupportReport, SupportRequest } from "./types.ts";
+import { modeScopeGate } from "../modes/plan.ts";
+import type { AdapterId, Deviation, Mode, SupportReport, SupportRequest } from "./types.ts";
 
 /**
  * Build a support report. The state stays `unverified` unless recorded
@@ -31,19 +32,24 @@ export function supportReport(
 }
 
 /**
- * Refuse a request outside the adapter's mode or role, or without a local source.
+ * Refuse a request outside the adapter's hosts, modes or roles, a mode and
+ * scope that do not go together, or a request without a local source.
  */
 export function routeGate(
   request: SupportRequest,
-  expected: { mode: SupportRequest["mode"]; hosts: readonly string[] },
+  expected: { modes: readonly Mode[]; hosts: readonly string[]; roles?: readonly string[] },
 ): string | null {
   if (!expected.hosts.includes(request.host)) {
     return `host ${request.host} is not served by this adapter`;
   }
-  if (request.mode !== expected.mode) {
-    return `this adapter delivers mode ${expected.mode}, not ${request.mode}`;
+  if (!expected.modes.includes(request.mode)) {
+    return `this adapter delivers ${expected.modes.join(" or ")}, not ${request.mode}`;
   }
-  if (request.role !== "skill") {
+  const scope = modeScopeGate(request.mode, request.scope);
+  if (scope) {
+    return scope;
+  }
+  if (!(expected.roles ?? ["skill"]).includes(request.role)) {
     return `role ${request.role} has no projection yet (#583)`;
   }
   if (!request.localSource) {

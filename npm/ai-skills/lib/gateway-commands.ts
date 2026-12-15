@@ -1,6 +1,6 @@
-import { readdir, rmdir, unlink } from "node:fs/promises";
+import { readdir, readFile, realpath, rmdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 
 import {
   isMovedFromRepo,
@@ -26,6 +26,7 @@ import {
   pruneMissingLockEntries,
   reconcileLock,
   skillNamesFromFiles,
+  stampDelivery,
 } from "./lockfile.ts";
 import { resolveScope } from "./options.ts";
 import { getPackageVersion } from "./package-version.ts";
@@ -43,11 +44,27 @@ import {
   resolveTrackedPath,
   unlinkDestSkillSymlink,
 } from "./adapters/shared/skill-explode.ts";
-import type { AdapterPlan } from "./adapters/types.ts";
-import { adapterFingerprints, composeInstallPlans, irreversibleEffects } from "./install-plan.ts";
+import { nodeReadOnlyFs } from "./adapters/fs.ts";
+import type { AdapterPlan, RepoContext } from "./adapters/types.ts";
+import {
+  adapterFingerprints,
+  composeInstallPlans,
+  irreversibleEffects,
+  receiptDelivery,
+} from "./install-plan.ts";
 import { readInstallState } from "./journal/receipts.ts";
+import type { Receipt } from "./journal/receipts.ts";
 import { withStateSession } from "./journal/recover.ts";
 import type { DynamicOps, JournalHooks } from "./journal/recover.ts";
+import {
+  MarkerBlockTamperedError,
+  parseMarkerConfigKey,
+  removeMarkerBlock,
+} from "./modes/marker-block.ts";
+import { readExcludeBlock, patternPath } from "./modes/git-exclude.ts";
+import { finalizeRepoPlans, pruneExcludeBlock, readRepoContext } from "./modes/repo.ts";
+import { currentHash } from "./journal/journal.ts";
+import type { GitRunner } from "./modes/repo.ts";
 import { runSkills, unmanagedRequiredMessage } from "./skills-runner.ts";
 
 /**
@@ -98,6 +115,8 @@ export async function updateSkills(
     sourceSkills?: Record<string, string>;
     storeRoot?: string;
     warn?: (message: string) => void;
+    /** Reads the project's repository (`repo-materialize`); injectable for tests. */
+    git?: GitRunner;
   } = {},
 ): Promise<{ pruned: string[]; updated: string[] }> {
   const scope = resolveScope(options);
@@ -164,6 +183,10 @@ export async function updateSkills(
         Record<string, { root: string; files: Record<string, string> }>
       > = {};
       const plans: AdapterPlan[] = [];
+      const repo =
+        prunedLock.scope === "project"
+          ? await readRepoContext(environment.cwd ?? process.cwd(), dependencies.git)
+          : null;
       for (const pluginId of updated) {
         const entry = selected[pluginId]!;
         const skills = await currentPluginSkills(pluginId, entry);
@@ -173,12 +196,23 @@ export async function updateSkills(
           lock: prunedLock,
           scope: prunedLock.scope,
         });
-        const pluginPlans = await composeInstallPlans(composition);
+        const pluginPlans = await composeInstallPlans(
+          {
+            ...composition,
+            aliases: session.receipt?.aliases ?? {},
+            ownedPaths: Object.keys(session.receipt?.paths ?? {}),
+            repo,
+          },
+          undefined,
+          { finalize: false },
+        );
         plans.push(...pluginPlans);
         owned[pluginId] = Object.fromEntries(
           pluginPlans.flatMap((plan) => (plan.owns ? [[plan.host, plan.owns]] : [])),
         );
       }
+      // One exclude edit (and one per shared file) for every updated plugin.
+      await finalizeRepoPlans(plans, nodeReadOnlyFs);
       await assertPlansInsideRoots(plans);
       for (const note of plans.flatMap((plan) => plan.notes)) {
         warn(note);
@@ -236,7 +270,8 @@ export async function updateSkills(
               },
               policy: session.receipt?.fingerprints.policy ?? null,
             },
-            plugins,
+            ...receiptDelivery(session.receipt, plans),
+            plugins: stampDelivery(plugins, prunedLock.scope),
           },
           ops: planOps(plans),
           ...(stale.length === 0
@@ -304,12 +339,18 @@ export async function removeSkills(
     lockEnvironment?: Parameters<typeof reconcileLock>[1];
     run?: typeof runSkills;
     warn?: (message: string) => void;
+    /** Reads the project's repository (exclude block); injectable for tests. */
+    git?: GitRunner;
   } = {},
 ): Promise<string[]> {
   const scope = resolveScope(options);
   const hash = dependencies.hash ?? hashFile;
   const warn = dependencies.warn ?? ((message) => console.warn(message));
   const environment = dependencies.lockEnvironment ?? {};
+  const repo =
+    scope === "project"
+      ? await readRepoContext(environment.cwd ?? process.cwd(), dependencies.git)
+      : null;
   return withStateSession(
     {
       env: environment,
@@ -328,6 +369,9 @@ export async function removeSkills(
       }
       const plugins = { ...lock.plugins };
       selected.forEach((pluginId) => delete plugins[pluginId]);
+      // Directories the exclude block lists: excluded repo output the removal
+      // may clean up (only receipt-owned, unmodified, unreferenced files).
+      const excludedDirs = repo ? await excludedDirectories(repo) : [];
       try {
         await session.transact({
           dynamic: async (ops) => {
@@ -339,10 +383,15 @@ export async function removeSkills(
                 warn,
               });
             }
+            await removeExcludedOutput(selected, session.receipt, plugins, excludedDirs, ops);
+            await removeSharedEdits(selected, session.receipt, repo, ops, warn);
           },
           dynamicOrigin: {
             origin: { adapter: "gateway", host: "", owner: "" },
-            roots: selected.flatMap((pluginId) => installRoots(lock.plugins[pluginId]!)),
+            roots: [
+              ...selected.flatMap((pluginId) => installRoots(lock.plugins[pluginId]!)),
+              ...excludedDirs,
+            ],
           },
           hooks: dependencies.journal,
           keepGenerations: options.keepGenerations,
@@ -367,6 +416,164 @@ export async function removeSkills(
       return selected;
     },
   );
+}
+
+/**
+ * Absolute directories the repository's exclude block lists.
+ */
+async function excludedDirectories(repo: RepoContext): Promise<string[]> {
+  const text = await readFile(repo.excludePath, "utf8").catch((error: unknown) => {
+    if (isAbsentFsError(error)) {
+      return "";
+    }
+    throw error;
+  });
+  return (readExcludeBlock(text)?.entries ?? [])
+    .filter((entry) => entry.endsWith("/"))
+    .map((entry) => join(repo.top, ...patternPath(entry).split("/")));
+}
+
+/**
+ * Delete excluded repository output the removed plugins leave behind (the
+ * shared skill store, for example), so a full remove leaves the repository
+ * as it was and the exclude block can go.
+ *
+ * Only files the receipt records as owned by a removed plugin, inside a
+ * directory the exclude block lists, whose content still matches, and that no
+ * remaining plugin links to are removed; emptied listed directories go too.
+ */
+async function removeExcludedOutput(
+  removed: string[],
+  receipt: Receipt | null,
+  remaining: Record<string, import("./lockfile.ts").PluginLockEntry>,
+  excludedDirs: string[],
+  ops: DynamicOps,
+): Promise<void> {
+  if (excludedDirs.length === 0) {
+    return;
+  }
+  const owners = new Set(removed);
+  const inside = (path: string, dir: string) => path === dir || path.startsWith(`${dir}${sep}`);
+  const referenced = await linkedTargets(remaining);
+  for (const [path, owned] of Object.entries(receipt?.paths ?? {})) {
+    if (
+      !owners.has(owned.owner) ||
+      !excludedDirs.some((dir) => inside(path, dir)) ||
+      referenced.some((dir) => inside(path, dir)) ||
+      (await currentHash(path)) !== owned.hash
+    ) {
+      continue;
+    }
+    await ops.removeFile(path);
+  }
+  for (const dir of excludedDirs) {
+    if (!referenced.some((target) => inside(dir, target) || inside(target, dir))) {
+      await pruneEmptyTree(dir, ops);
+    }
+  }
+}
+
+/**
+ * Real directories the remaining plugins' symlinked destinations point at.
+ */
+async function linkedTargets(
+  plugins: Record<string, import("./lockfile.ts").PluginLockEntry>,
+): Promise<string[]> {
+  const targets: string[] = [];
+  for (const entry of Object.values(plugins)) {
+    for (const install of Object.values(entry.agents)) {
+      if (install.root.startsWith("cli:")) {
+        continue;
+      }
+      for (const name of skillNamesFromFiles(install.files)) {
+        try {
+          targets.push(await realpath(join(install.root, name)));
+        } catch (error) {
+          if (!isAbsentFsError(error)) {
+            throw error;
+          }
+        }
+      }
+    }
+  }
+  return targets;
+}
+
+/**
+ * Remove `dir` and its subdirectories once they are empty (deepest first).
+ */
+async function pruneEmptyTree(dir: string, ops: DynamicOps): Promise<void> {
+  let entries: import("node:fs").Dirent[];
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    if (isAbsentFsError(error)) {
+      return;
+    }
+    throw error;
+  }
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      await pruneEmptyTree(join(dir, entry.name), ops);
+    }
+  }
+  try {
+    await ops.removeDir(dir);
+  } catch (error) {
+    if (!isAbsentOrOccupied(error)) {
+      throw error;
+    }
+  }
+}
+
+/**
+ * Undo the shared-file edits of removed plugins, journaled with preimages.
+ *
+ * Each removed plugin's marker blocks come out (hash-checked: an edited
+ * block is kept and reported, never removed). The exclude block then keeps
+ * only patterns that still name something on disk, and goes away entirely
+ * once nothing it lists remains.
+ */
+async function removeSharedEdits(
+  removed: string[],
+  receipt: Receipt | null,
+  repo: RepoContext | null,
+  ops: DynamicOps,
+  warn: (message: string) => void,
+): Promise<void> {
+  const owners = new Set(removed);
+  for (const [configKey, owned] of Object.entries(receipt?.configKeys ?? {})) {
+    const block = parseMarkerConfigKey(configKey);
+    if (!block || !owners.has(owned.owner)) {
+      continue;
+    }
+    let text: string;
+    try {
+      text = await readFile(block.path, "utf8");
+    } catch (error) {
+      if (isAbsentFsError(error)) {
+        continue;
+      }
+      throw error;
+    }
+    try {
+      const after = removeMarkerBlock(text, block.key, block.path);
+      if (after !== text) {
+        await ops.writeShared(block.path, after);
+      }
+    } catch (error) {
+      if (!(error instanceof MarkerBlockTamperedError)) {
+        throw error;
+      }
+      warn(`kept ${block.path}: ${error.message}`);
+    }
+  }
+  if (repo) {
+    const pruned = await pruneExcludeBlock(repo, nodeReadOnlyFs);
+    if (pruned) {
+      await ops.writeShared(pruned.path, pruned.content);
+    }
+  }
 }
 
 /**

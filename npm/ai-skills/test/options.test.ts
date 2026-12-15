@@ -23,10 +23,12 @@ describe("--unmanaged placement", () => {
 
 describe("parseArguments", () => {
   test("defaults to the install command", () => {
-    expect(parseArguments(["--global", "--bundle", "review"])).toEqual({
+    expect(parseArguments(["--scope", "user", "--bundle", "review"])).toEqual({
       command: "install",
+      notices: [],
       options: {
         agents: [],
+        allowMarkerBlock: false,
         bundle: "review",
         copy: false,
         dryRun: false,
@@ -34,10 +36,12 @@ describe("parseArguments", () => {
         global: true,
         keepGenerations: null,
         migrate: null,
+        mode: null,
         onConflict: null,
         project: false,
         projector: null,
         repair: false,
+        scope: "user",
         skills: [],
         unmanaged: false,
         vendor: null,
@@ -45,7 +49,96 @@ describe("parseArguments", () => {
       },
     });
   });
+});
 
+describe("delivery mode and scope flags", () => {
+  test("--mode and --scope set the plan axis and keep the legacy fields in step", () => {
+    const { notices, options } = parseArguments([
+      "--mode",
+      "repo-materialize",
+      "--scope",
+      "project",
+      "--allow-marker-block",
+    ]);
+    expect(notices).toEqual([]);
+    expect(options).toMatchObject({
+      allowMarkerBlock: true,
+      global: false,
+      mode: "repo-materialize",
+      project: true,
+      projector: "explode",
+      scope: "project",
+    });
+    expect(parseArguments(["--mode", "native-plugin", "--scope", "user"]).options).toMatchObject({
+      global: true,
+      mode: "native-plugin",
+      projector: "native",
+    });
+  });
+
+  test("--global/--project map to --scope with a deprecation notice", () => {
+    expect(parseArguments(["--global"])).toMatchObject({
+      notices: ["--global is deprecated; use --scope user"],
+      options: { global: true, scope: "user" },
+    });
+    expect(parseArguments(["--project"])).toMatchObject({
+      notices: ["--project is deprecated; use --scope project"],
+      options: { project: true, scope: "project" },
+    });
+    expect(() => parseArguments(["--global", "--scope", "project"])).toThrow(
+      "--scope project contradicts --global",
+    );
+  });
+
+  test("--projector maps to a mode for the scope with a deprecation notice", () => {
+    const native = parseArguments(["--projector", "native", "--scope", "user"]);
+    expect(native.options.mode).toBe("native-plugin");
+    expect(native.notices).toEqual(["--projector native is deprecated; use --mode native-plugin"]);
+    // Project-scope explode becomes excluded repo-materialize.
+    expect(parseArguments(["--projector", "explode", "--scope", "project"]).options.mode).toBe(
+      "repo-materialize",
+    );
+    expect(parseArguments(["--projector", "explode", "--scope", "user"]).options.mode).toBe(
+      "user-explode",
+    );
+    // Without a scope the mode waits for the scope; the projector stays.
+    expect(parseArguments(["--projector", "explode"]).options).toMatchObject({
+      mode: null,
+      projector: "explode",
+    });
+    expect(() => parseArguments(["--projector", "native", "--mode", "user-explode"])).toThrow(
+      "contradicts --projector native",
+    );
+  });
+
+  test("rejects a mode that cannot deliver to the requested scope, never rerouting it", () => {
+    expect(() => parseArguments(["--mode", "user-explode", "--scope", "project"])).toThrow(
+      "project scope uses repo-materialize",
+    );
+    expect(() => parseArguments(["--mode", "repo-materialize", "--scope", "user"])).toThrow(
+      "user scope uses user-explode",
+    );
+    expect(() =>
+      parseArguments(["--projector", "explode", "--project", "--mode", "user-explode"]),
+    ).toThrow("not a valid delivery");
+  });
+
+  test("rejects unknown modes and scopes, and install-only flags elsewhere", () => {
+    expect(() => parseArguments(["--mode", "explode"])).toThrow("--mode must be one of");
+    expect(() => parseArguments(["--scope", "global"])).toThrow("--scope must be one of");
+    expect(() => parseArguments(["update", "--mode", "user-explode"])).toThrow(
+      "does not accept install source options",
+    );
+    expect(() => parseArguments(["remove", "--allow-marker-block"])).toThrow(
+      "does not accept install source options",
+    );
+    expect(() =>
+      parseArguments(["--vendor", "anthropics", "--mode", "native-plugin", "--scope", "user"]),
+    ).toThrow("first-party only");
+  });
+});
+
+describe("parseArguments (continued)", () => {
   test("accepts an unattended vendor plugin install", () => {
     const parsed = parseArguments([
       "install",

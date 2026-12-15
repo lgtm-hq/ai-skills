@@ -33,7 +33,7 @@ const DROP_HOSTS = [CURSOR_HOST.id];
  * Support for one Cursor tree-drop cell, with the recorded #584 deviation.
  */
 function dropSupport(request: SupportRequest): SupportReport {
-  const reason = routeGate(request, { hosts: DROP_HOSTS, mode: "native" });
+  const reason = routeGate(request, { hosts: DROP_HOSTS, modes: ["native-plugin"] });
   if (reason) {
     return supportReport("cursor-drop", request, { route: "unavailable", reason });
   }
@@ -67,7 +67,7 @@ function dropSupport(request: SupportRequest): SupportReport {
 export const cursorDropAdapter: DestinationAdapter = {
   id: "cursor-drop",
   hosts: DROP_HOSTS,
-  mode: "native",
+  modes: ["native-plugin"],
   opKinds: ["mkdir", "write-file", "symlink", "remove-owned"],
   hostExec: [],
   recovery: "reversible",

@@ -1,5 +1,8 @@
 import { isKnownHost } from "./adapters/hosts.ts";
+import { MODES, SCOPES } from "./adapters/types.ts";
+import type { Mode, Scope } from "./adapters/types.ts";
 import { PROJECTOR_EXPLODE, PROJECTOR_NATIVE } from "./lockfile.ts";
+import { isMode, isScope, resolveDeliveryFlags } from "./modes/plan.ts";
 
 /**
  * Minimum supported version of the upstream skills CLI (npm package `skills`).
@@ -27,11 +30,19 @@ const ENGINE_INSTALL_ONLY = new Set(["--exclude", "--deny-origin"]);
  */
 export function parseArguments(argv: string[]): {
   command: string;
+  /** Deprecation notices for old flag spellings, printed by the CLI. */
+  notices: string[];
   options: {
     engine: string[];
     agents: string[];
+    /** `--allow-marker-block`: shared single files may get a managed block. */
+    allowMarkerBlock: boolean;
     bundle: string | null;
     copy: boolean;
+    /** `--mode`: delivery mode (set from a deprecated `--projector` too). */
+    mode: Mode | null;
+    /** `--scope`: install scope (set from deprecated `--global/--project` too). */
+    scope: Scope | null;
     /** `rollback --dry-run`: print the compensating plan only. */
     dryRun: boolean;
     global: boolean;
@@ -62,8 +73,11 @@ export function parseArguments(argv: string[]): {
   const args = commands.has(argv[0]!) ? argv.slice(1) : argv;
   const options: ReturnType<typeof parseArguments>["options"] = {
     agents: [],
+    allowMarkerBlock: false,
     bundle: null,
     copy: false,
+    mode: null,
+    scope: null,
     dryRun: false,
     engine: [],
     global: false,
@@ -127,6 +141,20 @@ export function parseArguments(argv: string[]): {
       }
       options.projector = value;
       index += 1;
+    } else if (argument === "--mode") {
+      if (!isMode(value)) {
+        throw new Error(`--mode must be one of ${MODES.join(", ")}`);
+      }
+      options.mode = value;
+      index += 1;
+    } else if (argument === "--scope") {
+      if (!isScope(value)) {
+        throw new Error(`--scope must be one of ${SCOPES.join(", ")}`);
+      }
+      options.scope = value;
+      index += 1;
+    } else if (argument === "--allow-marker-block") {
+      options.allowMarkerBlock = true;
     } else if (argument === "--on-conflict") {
       if (!["keep", "overwrite", "skip"].includes(value!)) {
         throw new Error("--on-conflict must be keep, overwrite, or skip");
@@ -160,9 +188,16 @@ export function parseArguments(argv: string[]): {
   if (unknownAgent) {
     throw new Error(`Unknown agent: ${unknownAgent}`);
   }
-  if (options.global && options.project) {
-    throw new Error("Choose only one scope: --global or --project");
-  }
+  // `--projector` and `--global/--project` map onto `--mode/--scope` (with a
+  // deprecation notice); an invalid mode/scope pair is rejected, never rerouted.
+  const delivery = resolveDeliveryFlags({
+    global: options.global,
+    mode: options.mode,
+    project: options.project,
+    projector: options.projector,
+    scope: options.scope,
+  });
+  Object.assign(options, delivery.flags);
   if (options.vendor && options.bundle) {
     throw new Error("Choose only one source: --vendor or --bundle");
   }
@@ -202,13 +237,17 @@ export function parseArguments(argv: string[]): {
     throw new Error("vendors does not accept options");
   }
   if (options.vendor && options.projector === PROJECTOR_NATIVE) {
-    throw new Error(
-      "--projector native is first-party only; omit --vendor or use --projector explode",
-    );
+    throw new Error("--mode native-plugin is first-party only; omit --vendor or use a file mode");
   }
   if (
     ["adopt", "doctor", "list", "remove", "rollback", "update"].includes(command) &&
-    (options.bundle || options.copy || options.onConflict || options.vendor || options.projector)
+    (options.bundle ||
+      options.copy ||
+      options.onConflict ||
+      options.vendor ||
+      options.projector ||
+      options.mode ||
+      options.allowMarkerBlock)
   ) {
     throw new Error(`${command} does not accept install source options`);
   }
@@ -224,7 +263,7 @@ export function parseArguments(argv: string[]): {
   if (options.migrate && !isKnownHost(options.migrate)) {
     throw new Error(`Unknown agent: ${options.migrate}`);
   }
-  return { command, options };
+  return { command, notices: delivery.notices, options };
 }
 
 /**
@@ -247,7 +286,7 @@ export function validateUnattendedOptions(options: {
     return;
   }
   if (!options.global && !options.project) {
-    throw new Error("-y requires an explicit --global or --project scope");
+    throw new Error("-y requires an explicit --scope user or --scope project");
   }
   if (options.agents.length === 0 && !options.unmanaged) {
     throw new Error("-y requires at least one -a/--agent");
@@ -290,7 +329,7 @@ export function validateUnattendedCommandOptions(
     return;
   }
   if (!options.global && !options.project) {
-    throw new Error("-y requires an explicit --global or --project scope");
+    throw new Error("-y requires an explicit --scope user or --scope project");
   }
   if (rules.requireAgents !== false && options.agents.length === 0) {
     throw new Error("-y requires at least one -a/--agent");

@@ -8,6 +8,6 @@ export const CODEX_HOST: HostDefinition = {
   id: "codex",
   label: "Codex (~/.codex/skills)",
   skillDir: ".codex/skills",
-  defaultMode: "explode",
+  defaultMode: "user-explode",
   native: null,
 };

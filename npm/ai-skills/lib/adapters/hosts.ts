@@ -2,7 +2,7 @@ import { CLAUDE_CODE_HOST } from "./claude-code/host.ts";
 import { CODEX_HOST } from "./codex/host.ts";
 import { COPILOT_HOST } from "./copilot/host.ts";
 import { CURSOR_HOST } from "./cursor/host.ts";
-import type { HostDefinition, Mode, NativeRoute, Scope } from "./types.ts";
+import type { HostDefinition, Mode, NativeRoute, Scope, StateScope } from "./types.ts";
 import { join } from "node:path";
 
 /**
@@ -68,10 +68,10 @@ export function nativeHostIds(): string[] {
 }
 
 /**
- * Projector a host uses when neither the lock nor doctor decides.
+ * Delivery mode a host uses when neither the lock, the profile nor doctor decides.
  */
 export function defaultHostMode(id: string): Mode {
-  return BY_ID.get(id)?.defaultMode ?? "explode";
+  return BY_ID.get(id)?.defaultMode ?? "user-explode";
 }
 
 /**
@@ -86,7 +86,7 @@ export function treeHostIds(): string[] {
  */
 export function hostPluginsRoot(
   id: string,
-  environment: { cwd: string; home: string; scope: Scope },
+  environment: { cwd: string; home: string; scope: Scope | StateScope },
 ): string | null {
   const route = nativeRoute(id);
   if (route?.kind !== "tree") {

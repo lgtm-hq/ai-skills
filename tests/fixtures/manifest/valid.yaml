@@ -82,6 +82,7 @@ policy:
     - release-asset
     - git-marketplace
     - offline
+  repoMaterialize: committed
 overrides:
   migrations:
     - from: local/tools:skill/old

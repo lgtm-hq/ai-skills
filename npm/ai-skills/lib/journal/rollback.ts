@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-import type { Scope } from "../adapters/types.ts";
+import type { StateScope as Scope } from "../adapters/types.ts";
 import type { LockEnvironment } from "../lockfile.ts";
 import { currentHash, JournalTxn, preHash, resultHash } from "./journal.ts";
 import type { ApplyHooks, JournalOp, Preimage } from "./journal.ts";

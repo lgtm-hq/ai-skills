@@ -1,7 +1,8 @@
 import { readdir, rename, rm } from "node:fs/promises";
 import { join, sep } from "node:path";
 
-import type { Scope } from "../adapters/types.ts";
+import { sha256 } from "../adapters/fs.ts";
+import type { StateScope as Scope } from "../adapters/types.ts";
 import { readLockfile } from "../lockfile.ts";
 import type { GatewayLock, LockEnvironment, PluginLockEntry } from "../lockfile.ts";
 import { getPackageVersion } from "../package-version.ts";
@@ -56,6 +57,11 @@ export interface DynamicOps {
   removeDir(path: string): Promise<void>;
   /** Run a host step; resolves to whether it changed host state. */
   exec(op: Extract<JournalOp, { kind: "host-exec" }>, origin: OpOrigin): Promise<boolean>;
+  /**
+   * Rewrite a shared file the gateway does not own (an exclude or marker
+   * block edit), journaling its preimage first. `root` is the file itself.
+   */
+  writeShared(path: string, content: string): Promise<void>;
 }
 
 /** What `transact` commits. */
@@ -373,6 +379,10 @@ export function buildReceipt(txn: JournalTxn, base: Receipt | null): Receipt {
     switch (op.kind) {
       case "write-file":
       case "symlink": {
+        if (op.kind === "write-file" && op.shared) {
+          // Exclude and marker-block edits never make the file owned.
+          break;
+        }
         const pre = progress.begin?.pre;
         paths[op.path] = {
           hash: resultHash(op)!,
@@ -413,11 +423,19 @@ export function buildReceipt(txn: JournalTxn, base: Receipt | null): Receipt {
   }
   const owners = new Set(Object.keys(intent.next.plugins));
   return {
-    aliases: base?.aliases ?? {},
+    // Alias keys start with their owning plugin ID (`aliasKey`); removed
+    // plugins drop their aliases, so a removed capability's destination is free.
+    aliases: Object.fromEntries(
+      Object.entries(intent.next.aliases ?? base?.aliases ?? {}).filter(([key]) =>
+        owners.has(key.split("/")[0]!),
+      ),
+    ),
     artifactDigest: intent.next.artifactDigest,
     committedAt,
     configKeys: Object.fromEntries(
-      Object.entries(base?.configKeys ?? {}).filter(([, value]) => owners.has(value.owner)),
+      Object.entries(intent.next.configKeys ?? base?.configKeys ?? {}).filter(([, value]) =>
+        owners.has(value.owner),
+      ),
     ),
     fingerprints: {
       adapters: { ...base?.fingerprints.adapters, ...intent.next.fingerprints.adapters },
@@ -505,6 +523,15 @@ function dynamicOps(
     async exec(op, opOrigin) {
       const done = await txn.applyDynamic(op, opOrigin, [], hooks);
       return Boolean(done.effective);
+    },
+    async writeShared(path, text) {
+      const content = new TextEncoder().encode(text);
+      await txn.applyDynamic(
+        { content, hash: sha256(content), kind: "write-file", path, shared: true },
+        { ...origin, owner: "" },
+        [path],
+        hooks,
+      );
     },
   };
 }

@@ -27,7 +27,7 @@ import {
   spawnExec,
 } from "../adapters/shared/native-cli.ts";
 import type { ExecResult } from "../adapters/shared/native-cli.ts";
-import type { Op, Scope, WriteFileOp } from "../adapters/types.ts";
+import type { Op, StateScope as Scope, WriteFileOp } from "../adapters/types.ts";
 import type { PluginLockEntry } from "../lockfile.ts";
 import {
   appendDurable,
@@ -83,6 +83,10 @@ export interface NextState {
   plugins: Record<string, PluginLockEntry>;
   artifactDigest: string | null;
   fingerprints: Receipt["fingerprints"];
+  /** Destination aliases after commit; omitted keeps the base receipt's. */
+  aliases?: Receipt["aliases"];
+  /** Keys owned by key (marker blocks) after commit; omitted keeps the base receipt's. */
+  configKeys?: Receipt["configKeys"];
   /** Rollback only: the receipt to restore (generation 0 when none existed). */
   restore?: Receipt;
 }
