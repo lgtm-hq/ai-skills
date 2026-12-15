@@ -20,8 +20,12 @@ name: Validate lintro version
 permissions: {}
 
 concurrency:
-  group: validate-lintro-version-${{ github.ref }}
-  cancel-in-progress: true
+  group: >-
+    validate-lintro-version-${{ github.workflow_ref }}-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.event.pull_request.number
+    || github.run_id
+    }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_attempt }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate:

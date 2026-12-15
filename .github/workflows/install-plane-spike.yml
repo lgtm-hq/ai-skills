@@ -12,8 +12,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: install-plane-spike-${{ github.ref }}
-  cancel-in-progress: false
+  group: >-
+    install-plane-spike-${{ github.workflow_ref }}-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.event.pull_request.number
+    || github.run_id
+    }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_attempt }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
