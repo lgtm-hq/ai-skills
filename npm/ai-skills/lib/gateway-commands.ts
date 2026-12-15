@@ -33,7 +33,7 @@ import {
 import { resolveScope } from "./options.ts";
 import { getPackageVersion } from "./package-version.ts";
 import { nativeRoute } from "./adapters/hosts.ts";
-import { recordedFileRoles, roleEntryDirs } from "./adapters/roles.ts";
+import { recordedFileRoles, roleEntryDirs, roleSharedFiles } from "./adapters/roles.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
 import { cliUninstallOp } from "./adapters/shared/native-cli.ts";
@@ -61,6 +61,7 @@ import { withStateSession } from "./journal/recover.ts";
 import type { DynamicOps, JournalHooks } from "./journal/recover.ts";
 import {
   carryCreated,
+  findMarkerBlock,
   MarkerBlockTamperedError,
   parseMarkerConfigKey,
   removeMarkerBlock,
@@ -215,9 +216,14 @@ export async function updateSkills(
       if (updated.length === 0 && pruned.length === 0) {
         return { pruned, updated };
       }
+      const catalogSkills: Record<string, string[]> = {};
       for (const pluginId of updated) {
         const entry = selected[pluginId]!;
-        checkCatalogPackage(policy, sourceRepo(entry, vendors));
+        // The refresh delivers this skill list and no role inventory: origin
+        // and lineage always apply, the skill role only when skills remain.
+        const skills = await currentPluginSkills(pluginId, entry);
+        catalogSkills[pluginId] = skills;
+        checkCatalogPackage(policy, sourceRepo(entry, vendors), skills.length > 0 ? ["skill"] : []);
         for (const agent of Object.keys(entry.agents)) {
           const locked = agentProjector(entry, agent);
           const deliveryScope = scopeFromState(scope);
@@ -231,7 +237,6 @@ export async function updateSkills(
           );
         }
       }
-      const catalogSkills: Record<string, string[]> = {};
       const owned: Record<
         string,
         Record<string, { root: string; files: Record<string, string> }>
@@ -243,8 +248,7 @@ export async function updateSkills(
           : null;
       for (const pluginId of updated) {
         const entry = selected[pluginId]!;
-        const skills = await currentPluginSkills(pluginId, entry);
-        catalogSkills[pluginId] = skills;
+        const skills = catalogSkills[pluginId]!;
         const composition = await updateComposition(pluginId, entry, skills, {
           dependencies,
           lock: prunedLock,
@@ -1342,22 +1346,49 @@ async function liveRoleHosts(
     const owned = Object.entries(receipt.paths).filter(
       ([path, record]) => record.owner === pluginId && dirs.has(dirname(path)),
     );
+    // Only this host's shared files, and only the block this package owns
+    // in them: a block removed by hand no longer counts, whatever else the
+    // file still holds.
+    const shared = new Set(roleSharedFiles(host, mode, base));
     const blocks = Object.entries(receipt.configKeys).flatMap(([key, record]) => {
       const block = parseMarkerConfigKey(key);
-      return block && record.owner === pluginId ? [block.path] : [];
+      return block && record.owner === pluginId && shared.has(block.path) ? [block] : [];
     });
     const roles = recordedFileRoles(host, mode, base, pluginId, receipt);
     if (roles.length === 0) {
       continue;
     }
-    for (const path of [...owned.map(([path]) => path), ...blocks]) {
+    for (const [path] of owned) {
       if (await live(path)) {
+        hosts.add(host);
+        break;
+      }
+    }
+    for (const block of hosts.has(host) ? [] : blocks) {
+      if (await hasMarkerBlock(block.path, block.key)) {
         hosts.add(host);
         break;
       }
     }
   }
   return hosts;
+}
+
+/**
+ * Whether `path` holds the managed block for `key`. A file with unbalanced
+ * or repeated markers counts as holding it, so a damaged file never makes a
+ * package look removed.
+ */
+async function hasMarkerBlock(path: string, key: string): Promise<boolean> {
+  const read = await readShared(nodeReadOnlyFs, path, "utf8").catch(() => null);
+  if (read === null) {
+    return false;
+  }
+  try {
+    return findMarkerBlock(read.text, key) !== null;
+  } catch {
+    return true;
+  }
 }
 
 /**

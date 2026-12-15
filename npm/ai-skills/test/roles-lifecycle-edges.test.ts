@@ -5,12 +5,14 @@
  */
 import { describe, expect, test } from "bun:test";
 import { mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { parse } from "yaml";
 
 import { envelopeRoot } from "../lib/adapters/envelope.ts";
 import { nodeReadOnlyFs } from "../lib/adapters/fs.ts";
 import { ADAPTERS } from "../lib/adapters/index.ts";
+import type { ReadOnlyFs } from "../lib/adapters/types.ts";
+import { updateSkills } from "../lib/gateway-commands.ts";
 import { readReceipt, scopeStateDir } from "../lib/journal/receipts.ts";
 import { rollbackGeneration } from "../lib/journal/rollback.ts";
 import { readExcludeBlock } from "../lib/modes/git-exclude.ts";
@@ -27,7 +29,14 @@ import {
   withWorld,
   writeCatalog,
 } from "./fixtures/role-world.ts";
-import { git, gitStatus, readOrNull, removeFrom, updateIn } from "./fixtures/repo-world.ts";
+import {
+  ageReceipt,
+  git,
+  gitStatus,
+  readOrNull,
+  removeFrom,
+  updateIn,
+} from "./fixtures/repo-world.ts";
 import type { RepoWorld } from "./fixtures/repo-world.ts";
 
 const env = (world: RepoWorld) => ({ cwd: world.repo, home: world.home });
@@ -89,6 +98,94 @@ describe("update keeps role-only installs", () => {
   }
 });
 
+describe("a hand-removed marker block no longer keeps a role-only package", () => {
+  test("Codex: AGENTS.md without the package's own block is pruned on update", async () => {
+    await withWorld({}, async (world) => {
+      await installWith(world, { agents: ["codex"], items: [RULE], skills: [] });
+      const agents = join(world.repo, "AGENTS.md");
+      // Another tool's block and the user's notes stay; only ours is gone.
+      await writeFile(agents, "notes\n");
+      expect((await updateIn(world)).pruned).toEqual(["plugin"]);
+    });
+  });
+});
+
+describe("a case-only rename retires the old spelling only when it is another file", () => {
+  /**
+   * A view of the real filesystem that answers for `guide.mdc` as a
+   * case-sensitive volume would (absent) or as a case-insensitive one would
+   * (the very file `Guide.mdc`), so both behaviours run on any host.
+   */
+  const caseView = (sensitive: boolean): ReadOnlyFs => {
+    const map = (path: string) =>
+      basename(path) === "guide.mdc" ? join(dirname(path), "Guide.mdc") : path;
+    const absent = (path: string) =>
+      Object.assign(new Error(`ENOENT: no such file or directory, lstat '${path}'`), {
+        code: "ENOENT",
+      });
+    const read =
+      <T>(call: (path: string) => Promise<T>) =>
+      (path: string) =>
+        basename(path) === "guide.mdc" && sensitive
+          ? Promise.reject(absent(path))
+          : call(map(path));
+    return {
+      ...nodeReadOnlyFs,
+      lstat: read(nodeReadOnlyFs.lstat),
+      readFile: read(nodeReadOnlyFs.readFile),
+      stat: read(nodeReadOnlyFs.stat),
+    };
+  };
+
+  for (const sensitive of [true, false]) {
+    test(`${sensitive ? "case-sensitive" : "case-insensitive"} volume`, async () => {
+      await withWorld({}, async (world) => {
+        const rules = join(world.home, ".cursor/rules");
+        const input = (name: string, fs: ReadOnlyFs, owned: Record<string, string> = {}) => ({
+          env: { cwd: world.repo, home: world.home },
+          fs,
+          host: "cursor",
+          kept: {
+            description: "",
+            items: [{ ...RULE, name }],
+            pluginId: PLUGIN,
+            skills: [],
+            version: "1",
+          },
+          mode: "user-explode" as const,
+          options: {
+            ownedHashes: owned,
+            ownerOf: Object.fromEntries(Object.keys(owned).map((path) => [path, PLUGIN])),
+          },
+          owned: [],
+          role: "instruction" as const,
+          scope: "user" as const,
+        });
+        const adapter = ADAPTERS.forHost("cursor", "user-explode")!;
+        // The installed rule, under its old spelling.
+        const first = await adapter.plan(input("Guide", nodeReadOnlyFs));
+        const write = first.ops.find((op) => op.kind === "write-file")!;
+        expect(write.kind === "write-file" && write.path).toBe(join(rules, "Guide.mdc"));
+        await mkdir(rules, { recursive: true });
+        await writeFile(join(rules, "Guide.mdc"), write.kind === "write-file" ? write.content : "");
+        const owned = { [join(rules, "Guide.mdc")]: write.kind === "write-file" ? write.hash : "" };
+
+        const plan = await adapter.plan(input("guide", caseView(sensitive), owned));
+        const removals = plan.ops.flatMap((op) => (op.kind === "remove-owned" ? [op.path] : []));
+        const writes = plan.ops.flatMap((op) => (op.kind === "write-file" ? [op.path] : []));
+        if (sensitive) {
+          // Two files: the new spelling is written and the owned old one retires.
+          expect(removals).toEqual([join(rules, "Guide.mdc")]);
+          expect(writes).toEqual([join(rules, "guide.mdc")]);
+        } else {
+          // One file: the replacement is never deleted.
+          expect(removals).toEqual([]);
+        }
+      });
+    });
+  }
+});
+
 describe("organization policy and role-only installs", () => {
   test("an instruction-only install needs only the instruction role", async () => {
     await withWorld({}, async (world) => {
@@ -106,6 +203,45 @@ describe("organization policy and role-only installs", () => {
       ).rejects.toThrow("policy-blocked: role skill");
     });
   });
+});
+
+describe("an allowed instruction-only package refreshes under the same policy", () => {
+  for (const agent of ["cursor", "codex"]) {
+    test(`${agent}: install, age and update need only the instruction role`, async () => {
+      await withWorld({}, async (world) => {
+        const systemPath = join(world.root, "policy.yaml");
+        await writeFile(
+          systemPath,
+          "apiVersion: ai-skills.dev/policy/v1\nroles: {allow: [instruction]}\n",
+        );
+        await installWith(world, { agents: [agent], items: [RULE], policy: "system", skills: [] });
+        await ageReceipt(world);
+        const result = await updateSkills(
+          { agents: [], global: false, project: true, skills: [], yes: true },
+          {
+            lockEnvironment: env(world),
+            now: () => new Date("2026-12-16T00:00:00.000Z"),
+            policyInputs: {
+              cwd: world.repo,
+              env: {},
+              home: world.home,
+              profilePath: world.profile,
+              systemPath,
+            },
+            sourceRoot: null,
+            sourceSkills: world.sources,
+            warn: () => {},
+          },
+        );
+        expect(result).toEqual({ pruned: [], updated: ["plugin"] });
+        const target =
+          agent === "cursor"
+            ? join(world.repo, ".cursor/rules/conventions.mdc")
+            : join(world.repo, "AGENTS.md");
+        expect(await readOrNull(target)).not.toBeNull();
+      });
+    });
+  }
 });
 
 describe("Cursor plugin manifests are replaced only while they are ours", () => {
@@ -141,6 +277,43 @@ describe("Cursor plugin manifests are replaced only while they are ours", () => 
       await writeFile(manifest, '{"name": "mine"}\n');
       await installWith(world, { ...native, items: [RULE], skills: ["zeta-alpha"] });
       expect(await readOrNull(manifest)).toBe('{"name": "mine"}\n');
+    });
+  });
+});
+
+describe("an identical manifest the receipt never recorded stays the user's", () => {
+  test("a reinstall does not claim it and uninstall leaves it", async () => {
+    await withWorld({}, async (world) => {
+      await writeCatalog(world);
+      const native = { agents: ["cursor"], mode: "native-plugin" as const, scope: "user" as const };
+      await installWith(world, { ...native, items: [RULE] });
+      const manifest = join(
+        world.home,
+        ".cursor/plugins/local",
+        PLUGIN,
+        ".cursor-plugin/plugin.json",
+      );
+      const bytes = (await readOrNull(manifest))!;
+      // The upgrade case: the receipt and lock record predate the Cursor
+      // manifest (base 90200d2c never wrote it), which the user had placed
+      // with exactly the generated bytes.
+      const { dir } = await scopeStateDir("global", env(world));
+      const receiptPath = join(dir, "receipt.json");
+      const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
+      delete receipt.paths[manifest];
+      delete receipt.plugins[PLUGIN].agents.cursor.files[".cursor-plugin/plugin.json"];
+      await writeFile(receiptPath, JSON.stringify(receipt));
+
+      const notes: string[] = [];
+      await installWith(world, { ...native, items: [RULE], warn: (line) => notes.push(line) });
+      expect(notes.join("\n")).toContain(`kept ${manifest}`);
+      const after = (await readReceipt("global", env(world)))!;
+      expect(after.paths[manifest]).toBeUndefined();
+      expect(Object.keys(after.plugins[PLUGIN]!.agents.cursor!.files)).not.toContain(
+        ".cursor-plugin/plugin.json",
+      );
+      await removeUser(world);
+      expect(await readOrNull(manifest)).toBe(bytes);
     });
   });
 });

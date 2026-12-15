@@ -423,6 +423,21 @@ export function roleEntryDirs(
   return [...dirs].sort();
 }
 
+/**
+ * Shared files (marker-block targets) a host's supported cells write in one
+ * file mode, under `base`.
+ */
+export function roleSharedFiles(host: HostId, mode: Mode, base: string): string[] {
+  const files = new Set<string>();
+  for (const role of PROJECTED_ROLES) {
+    const cell = roleCell(hostRoles(host), role, mode, fileModeScope(mode));
+    if (cell.state === "supported" && cell.target?.kind === "marker-block") {
+      files.add(join(base, cell.target.file));
+    }
+  }
+  return [...files].sort();
+}
+
 /** Items of one role in the kept set. */
 export function keptItemsOf(input: PlanInput, role: string): KeptItem[] {
   return (input.kept.items ?? []).filter((item) => item.role === role);

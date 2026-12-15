@@ -326,13 +326,20 @@ async function retiredEntryOps(
   notes: string[],
 ): Promise<Op[]> {
   const ops: Op[] = [];
-  const keptFolded = new Set([...kept].map(foldName));
+  // A kept name that differs only in case is a rename: the old spelling
+  // retires only when it is a distinct file (a case-sensitive volume), never
+  // when both spellings are the same file (a case-insensitive one).
+  const keptByFold = new Map([...kept].map((path) => [foldName(path), path]));
   const recorded = Object.keys(input.options?.ownedHashes ?? {})
-    .filter((path) => dirname(path) === root && !keptFolded.has(foldName(path)))
+    .filter((path) => dirname(path) === root && !kept.has(path))
     .sort();
   for (const path of recorded) {
     const installed = ownRecordedHash(input, path);
     if (installed === undefined || !(await existsNoFollow(input.fs, path))) {
+      continue;
+    }
+    const replacement = keptByFold.get(foldName(path));
+    if (replacement !== undefined && !(await distinctFiles(input.fs, path, replacement))) {
       continue;
     }
     if ((await ownedPathHash(input.fs, path)) !== installed) {
@@ -342,6 +349,24 @@ async function retiredEntryOps(
     ops.push({ expectHash: installed, kind: "remove-owned", path });
   }
   return ops;
+}
+
+/**
+ * Whether `replacement` is a different file from the existing `path`: it
+ * does not exist yet (so the volume tells the spellings apart), or both
+ * exist with a different device or inode. Without physical identity the
+ * answer is no, so nothing is ever deleted on a guess.
+ */
+async function distinctFiles(fs: ReadOnlyFs, path: string, replacement: string): Promise<boolean> {
+  const other = await fs.lstat(replacement).catch(nullIfAbsent);
+  if (other === null) {
+    return true;
+  }
+  const own = await fs.lstat(path);
+  if (own.ino === undefined || other.ino === undefined) {
+    return false;
+  }
+  return own.ino !== other.ino || own.dev !== other.dev;
 }
 
 /**

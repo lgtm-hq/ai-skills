@@ -332,6 +332,9 @@ export interface FsStat {
   isSymbolicLink(): boolean;
   /** Present on real stats; read-only test views may omit it. */
   mode?: number;
+  /** Device and inode: physical identity on real stats (absent in test views). */
+  dev?: number;
+  ino?: number;
 }
 
 /** Subset of `fs.Dirent` adapters read. */
