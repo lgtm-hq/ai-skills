@@ -7,7 +7,7 @@
  * writes only its `modes:` mapping (host ID to delivery mode) and keeps every
  * other key exactly as parsed.
  */
-import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { parseDocument } from "yaml";
 
@@ -67,82 +67,163 @@ export async function writeProfileModes(path: string, modes: Record<string, Mode
 /** How long a writer waits for the profile lock before giving up. */
 const PROFILE_LOCK_WAIT_MS = 10_000;
 
-/** A lock older than this is left over by a crashed writer and is broken. */
+/** A lock older than this is left over by a crashed writer and is removed. */
 const PROFILE_LOCK_STALE_MS = 60_000;
 
-/**
- * Remove a stale lock without ever removing a replacement: only the holder
- * of `<lock>.break` (created exclusively) may break it, and it re-checks the
- * lock's age under that guard. A stale lock cannot be replaced while it
- * still exists, so the check and the removal see the same lock.
+/** A guard older than this was left by a crashed process. */
+const PROFILE_GUARD_STALE_MS = 30_000;
+
+/*
+ * Profile lock protocol, shared with src/ai_skills_engine/install/profile.py:
+ *
+ * - `<profile>.lock` holds the writer's token while it reads, merges and
+ *   writes the profile.
+ * - Every change to the lock path (creating it, removing a stale one, the
+ *   token-checked release) happens inside `<profile>.lock.guard`, an
+ *   exclusively created file held for a few file operations only. Checking
+ *   the lock and acting on it is therefore atomic: no successor can take the
+ *   lock between a breaker's age check and its unlink, and a release never
+ *   removes a lock another writer took after a stale break.
+ * - A guard left by a crashed process is moved aside by rename and removed
+ *   only if the moved file is still old.
  */
-async function breakStaleLock(lock: string): Promise<void> {
-  const breaker = `${lock}.break`;
-  let handle;
+
+/** Test seams: pause points inside the guarded sections. */
+export interface ProfileLockHooks {
+  /** Called under the guard after a stale lock was found, before removing it. */
+  beforeStaleRemoval?: () => Promise<void>;
+}
+
+function newToken(): string {
+  return `${process.pid} ${Date.now()} ${Math.random().toString(16).slice(2)}\n`;
+}
+
+async function createExclusive(path: string, token: string): Promise<boolean> {
   try {
-    handle = await open(breaker, "wx");
+    const handle = await open(path, "wx");
+    try {
+      await handle.writeFile(token);
+    } finally {
+      await handle.close();
+    }
+    return true;
   } catch (error) {
-    if (!isCode(error, "EEXIST")) {
-      throw error;
+    if (isCode(error, "EEXIST")) {
+      return false;
     }
-    // Another writer is breaking it; a guard left by a crash is cleared.
-    const info = await stat(breaker).catch(() => null);
-    if (info && Date.now() - info.mtimeMs > PROFILE_LOCK_STALE_MS) {
-      await rm(breaker, { force: true });
+    throw error;
+  }
+}
+
+async function ageMs(path: string): Promise<number | null> {
+  const info = await stat(path).catch((error: unknown) => {
+    if (isCode(error, "ENOENT")) {
+      return null;
     }
-    return;
+    throw error;
+  });
+  return info ? Date.now() - info.mtimeMs : null;
+}
+
+async function readToken(path: string): Promise<string | null> {
+  return readFile(path, "utf8").catch((error: unknown) => {
+    if (isCode(error, "ENOENT")) {
+      return null;
+    }
+    throw error;
+  });
+}
+
+const pause = (ms: number) => new Promise((settle) => setTimeout(settle, ms));
+
+/**
+ * Run `act` holding `<lock>.guard` (one short check-and-act on the lock).
+ *
+ * @throws {Error} When the guard stays held past `deadline`.
+ */
+async function underGuard<T>(lock: string, deadline: number, act: () => Promise<T>): Promise<T> {
+  const guard = `${lock}.guard`;
+  const token = newToken();
+  while (!(await createExclusive(guard, token))) {
+    const age = await ageMs(guard);
+    if (age !== null && age > PROFILE_GUARD_STALE_MS) {
+      const aside = `${guard}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}`;
+      try {
+        await rename(guard, aside);
+      } catch (error) {
+        if (isCode(error, "ENOENT")) {
+          continue;
+        }
+        throw error;
+      }
+      if (((await ageMs(aside)) ?? 0) <= PROFILE_GUARD_STALE_MS) {
+        // A live guard was moved: give it back if its path is still free.
+        await link(aside, guard).catch((error: unknown) => {
+          if (!isCode(error, "EEXIST")) {
+            throw error;
+          }
+        });
+      }
+      await rm(aside, { force: true });
+      continue;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`${lock} is busy (guard ${guard} held)`);
+    }
+    await pause(10);
   }
   try {
-    await handle.close();
-    const info = await stat(lock).catch(() => null);
-    if (info && Date.now() - info.mtimeMs > PROFILE_LOCK_STALE_MS) {
-      await rm(lock, { force: true });
-    }
+    return await act();
   } finally {
-    await rm(breaker, { force: true });
+    if ((await readToken(guard)) === token) {
+      await rm(guard, { force: true });
+    }
   }
 }
 
 /**
- * Run `body` holding `<profile>.lock` (created exclusively; shared with the
- * engine's `write_profile`).
+ * Run `body` holding `<profile>.lock` under the protocol shared with the
+ * engine's `profile_lock`.
  *
  * @throws {Error} When another writer holds the lock for too long.
  */
-export async function withProfileLock<T>(path: string, body: () => Promise<T>): Promise<T> {
+export async function withProfileLock<T>(
+  path: string,
+  body: () => Promise<T>,
+  hooks: ProfileLockHooks = {},
+): Promise<T> {
   const lock = `${path}.lock`;
   await mkdir(dirname(path), { recursive: true });
   const deadline = Date.now() + PROFILE_LOCK_WAIT_MS;
-  // Release removes the lock only while it still carries this token, so a
-  // writer whose lock was broken as stale never removes its successor's.
-  const token = `${process.pid} ${Date.now()} ${Math.random().toString(16).slice(2)}\n`;
+  const token = newToken();
   for (;;) {
-    try {
-      const handle = await open(lock, "wx");
-      await handle.writeFile(token);
-      await handle.close();
+    const acquired = await underGuard(lock, deadline, async () => {
+      let age = await ageMs(lock);
+      if (age !== null && age > PROFILE_LOCK_STALE_MS) {
+        // A writer that held the lock this long is gone.
+        await hooks.beforeStaleRemoval?.();
+        await rm(lock, { force: true });
+        age = null;
+      }
+      return age === null && (await createExclusive(lock, token));
+    });
+    if (acquired) {
       break;
-    } catch (error) {
-      if (!isCode(error, "EEXIST")) {
-        throw error;
-      }
-      const info = await stat(lock).catch(() => null);
-      if (info && Date.now() - info.mtimeMs > PROFILE_LOCK_STALE_MS) {
-        await breakStaleLock(lock);
-        continue;
-      }
-      if (Date.now() > deadline) {
-        throw new Error(`${path} is locked by another writer (${lock})`, { cause: error });
-      }
-      await new Promise((settle) => setTimeout(settle, 50));
     }
+    if (Date.now() > deadline) {
+      throw new Error(`${path} is locked by another writer (${lock})`);
+    }
+    await pause(50);
   }
   try {
     return await body();
   } finally {
-    if ((await readFile(lock, "utf8").catch(() => null)) === token) {
-      await rm(lock, { force: true });
-    }
+    await underGuard(lock, Date.now() + PROFILE_LOCK_WAIT_MS, async () => {
+      // Only this writer's lock: a successor's is never removed.
+      if ((await readToken(lock)) === token) {
+        await rm(lock, { force: true });
+      }
+    }).catch(() => undefined);
   }
 }
 

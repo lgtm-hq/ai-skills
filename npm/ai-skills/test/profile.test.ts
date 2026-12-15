@@ -111,6 +111,58 @@ describe("consumer profile modes", () => {
     });
   });
 
+  test("a breaker paused before removing a stale lock never lets two writers in", async () => {
+    await withDir(async (dir) => {
+      const path = join(dir, "selection.yaml");
+      let active = 0;
+      let peak = 0;
+      const inside = async (hold: Promise<unknown>) => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await hold;
+        active -= 1;
+      };
+      let releaseOwner!: () => void;
+      const ownerHold = new Promise<void>((settle) => (releaseOwner = settle));
+      let ownerIn!: () => void;
+      const ownerEntered = new Promise<void>((settle) => (ownerIn = settle));
+      const owner = withProfileLock(path, async () => {
+        ownerIn();
+        await inside(ownerHold);
+      });
+      await ownerEntered;
+      const old = new Date(Date.now() - 3_600_000);
+      await utimes(`${path}.lock`, old, old);
+
+      let resume!: () => void;
+      const resumed = new Promise<void>((settle) => (resume = settle));
+      let paused!: () => void;
+      const breakerPaused = new Promise<void>((settle) => (paused = settle));
+      const breaker = withProfileLock(
+        path,
+        () => inside(new Promise((settle) => setTimeout(settle, 200))),
+        {
+          beforeStaleRemoval: async () => {
+            paused();
+            await resumed;
+          },
+        },
+      );
+      await breakerPaused;
+      // The owner releases and a successor tries to acquire while the breaker
+      // is paused between its age check and its unlink.
+      releaseOwner();
+      // The successor holds well past the breaker's resume, so any overlap shows.
+      const successor = withProfileLock(path, () =>
+        inside(new Promise((settle) => setTimeout(settle, 800))),
+      );
+      await new Promise((settle) => setTimeout(settle, 300));
+      resume();
+      await Promise.all([owner, breaker, successor]);
+      expect(peak).toBe(1);
+    });
+  });
+
   test("release never removes a lock that another writer now holds", async () => {
     await withDir(async (dir) => {
       const path = join(dir, "selection.yaml");

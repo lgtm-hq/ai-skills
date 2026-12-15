@@ -173,7 +173,21 @@ export async function planProjectedFiles(
     claimedBy.set(name, item.id);
     const dest = join(root, name);
     const sourceTree = (await input.fs.lstat(item.source)).isDirectory();
-    if (await existsNoFollow(input.fs, dest)) {
+    const exists = await existsNoFollow(input.fs, dest);
+    if (!exists) {
+      // A destination the receipt records but that is gone was deleted by the
+      // user, not never installed: recreating it would undo that deletion.
+      const recorded = Object.keys(input.options?.ownedHashes ?? {}).filter(
+        (path) => path === dest || path.startsWith(`${dest}${sep}`),
+      );
+      if (recorded.length > 0) {
+        throw new Error(
+          `Refusing to recreate ${dest}: it was deleted since it was installed ` +
+            `(${recorded.sort().join(", ")}); remove the plugin to forget it`,
+        );
+      }
+    }
+    if (exists) {
       if (!owned.has(name)) {
         if (
           (await ownedPathHash(input.fs, dest)) === (await ownedPathHash(input.fs, item.source))

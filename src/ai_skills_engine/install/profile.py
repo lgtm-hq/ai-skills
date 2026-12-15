@@ -265,6 +265,120 @@ def dump_profile(profile: Profile) -> bytes:
 
 LOCK_WAIT_SECONDS = 10.0
 LOCK_STALE_SECONDS = 60.0
+GUARD_STALE_SECONDS = 30.0
+
+# Profile lock protocol, shared with npm/ai-skills/lib/profile.ts:
+#
+# * ``<profile>.lock`` holds the writer's token while it reads, merges and
+#   writes the profile.
+# * Every change to the lock path (creating it, removing a stale one, the
+#   token-checked release) happens inside ``<profile>.lock.guard``, an
+#   exclusively created file held for a few file operations only. Checking
+#   the lock and acting on it is therefore atomic: no successor can take the
+#   lock between a breaker's age check and its unlink, and a release never
+#   removes a lock another writer took after a stale break.
+# * A guard left by a crashed process (older than GUARD_STALE_SECONDS) is
+#   moved aside by rename and removed only if the moved file is still old.
+
+
+def _create_exclusive(path: Path, token: str) -> bool:
+    """Create ``path`` holding ``token``, or report that it already exists.
+
+    Args:
+        path: File to create.
+        token: Content.
+
+    Returns:
+        Whether this call created the file.
+    """
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        return False
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write(token)
+    return True
+
+
+def _age(path: Path) -> float | None:
+    """Seconds since ``path`` was written, or None when it is absent.
+
+    Args:
+        path: File.
+
+    Returns:
+        Age in seconds, or None.
+    """
+    try:
+        return time.time() - path.stat().st_mtime
+    except FileNotFoundError:
+        return None
+
+
+def _read_token(path: Path) -> str | None:
+    """A lock file's token, or None when it is absent.
+
+    Args:
+        path: Lock file.
+
+    Returns:
+        Content, or None.
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+
+
+def _new_token() -> str:
+    """A token unique to this writer.
+
+    Returns:
+        Token text.
+    """
+    return f"{os.getpid()} {time.time_ns()} {os.urandom(8).hex()}\n"
+
+
+@contextmanager
+def _guard(lock: Path, deadline: float) -> Iterator[None]:
+    """Hold ``<lock>.guard`` for one short check-and-act on the lock.
+
+    Args:
+        lock: Lock path.
+        deadline: ``time.monotonic()`` value after which waiting stops.
+
+    Yields:
+        Nothing; the guard is held inside the ``with`` block.
+
+    Raises:
+        InstallError: When the guard stays held past the deadline.
+    """
+    guard = lock.with_name(f"{lock.name}.guard")
+    token = _new_token()
+    while not _create_exclusive(guard, token):
+        age = _age(guard)
+        if age is not None and age > GUARD_STALE_SECONDS:
+            aside = guard.with_name(f"{guard.name}.{os.getpid()}.{time.monotonic_ns()}")
+            try:
+                os.rename(guard, aside)
+            except FileNotFoundError:
+                continue
+            if (_age(aside) or 0.0) <= GUARD_STALE_SECONDS:
+                # A live guard was moved: give it back if its path is free.
+                try:
+                    os.link(aside, guard)
+                except FileExistsError:
+                    pass
+            aside.unlink(missing_ok=True)
+            continue
+        if time.monotonic() > deadline:
+            raise InstallError(f"{lock} is busy (guard {guard} held)")
+        time.sleep(0.01)
+    try:
+        yield
+    finally:
+        if _read_token(guard) == token:
+            guard.unlink(missing_ok=True)
 
 
 @contextmanager
@@ -283,69 +397,30 @@ def profile_lock(path: Path) -> Iterator[None]:
     lock = path.with_name(f"{path.name}.lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + LOCK_WAIT_SECONDS
-    # Release removes the lock only while it still carries this token, so a
-    # writer whose lock was broken as stale never removes its successor's.
-    token = f"{os.getpid()} {time.time_ns()} {os.urandom(8).hex()}\n"
+    token = _new_token()
     while True:
-        try:
-            descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-        except FileExistsError:
-            try:
-                age = time.time() - lock.stat().st_mtime
-            except FileNotFoundError:
-                continue
-            if age > LOCK_STALE_SECONDS:
-                _break_stale_lock(lock)
-                continue
-            if time.monotonic() > deadline:
-                raise InstallError(
-                    f"{path} is locked by another writer ({lock})"
-                ) from None
-            time.sleep(0.05)
-            continue
-        with os.fdopen(descriptor, "w") as handle:
-            handle.write(token)
-        break
+        with _guard(lock, deadline):
+            age = _age(lock)
+            if age is not None and age > LOCK_STALE_SECONDS:
+                # A writer that held the lock this long is gone.
+                lock.unlink(missing_ok=True)
+                age = None
+            if age is None and _create_exclusive(lock, token):
+                break
+        if time.monotonic() > deadline:
+            raise InstallError(f"{path} is locked by another writer ({lock})")
+        time.sleep(0.05)
     try:
         yield
     finally:
         try:
-            if lock.read_text(encoding="utf-8") == token:
-                lock.unlink(missing_ok=True)
-        except FileNotFoundError:
+            with _guard(lock, time.monotonic() + LOCK_WAIT_SECONDS):
+                # Only this writer's lock: a successor's is never removed.
+                if _read_token(lock) == token:
+                    lock.unlink(missing_ok=True)
+        except InstallError:
+            # The lock stays and goes stale; nothing else can be done safely.
             pass
-
-
-def _break_stale_lock(lock: Path) -> None:
-    """Remove a stale lock without ever removing a replacement.
-
-    Only the holder of ``<lock>.break`` (created exclusively) may break it,
-    and it re-checks the lock's age under that guard: a stale lock cannot be
-    replaced while it still exists, so the check and the removal see the
-    same lock.
-
-    Args:
-        lock: Lock path.
-    """
-    breaker = lock.with_name(f"{lock.name}.break")
-    try:
-        descriptor = os.open(breaker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except FileExistsError:
-        try:
-            if time.time() - breaker.stat().st_mtime > LOCK_STALE_SECONDS:
-                breaker.unlink(missing_ok=True)
-        except FileNotFoundError:
-            pass
-        return
-    os.close(descriptor)
-    try:
-        try:
-            if time.time() - lock.stat().st_mtime > LOCK_STALE_SECONDS:
-                lock.unlink(missing_ok=True)
-        except FileNotFoundError:
-            pass
-    finally:
-        breaker.unlink(missing_ok=True)
 
 
 def write_profile(path: Path, profile: Profile) -> None:

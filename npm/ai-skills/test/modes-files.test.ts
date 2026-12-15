@@ -297,6 +297,31 @@ describe("owned content and consent", () => {
     });
   });
 
+  test("an owned destination deleted entirely is refused, a new one is not", async () => {
+    await withWorld({}, async (world) => {
+      const [item] = await dummyItems(world, ["thing"]);
+      const first = await planDummy(dummyProjection(), await input(world, "user-explode", [item!]));
+      await (await apply(world, first)).commit();
+      const recorded = Object.fromEntries(
+        first.ops.flatMap((op) => (op.kind === "write-file" ? [[op.path, op.hash]] : [])),
+      );
+      await rm(join(world.home, ".dummy/user/thing"), { force: true, recursive: true });
+      const replan = async (items: KeptItem[]) =>
+        planProjectedFiles(
+          dummyProjection(),
+          {
+            ...(await input(world, "user-explode", items, { ownedHashes: recorded })),
+            owned: ["thing"],
+          },
+          items,
+        );
+      await expect(replan([item!])).rejects.toThrow("was deleted since it was installed");
+      // A capability the receipt never recorded is simply installed.
+      const [fresh] = await dummyItems(world, ["other"]);
+      expect((await replan([fresh!])).ops.length).toBeGreaterThan(0);
+    });
+  });
+
   test("an owned file replaced by a directory is refused, not replaced", async () => {
     await withWorld({}, async (world) => {
       const items = await dummyItems(world, ["note.md"]);

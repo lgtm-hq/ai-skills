@@ -301,7 +301,13 @@ export async function updateSkills(
               base,
               warn,
               (path) => [...retiredStores].some((dir) => path.startsWith(`${dir}${sep}`)),
-              // Links this update is about to create are consumers too.
+              // Links this update replaces or removes no longer count; the
+              // links it is about to create do.
+              new Set(
+                plans.flatMap((plan) =>
+                  plan.ops.flatMap((op) => (op.kind === "remove-owned" ? [resolve(op.path)] : [])),
+                ),
+              ),
               plans.flatMap((plan) =>
                 plan.ops.flatMap((op) =>
                   op.kind === "symlink"
@@ -494,7 +500,12 @@ export async function removeSkills(
           [
             ...selected.flatMap((pluginId) => installedDestinations(lock.plugins[pluginId]!)),
             ...store.deletions.map(({ path }) => path),
-            ...markerFiles(selected, session.receipt),
+            // A marker block is owned by key (receipt `configKeys`), never as a
+            // file, and its removal is hash-checked against the receipt. Under
+            // committed output that is the ownership check, so a tracked shared
+            // file may lose its block; excluded output still never edits a
+            // tracked file.
+            ...(repo.output === "excluded" ? markerFiles(selected, session.receipt) : []),
           ],
           repo,
           new Set(Object.keys(session.receipt?.paths ?? {})),
@@ -569,6 +580,7 @@ async function planStoreRelease(
   base: string,
   warn: (message: string) => void,
   include: (path: string) => boolean = () => true,
+  replaced: ReadonlySet<string> = new Set(),
   planned: Array<{ owner: string; target: string }> = [],
 ): Promise<{
   deletions: Array<{ path: string; hash: string }>;
@@ -583,7 +595,10 @@ async function planStoreRelease(
   if (candidates.length === 0) {
     return { deletions: [], root: null, transfer: {} };
   }
-  const consumers = [...(await linkedTargets(remaining)), ...planned];
+  const consumers = [
+    ...(await linkedTargets(remaining)).filter(({ dest }) => !replaced.has(resolve(dest))),
+    ...planned,
+  ];
   const transfer: Record<string, string> = {};
   const deletions: Array<{ path: string; hash: string }> = [];
   for (const [path, owned] of candidates) {
@@ -674,8 +689,8 @@ async function releaseStore(
  */
 async function linkedTargets(
   plugins: Record<string, import("./lockfile.ts").PluginLockEntry>,
-): Promise<Array<{ owner: string; target: string }>> {
-  const targets: Array<{ owner: string; target: string }> = [];
+): Promise<Array<{ dest: string; owner: string; target: string }>> {
+  const targets: Array<{ dest: string; owner: string; target: string }> = [];
   for (const [owner, entry] of Object.entries(plugins)) {
     for (const install of Object.values(entry.agents)) {
       if (install.root.startsWith("cli:")) {
@@ -685,7 +700,7 @@ async function linkedTargets(
         const dest = join(install.root, name);
         try {
           if ((await lstat(dest)).isSymbolicLink()) {
-            targets.push({ owner, target: resolve(dirname(dest), await readlink(dest)) });
+            targets.push({ dest, owner, target: resolve(dirname(dest), await readlink(dest)) });
           }
         } catch (error) {
           if (!isAbsentFsError(error)) {

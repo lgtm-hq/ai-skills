@@ -7,7 +7,13 @@ import { lstat, mkdir, readFile, rename, symlink, writeFile } from "node:fs/prom
 import { dirname, join } from "node:path";
 
 import { assertRealDirectories } from "../lib/journal/journal.ts";
-import { readReceipt } from "../lib/journal/receipts.ts";
+import { readReceipt, scopeStateDir } from "../lib/journal/receipts.ts";
+import {
+  blockHash,
+  markerBody,
+  markerConfigKey,
+  upsertMarkerBlock,
+} from "../lib/modes/marker-block.ts";
 import { recoverState } from "../lib/journal/recover.ts";
 import { rollbackGeneration } from "../lib/journal/rollback.ts";
 import { PACKAGE_ROOT } from "../lib/paths.ts";
@@ -309,6 +315,90 @@ describe("stores shared across plugins during one update", () => {
         "# pr-raycast\n",
       );
       expect(await gitStatus(world.repo)).toEqual([]);
+    });
+  });
+});
+
+describe("stores whose last link the update replaces", () => {
+  test("a retired store is released when the other consumer switches to copies", async () => {
+    await withWorld({}, async (world) => {
+      const sources = await raycastSources(world);
+      for (const skill of [
+        "analyze-code",
+        "analyze-project",
+        "analyze-tests",
+        "audit-merges",
+        "sweep-prs",
+      ]) {
+        const dir = join(world.root, "sources", skill);
+        await writeFiles(dir, { "SKILL.md": `# ${skill}\n` });
+        sources[skill] = dir;
+      }
+      await installInto(world, {
+        agents: ["codex"],
+        bundle: "analysis",
+        skills: ["analyze-code", "pr-raycast"],
+        sources,
+      });
+      await installInto(world, {
+        agents: ["cursor"],
+        bundle: "raycast",
+        skills: ["raycast", "pr-raycast"],
+        sources,
+      });
+      expect((await lstat(join(world.repo, ".cursor/skills/pr-raycast"))).isSymbolicLink()).toBe(
+        true,
+      );
+      // Committed output: every remaining destination becomes a copy, and
+      // `analysis` retires `pr-raycast`, so nothing links to its store any more.
+      await writeFile(join(world.repo, "ai-skills.yaml"), COMMITTED["ai-skills.yaml"]);
+      await git(world.repo, "add", "ai-skills.yaml");
+      await git(world.repo, "commit", "-q", "-m", "commit output");
+      await ageReceipt(world);
+      await updateIn(world, sources);
+      expect((await lstat(join(world.repo, ".cursor/skills/pr-raycast"))).isDirectory()).toBe(true);
+      expect(await readOrNull(join(world.repo, ".cursor/skills/pr-raycast/SKILL.md"))).toBe(
+        "# pr-raycast\n",
+      );
+      expect(await readOrNull(join(world.repo, ".agents/skills/pr-raycast/SKILL.md"))).toBeNull();
+    });
+  });
+});
+
+describe("marker blocks in tracked shared files", () => {
+  /** Give the installed plugin a receipt-owned block in AGENTS.md, as a role delivering one would. */
+  async function addBlock(world: RepoWorld): Promise<string> {
+    const agents = join(world.repo, "AGENTS.md");
+    const original = (await readOrNull(agents))!;
+    await writeFile(agents, upsertMarkerBlock(original, "zeta-alpha", "Use lintro."));
+    const { dir } = await scopeStateDir("project", { cwd: world.repo, home: world.home });
+    const path = join(dir, "receipt.json");
+    const receipt = JSON.parse(await readFile(path, "utf8"));
+    receipt.configKeys[markerConfigKey(agents, "zeta-alpha")] = {
+      hash: blockHash(markerBody("Use lintro.")),
+      owner: "zeta-alpha",
+    };
+    await writeFile(path, `${JSON.stringify(receipt, null, 2)}\n`);
+    return original;
+  }
+
+  test("committed output removes its block from a tracked file and keeps the bytes around it", async () => {
+    const tracked = { ...COMMITTED, "AGENTS.md": "# Team agents\n\nHand-written.\n" };
+    await withWorld(tracked, async (world) => {
+      await installInto(world, { agents: ["codex"] });
+      const original = await addBlock(world);
+      await removeFrom(world);
+      expect(await readOrNull(join(world.repo, "AGENTS.md"))).toBe(original);
+      const receipt = await readReceipt("project", { cwd: world.repo, home: world.home });
+      expect(receipt!.plugins["zeta-alpha"]).toBeUndefined();
+    });
+  });
+
+  test("excluded output still refuses to edit a tracked shared file", async () => {
+    await withWorld({ "AGENTS.md": "# Team agents\n" }, async (world) => {
+      await installInto(world, { agents: ["codex"] });
+      await addBlock(world);
+      await expect(removeFrom(world)).rejects.toThrow("policy-blocked");
     });
   });
 });

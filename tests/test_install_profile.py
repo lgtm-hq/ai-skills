@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -495,3 +496,97 @@ def test_lock_release_keeps_a_successor_lock(tmp_path: Path) -> None:
     with profile_lock(path):
         lock.write_text("successor\n")
     assert_that(lock.read_text()).is_equal_to("successor\n")
+
+
+def test_profile_lock_admits_one_writer_when_a_breaker_pauses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A breaker paused after its age check never lets two writers in.
+
+    The owner's lock is aged past the stale threshold. A second writer (the
+    breaker) is paused right before it unlinks that lock; meanwhile the owner
+    releases and a successor tries to acquire. When the breaker resumes, at
+    most one writer may ever be inside the lock.
+    """
+    import linecache
+    import threading
+
+    from ai_skills_engine.install import profile as module
+
+    monkeypatch.setattr(module, "LOCK_WAIT_SECONDS", 5.0)
+    path = tmp_path / "selection.yaml"
+    lock = path.with_name("selection.yaml.lock")
+    active: list[str] = []
+    peak = [0]
+    mutex = threading.Lock()
+
+    def enter(name: str) -> None:
+        with mutex:
+            active.append(name)
+            peak[0] = max(peak[0], len(active))
+
+    def leave(name: str) -> None:
+        with mutex:
+            active.remove(name)
+
+    owner_in = threading.Event()
+    release_owner = threading.Event()
+
+    def owner() -> None:
+        with module.profile_lock(path):
+            enter("owner")
+            owner_in.set()
+            release_owner.wait(5)
+            leave("owner")
+
+    paused = threading.Event()
+    resume = threading.Event()
+
+    def tracer(frame: Any, event: str, arg: object) -> Any:
+        del arg
+        if (
+            event == "line"
+            and frame.f_code.co_filename == module.__file__
+            and not paused.is_set()
+            and linecache.getline(frame.f_code.co_filename, frame.f_lineno).strip()
+            == "lock.unlink(missing_ok=True)"
+        ):
+            paused.set()
+            resume.wait(5)
+        return tracer
+
+    def breaker() -> None:
+        sys.settrace(tracer)
+        try:
+            with module.profile_lock(path):
+                enter("breaker")
+                time.sleep(0.3)
+                leave("breaker")
+        finally:
+            sys.settrace(None)
+
+    successor_in = threading.Event()
+
+    def successor() -> None:
+        with module.profile_lock(path):
+            enter("successor")
+            successor_in.set()
+            time.sleep(0.3)
+            leave("successor")
+
+    threads = [threading.Thread(target=owner)]
+    threads[0].start()
+    assert_that(owner_in.wait(5)).is_true()
+    stale = time.time() - 3600
+    os.utime(lock, (stale, stale))
+    threads.append(threading.Thread(target=breaker))
+    threads[1].start()
+    assert_that(paused.wait(5)).is_true()
+    release_owner.set()
+    threads.append(threading.Thread(target=successor))
+    threads[2].start()
+    successor_in.wait(0.5)
+    resume.set()
+    for thread in threads:
+        thread.join(10)
+    assert_that(peak[0]).is_equal_to(1)
