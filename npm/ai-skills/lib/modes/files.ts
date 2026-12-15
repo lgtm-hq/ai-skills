@@ -8,7 +8,14 @@
  */
 import { join, relative, resolve, sep } from "node:path";
 
-import { copyTreeOps, existsNoFollow, ownedPathHash, sha256, walkTree } from "../adapters/fs.ts";
+import {
+  copyTreeOps,
+  existsNoFollow,
+  nullIfAbsent,
+  ownedPathHash,
+  sha256,
+  walkTree,
+} from "../adapters/fs.ts";
 import type {
   AdapterPlan,
   CollisionRule,
@@ -21,6 +28,7 @@ import type {
   ReadOnlyFs,
   RepoContext,
 } from "../adapters/types.ts";
+import { assertRealDirectories } from "../journal/journal.ts";
 import { markerConfigKey } from "./marker-block.ts";
 import { aliasKey, collisionTargets, modeScopeGate } from "./plan.ts";
 import { excludeEntries, guardTrackedPaths, PolicyBlockedError, trackedAtOrUnder } from "./repo.ts";
@@ -138,6 +146,11 @@ export async function planProjectedFiles(
     );
   }
   const root = join(base, directory);
+  if (input.mode === "repo-materialize") {
+    await assertRealDirectories(base, root, "repo-materialize", undefined, (path) =>
+      input.fs.lstat(path).catch(nullIfAbsent),
+    );
+  }
   const repo = input.mode === "repo-materialize" ? (input.options?.repo ?? null) : null;
   const collisions = repo?.collisions ?? [];
   const aliases: Record<string, string> = {};
@@ -226,6 +239,7 @@ export async function planProjectedFiles(
     ops,
     owns: { files, root },
     roots: [root],
+    ...(input.mode === "repo-materialize" ? { base } : {}),
   };
 }
 
@@ -279,8 +293,9 @@ export function resolveDestination(
 
 /**
  * Files under an owned destination that no longer match the hash the receipt
- * recorded (or that the receipt never recorded). Without receipt hashes
- * (a legacy lock) nothing can be compared and nothing is reported.
+ * recorded, that the receipt never recorded (extra files), or that the
+ * receipt recorded but are gone. Without receipt hashes (a legacy lock)
+ * nothing can be compared and nothing is reported.
  */
 export async function modifiedOwnedContent(
   input: Pick<PlanInput, "fs" | "options">,
@@ -298,11 +313,20 @@ export async function modifiedOwnedContent(
     : [dest];
   const modified: string[] = [];
   for (const path of entries) {
+    // Unrecorded (extra) files and changed ones both count.
     if (recorded[path] !== (await ownedPathHash(input.fs, path))) {
       modified.push(path);
     }
   }
-  return modified;
+  // An installed file the user deleted counts too: replacing the directory
+  // would silently bring it back.
+  const present = new Set(entries);
+  for (const path of Object.keys(recorded)) {
+    if (path.startsWith(`${dest}${sep}`) && !present.has(path)) {
+      modified.push(path);
+    }
+  }
+  return modified.sort();
 }
 
 function ownedPathSet(input: Pick<PlanInput, "options">): Set<string> {
@@ -351,8 +375,10 @@ function repoEdits(
   if (input.mode !== "repo-materialize" && !always) {
     return undefined;
   }
-  const excludes = repo && repo.output === "excluded" ? excludeEntries(ops, roots, repo.top) : [];
-  return { blocks, excludes, repo };
+  const entries = repo ? excludeEntries(ops, roots, repo.top) : [];
+  return repo?.output === "committed"
+    ? { blocks, excludes: [], released: entries, repo }
+    : { blocks, excludes: entries, repo };
 }
 
 async function fileOps(fs: ReadOnlyFs, source: string, dest: string): Promise<Op[]> {

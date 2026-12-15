@@ -333,6 +333,12 @@ export interface AdapterPlan {
    * before anything is applied, so an interrupted install can roll forward.
    */
   owns?: { root: string; files: Record<string, string> };
+  /**
+   * `repo-materialize`: the trusted project directory. Every directory from
+   * it through each op's parent (host and store roots included) must be a
+   * real directory, checked before planning and again when each op applies.
+   */
+  base?: string;
   /** Destination aliases this plan establishes, keyed by `aliasKey()`. */
   aliases?: Record<string, string>;
   /**
@@ -343,6 +349,11 @@ export interface AdapterPlan {
     repo: RepoContext | null;
     /** Exclude patterns for the paths this plan creates, relative to the work tree. */
     excludes: string[];
+    /**
+     * Committed output: patterns naming the paths this plan writes, which an
+     * earlier excluded install may still hide and must stop hiding.
+     */
+    released?: string[];
     blocks: MarkerBlockEdit[];
   };
 }

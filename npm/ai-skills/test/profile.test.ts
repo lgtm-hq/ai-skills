@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -53,6 +53,35 @@ describe("consumer profile modes", () => {
         exclude: [{ capability: "lgtm-hq/review:skill/lint" }],
         modes: { "claude-code": "native-plugin", codex: "user-explode" },
       });
+    });
+  });
+
+  test("concurrent writers serialize on the profile lock and keep every host", async () => {
+    await withDir(async (dir) => {
+      const path = join(dir, "selection.yaml");
+      await Promise.all(
+        (["claude-code", "codex", "copilot", "cursor"] as const).map((host) =>
+          writeProfileModes(path, { [host]: "user-explode" }),
+        ),
+      );
+      expect(Object.keys(await readProfileModes(path)).sort()).toEqual([
+        "claude-code",
+        "codex",
+        "copilot",
+        "cursor",
+      ]);
+      await expect(lstat(`${path}.lock`)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+  });
+
+  test("a stale lock left by a crashed writer is broken", async () => {
+    await withDir(async (dir) => {
+      const path = join(dir, "selection.yaml");
+      await writeFile(`${path}.lock`, "12345\n");
+      const old = new Date(Date.now() - 120_000);
+      await utimes(`${path}.lock`, old, old);
+      await writeProfileModes(path, { codex: "user-explode" });
+      expect(await readProfileModes(path)).toEqual({ codex: "user-explode" });
     });
   });
 

@@ -13,7 +13,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
 
-import { existsNoFollow, isAbsent, sha256 } from "../adapters/fs.ts";
+import { existsNoFollow, isAbsent, nodeReadOnlyFs, sha256 } from "../adapters/fs.ts";
 import type {
   AdapterPlan,
   CollisionRule,
@@ -96,11 +96,15 @@ export async function readRepoContext(
   if (!(await hasGitAncestor(resolve(cwd)))) {
     return null;
   }
-  const top = (await git(["rev-parse", "--show-toplevel"], cwd)).trim();
+  // Only git's line terminator is dropped: a path may end in spaces.
+  const top = (await git(["rev-parse", "--show-toplevel"], cwd)).replace(/\r?\n$/, "");
   if (top === "") {
     throw new Error(`git found no work tree for ${cwd}; repo-materialize needs one`);
   }
-  const excludeRaw = (await git(["rev-parse", "--git-path", "info/exclude"], cwd)).trim();
+  const excludeRaw = (await git(["rev-parse", "--git-path", "info/exclude"], cwd)).replace(
+    /\r?\n$/,
+    "",
+  );
   const excludePath = isAbsolute(excludeRaw) ? excludeRaw : resolve(cwd, excludeRaw);
   const listed = await git(["ls-files", "-z", "--full-name"], top);
   const tracked = new Set(listed.split("\0").filter((path) => path !== ""));
@@ -316,7 +320,10 @@ export function excludeEntries(
  * @throws {Error} When a marker block was edited or an exclude block is malformed.
  */
 export async function finalizeRepoPlans(plans: AdapterPlan[], fs: ReadOnlyFs): Promise<void> {
-  const byExclude = new Map<string, { plan: AdapterPlan; repo: RepoContext; adds: string[] }>();
+  const byExclude = new Map<
+    string,
+    { plan: AdapterPlan; repo: RepoContext; adds: string[]; released: string[] }
+  >();
   const blockFiles = new Map<string, { plan: AdapterPlan; edits: MarkerBlockEdit[] }>();
   for (const plan of plans) {
     const materialize = plan.materialize;
@@ -333,9 +340,11 @@ export async function finalizeRepoPlans(plans: AdapterPlan[], fs: ReadOnlyFs): P
       const group = byExclude.get(materialize.repo.excludePath) ?? {
         adds: [],
         plan,
+        released: [],
         repo: materialize.repo,
       };
       group.adds.push(...materialize.excludes);
+      group.released.push(...(materialize.released ?? []));
       group.plan = plan;
       byExclude.set(materialize.repo.excludePath, group);
     }
@@ -350,32 +359,49 @@ export async function finalizeRepoPlans(plans: AdapterPlan[], fs: ReadOnlyFs): P
         trackedAtOrUnder(repo, path),
       );
     }
-    const before = await readText(fs, path);
-    let after = before ?? "";
+    const before = await readShared(fs, path, "utf8");
+    let after = before?.text ?? "";
     for (const edit of group.edits) {
       after =
         edit.body === null
           ? removeMarkerBlock(after, edit.key, path, edit.expected)
           : upsertMarkerBlock(after, edit.key, edit.body, path, edit.expected);
     }
-    if (after === (before ?? "")) {
+    if (after === (before?.text ?? "")) {
       continue;
     }
-    pushShared(group.plan, path, before, after);
+    pushShared(group.plan, path, before?.hash ?? null, encodeAs(after, "utf8"));
     if (before === null && repo && repo.output === "excluded") {
       const exclude = byExclude.get(repo.excludePath);
       exclude?.adds.push(excludePattern(relative(repo.top, path).split(sep).join("/"), false));
     }
   }
   for (const [path, group] of byExclude) {
-    if (group.repo.output !== "excluded") {
-      continue;
+    const before = await readShared(fs, path, "latin1");
+    let kept = await neededEntries(before?.text ?? "", group.repo, fs);
+    if (group.repo.output === "committed") {
+      // Output an earlier excluded install hid is committed now: its patterns
+      // must go, unless another work tree sharing this exclude file still has
+      // that output, which the switch would expose there.
+      const released = new Set(group.released.map(patternPath));
+      const others = group.repo.worktrees.filter((tree) => tree !== group.repo.top);
+      const dropped = kept.filter((entry) => released.has(patternPath(entry)));
+      for (const entry of dropped) {
+        const parts = patternPath(entry).split("/");
+        for (const tree of others) {
+          if (await existsNoFollow(fs, join(tree, ...parts))) {
+            throw new Error(
+              `Cannot switch ${group.repo.top} to committed output: the exclude pattern ` +
+                `${entry} still hides output in work tree ${tree}; remove or commit it there first`,
+            );
+          }
+        }
+      }
+      kept = kept.filter((entry) => !released.has(patternPath(entry)));
     }
-    const before = await readText(fs, path);
-    const kept = await neededEntries(before ?? "", group.repo, fs);
-    const after = writeExcludeBlock(before ?? "", [...kept, ...group.adds]);
-    if (after !== (before ?? "")) {
-      pushShared(group.plan, path, before, after);
+    const after = writeExcludeBlock(before?.text ?? "", [...kept, ...group.adds].map(toLatin1));
+    if (after !== (before?.text ?? "")) {
+      pushShared(group.plan, path, before?.hash ?? null, encodeAs(after, "latin1"));
     }
   }
 }
@@ -390,15 +416,18 @@ export async function finalizeRepoPlans(plans: AdapterPlan[], fs: ReadOnlyFs): P
 export async function pruneExcludeBlock(
   repo: RepoContext,
   fs: ReadOnlyFs,
-): Promise<{ path: string; content: string; expectHash: string } | null> {
-  const before = await readText(fs, repo.excludePath);
+): Promise<{ path: string; content: Uint8Array; expectHash: string } | null> {
+  const before = await readShared(fs, repo.excludePath, "latin1");
   if (before === null) {
     return null;
   }
-  const after = writeExcludeBlock(before, await neededEntries(before, repo, fs));
-  return after === before
+  const after = writeExcludeBlock(
+    before.text,
+    (await neededEntries(before.text, repo, fs)).map(toLatin1),
+  );
+  return after === before.text
     ? null
-    : { content: after, expectHash: sha256(encode(before)), path: repo.excludePath };
+    : { content: encodeAs(after, "latin1"), expectHash: before.hash, path: repo.excludePath };
 }
 
 /**
@@ -415,9 +444,9 @@ export async function exposedOutput(
   if (repo.output !== "excluded") {
     return [];
   }
-  const text = await readText(fs, repo.excludePath);
+  const text = (await readShared(fs, repo.excludePath, "latin1"))?.text ?? "";
   const paths: string[] = [];
-  for (const entry of readExcludeBlock(text ?? "")?.entries ?? []) {
+  for (const entry of blockEntries(text)) {
     const path = patternPath(entry);
     if (await existsNoFollow(fs, join(repo.top, ...path.split("/")))) {
       paths.push(path);
@@ -438,13 +467,38 @@ export async function exposedOutput(
 }
 
 /**
+ * The pre-commit check every transaction writing excluded output runs:
+ * output git would still show (an ignore rule re-includes it) fails the
+ * transaction, which then rolls back. Recovery cannot repeat it, so such a
+ * transaction is compensated rather than rolled forward after a crash.
+ *
+ * @returns The `verify` step, or undefined when the output is not excluded.
+ */
+export function hiddenOutputCheck(
+  repo: RepoContext | null,
+  git: GitRunner = runGit,
+): (() => Promise<void>) | undefined {
+  if (repo?.output !== "excluded") {
+    return undefined;
+  }
+  return async () => {
+    const exposed = await exposedOutput(repo, nodeReadOnlyFs, git);
+    if (exposed.length > 0) {
+      throw new PolicyBlockedError(
+        "excluded output would be visible to git (an ignore rule re-includes it)",
+        exposed,
+      );
+    }
+  };
+}
+
+/**
  * Patterns of the current block that still name something in any work tree
  * sharing the exclude file.
  */
 async function neededEntries(text: string, repo: RepoContext, fs: ReadOnlyFs): Promise<string[]> {
-  const block = readExcludeBlock(text);
   const present: string[] = [];
-  for (const entry of block?.entries ?? []) {
+  for (const entry of blockEntries(text)) {
     const parts = patternPath(entry).split("/");
     for (const tree of repo.worktrees) {
       if (await existsNoFollow(fs, join(tree, ...parts))) {
@@ -456,11 +510,16 @@ async function neededEntries(text: string, repo: RepoContext, fs: ReadOnlyFs): P
   return present;
 }
 
-function pushShared(plan: AdapterPlan, path: string, before: string | null, text: string): void {
-  const content = encode(text);
+function pushShared(
+  plan: AdapterPlan,
+  path: string,
+  beforeHash: string | null,
+  content: Uint8Array,
+): void {
   plan.ops.push({
     content,
-    expectHash: before === null ? null : sha256(encode(before)),
+    // The hash of the bytes as read, so an edit in between fails the write.
+    expectHash: beforeHash,
     hash: sha256(content),
     kind: "write-file",
     path,
@@ -472,21 +531,61 @@ function pushShared(plan: AdapterPlan, path: string, before: string | null, text
 }
 
 /**
- * A shared file's text, byte for byte (a byte-order mark is kept).
+ * A shared file's text with the sha256 of its raw bytes, or null when absent.
+ *
+ * `latin1` maps every byte to one character, so text outside the managed
+ * block round-trips byte for byte whatever its encoding (exclude files need
+ * not be UTF-8). `utf8` (marker-block files) is decoded strictly with a
+ * byte-order mark kept; invalid UTF-8 is refused rather than rewritten.
+ *
+ * @throws {Error} When a `utf8` file is not valid UTF-8.
  */
-export async function readText(fs: ReadOnlyFs, path: string): Promise<string | null> {
+export async function readShared(
+  fs: ReadOnlyFs,
+  path: string,
+  encoding: "latin1" | "utf8",
+): Promise<{ text: string; hash: string } | null> {
+  let bytes: Uint8Array;
   try {
-    return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await fs.readFile(path));
+    bytes = await fs.readFile(path);
   } catch (error) {
     if (isAbsent(error)) {
       return null;
     }
     throw error;
   }
+  if (encoding === "latin1") {
+    return { hash: sha256(bytes), text: Buffer.from(bytes).toString("latin1") };
+  }
+  try {
+    return {
+      hash: sha256(bytes),
+      text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    };
+  } catch {
+    throw new Error(`${path} is not valid UTF-8; refusing to edit its ai-skills block`);
+  }
 }
 
-function encode(text: string): Uint8Array {
-  return new TextEncoder().encode(text);
+/**
+ * Bytes of shared-file text read with `readShared` in the same encoding.
+ */
+export function encodeAs(text: string, encoding: "latin1" | "utf8"): Uint8Array {
+  return encoding === "latin1"
+    ? new Uint8Array(Buffer.from(text, "latin1"))
+    : new TextEncoder().encode(text);
+}
+
+/** A UTF-8 pattern as the byte-per-character text of a `latin1` read. */
+function toLatin1(text: string): string {
+  return Buffer.from(text, "utf8").toString("latin1");
+}
+
+/** Managed-block patterns (UTF-8) of exclude text read as `latin1`. */
+function blockEntries(text: string): string[] {
+  return (readExcludeBlock(text)?.entries ?? []).map((entry) =>
+    Buffer.from(entry, "latin1").toString("utf8"),
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

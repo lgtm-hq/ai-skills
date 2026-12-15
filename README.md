@@ -121,12 +121,16 @@ silently. `repo-materialize` creates only paths git does not track and hides
 them in a managed block of `.git/info/exclude` (the file
 `git rev-parse --git-path info/exclude` names, so worktrees and submodules
 work). An install, update or remove that would change a tracked file is
-`policy-blocked` before anything is written, and an install fails and rolls
-back if an ignore rule (such as a `.gitignore` negation) would still show its
-output to git. The repository's own `ai-skills.yaml` can set
+`policy-blocked` before anything is written, and an install or update fails
+and rolls back if an ignore rule (such as a `.gitignore` negation) would still
+show its output to git. Output directories reached through a symlink (for
+example a `.agents` or `.codex/skills` moved elsewhere and linked back) are
+refused, and a replacement stops when a directory holds files the gateway did
+not install. The repository's own `ai-skills.yaml` can set
 `policy.repoMaterialize: committed` to keep the output visible to git instead;
-it is then written as copies rather than links into one checkout, and it may
-rewrite tracked files the receipt owns. `overrides.collisions` in that file
+it is then written as copies rather than links into one checkout (a reinstall
+converts earlier links and drops their exclusions), and it may rewrite
+tracked files the receipt owns. `overrides.collisions` in that file
 (bare or qualified capability IDs) keeps, skips or renames a destination;
 other collisions with content the gateway does not own are rejected before
 anything is written, and a renamed destination is kept on later updates.

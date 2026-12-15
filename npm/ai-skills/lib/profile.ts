@@ -7,8 +7,8 @@
  * writes only its `modes:` mapping (host ID to delivery mode) and keeps every
  * other key exactly as parsed.
  */
-import { readFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join } from "node:path";
 import { parseDocument } from "yaml";
 
 import { isKnownHost } from "./adapters/hosts.ts";
@@ -48,16 +48,64 @@ export async function readProfileModes(path: string): Promise<Record<string, Mod
  * @throws {Error} When the existing profile is malformed.
  */
 export async function writeProfileModes(path: string, modes: Record<string, Mode>): Promise<void> {
-  const document = (await loadDocument(path)) ?? parseDocument("");
-  if (document.contents === null) {
-    document.contents = document.createNode({ apiVersion: PROFILE_API_VERSION }) as never;
+  // The whole read-modify-write runs under the profile lock the engine's
+  // writer takes too, so concurrent writers never drop each other's keys.
+  await withProfileLock(path, async () => {
+    const document = (await loadDocument(path)) ?? parseDocument("");
+    if (document.contents === null) {
+      document.contents = document.createNode({ apiVersion: PROFILE_API_VERSION }) as never;
+    }
+    const merged = { ...parseModes(document.get("modes"), path), ...modes };
+    const sorted = Object.fromEntries(
+      Object.entries(merged).sort(([left], [right]) => (left < right ? -1 : 1)),
+    );
+    document.set("modes", document.createNode(sorted));
+    await writeDurable(path, document.toString());
+  });
+}
+
+/** How long a writer waits for the profile lock before giving up. */
+const PROFILE_LOCK_WAIT_MS = 10_000;
+
+/** A lock older than this is left over by a crashed writer and is broken. */
+const PROFILE_LOCK_STALE_MS = 60_000;
+
+/**
+ * Run `body` holding `<profile>.lock` (created exclusively; shared with the
+ * engine's `write_profile`).
+ *
+ * @throws {Error} When another writer holds the lock for too long.
+ */
+export async function withProfileLock<T>(path: string, body: () => Promise<T>): Promise<T> {
+  const lock = `${path}.lock`;
+  await mkdir(dirname(path), { recursive: true });
+  const deadline = Date.now() + PROFILE_LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      const handle = await open(lock, "wx");
+      await handle.writeFile(`${process.pid}\n`);
+      await handle.close();
+      break;
+    } catch (error) {
+      if (!isCode(error, "EEXIST")) {
+        throw error;
+      }
+      const info = await stat(lock).catch(() => null);
+      if (info && Date.now() - info.mtimeMs > PROFILE_LOCK_STALE_MS) {
+        await rm(lock, { force: true });
+        continue;
+      }
+      if (Date.now() > deadline) {
+        throw new Error(`${path} is locked by another writer (${lock})`, { cause: error });
+      }
+      await new Promise((settle) => setTimeout(settle, 50));
+    }
   }
-  const merged = { ...parseModes(document.get("modes"), path), ...modes };
-  const sorted = Object.fromEntries(
-    Object.entries(merged).sort(([left], [right]) => (left < right ? -1 : 1)),
-  );
-  document.set("modes", document.createNode(sorted));
-  await writeDurable(path, document.toString());
+  try {
+    return await body();
+  } finally {
+    await rm(lock, { force: true });
+  }
 }
 
 async function loadDocument(path: string): Promise<ReturnType<typeof parseDocument> | null> {

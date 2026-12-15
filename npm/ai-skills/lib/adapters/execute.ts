@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 
 import { JournalTxn, PlanApplyError, assertInsideRoots } from "../journal/journal.ts";
 import type { ApplyHooks, ExecFn, JournalIo } from "../journal/journal.ts";
@@ -53,6 +53,9 @@ export function planOps(plans: AdapterPlan[]): PlannedOp[] {
         owner: op.kind === "write-file" && op.shared ? "" : plan.pluginId,
       },
       roots: plan.roots,
+      // Shared files (the exclude file may live outside the work tree) are
+      // resolved separately and never take the project base.
+      ...(plan.base && !(op.kind === "write-file" && op.shared) ? { base: plan.base } : {}),
     })),
   );
 }
@@ -65,9 +68,20 @@ export function planOps(plans: AdapterPlan[]): PlannedOp[] {
  */
 export async function assertPlansInsideRoots(plans: AdapterPlan[]): Promise<void> {
   for (const plan of plans) {
+    // A path an earlier op removes is recreated as a real directory before
+    // anything lands below it (a link replaced by a copy, for example); the
+    // journal checks those directories again when each op is applied.
+    const removed: string[] = [];
+    const replaced = (dir: string) =>
+      removed.some((path) => dir === path || dir.startsWith(`${path}${sep}`));
     for (const op of plan.ops) {
-      if (op.kind !== "host-exec") {
-        await assertInsideRoots(op.path, op.kind, plan.roots);
+      if (op.kind === "host-exec") {
+        continue;
+      }
+      const base = op.kind === "write-file" && op.shared ? undefined : plan.base;
+      await assertInsideRoots(op.path, op.kind, plan.roots, base, replaced);
+      if (op.kind === "remove-owned") {
+        removed.push(resolve(op.path));
       }
     }
   }

@@ -79,6 +79,20 @@ describe("marker blocks", () => {
     );
   });
 
+  test("a body containing this block's marker lines is refused", () => {
+    const end = "<!-- <<< ai-skills:pkg <<< -->";
+    expect(() => upsertMarkerBlock(HAND_WRITTEN, "pkg", `intro\n${end}\noutro`)).toThrow(
+      "contains a marker line",
+    );
+    const start = upsertMarkerBlock("", "pkg", "x").split("\n")[0]!;
+    expect(() => upsertMarkerBlock(HAND_WRITTEN, "pkg", `${start}\nbody`)).toThrow(
+      "contains a marker line",
+    );
+    // Another package's markers are ordinary text in this block.
+    const other = upsertMarkerBlock(HAND_WRITTEN, "pkg", "<!-- <<< ai-skills:other <<< -->");
+    expect(findMarkerBlock(other, "pkg")?.body).toBe("<!-- <<< ai-skills:other <<< -->\n");
+  });
+
   test("rejects malformed keys and unbalanced markers", () => {
     expect(() => upsertMarkerBlock("", "bad key -->", "x")).toThrow("Invalid marker block key");
     const added = upsertMarkerBlock("", "pkg", "x");

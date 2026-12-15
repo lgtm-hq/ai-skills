@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { lstat } from "node:fs/promises";
 import type { rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -36,7 +37,6 @@ import { assertProjectorSupported, resolveProjector } from "./adapters/defaults.
 import { hostPluginsRoot, nativeRoute } from "./adapters/hosts.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
-import { nodeReadOnlyFs } from "./adapters/fs.ts";
 import type { AdapterPlan, Mode } from "./adapters/types.ts";
 import { defaultStoreRoot, resolveExplodeSourceSkills } from "./adapters/shared/skill-explode.ts";
 import {
@@ -48,7 +48,7 @@ import {
   receiptDelivery,
 } from "./install-plan.ts";
 import { aliasKey, modeScopeGate, projectorFor, scopeFromState } from "./modes/plan.ts";
-import { exposedOutput, PolicyBlockedError, readRepoContext } from "./modes/repo.ts";
+import { hiddenOutputCheck, readRepoContext } from "./modes/repo.ts";
 import type { GitRunner } from "./modes/repo.ts";
 import type { InstallComposition } from "./install-plan.ts";
 import { readInstallState, readReceipt } from "./journal/receipts.ts";
@@ -948,13 +948,25 @@ export async function install(
   ): Promise<{ alreadyPresent: number; installed: number; repaired: number }> => {
     const pluginId = resolvePluginId(scopedOptions, vendor);
     const existing = lock.plugins[pluginId];
-    const agentsToInstall = await agentsNeedingInstall(
+    // The repository policy is read first: an install is only current when
+    // its output already has the form the policy asks for.
+    const projectRepo = scope === "project" ? await readRepoContext(env.cwd, extras.git) : null;
+    const current = await agentsNeedingInstall(
       existing,
       scopedOptions.agents,
       scopedOptions.skills,
       environment,
       scopedOptions.projector,
       (agent, skill) => receipt?.aliases[aliasKey(pluginId, agent, "skill", skill)] ?? skill,
+    );
+    // Committed output must be copies: links left from excluded output (or a
+    // policy switch) are moved to copies by reinstalling those hosts.
+    const linked =
+      projectRepo?.output === "committed" && existing
+        ? await agentsWithLinkedOutput(existing, scopedOptions.agents)
+        : [];
+    const agentsToInstall = [...new Set([...current, ...linked])].filter((agent) =>
+      scopedOptions.agents.includes(agent),
     );
     const alreadyPresent = scopedOptions.agents.length - agentsToInstall.length;
     const repaired = existing
@@ -1042,10 +1054,7 @@ export async function install(
     }
     // Project-scope file delivery is repo-materialize: read the repository
     // (tracked paths, exclude file, its ai-skills.yaml policy) before planning.
-    const repo =
-      scope === "project" && lanes.explode.length > 0
-        ? await readRepoContext(env.cwd, extras.git)
-        : null;
+    const repo = lanes.explode.length > 0 ? projectRepo : null;
     const composition: InstallComposition = {
       allowMarkerBlock: Boolean(scopedOptions.allowMarkerBlock),
       publisher: vendor?.id ?? "lgtm-hq",
@@ -1091,6 +1100,7 @@ export async function install(
     for (const effect of irreversibleEffects(plans)) {
       warn(`note: ${effect} is not undone by rollback`);
     }
+    const verifyHidden = hiddenOutputCheck(repo, extras.git);
     try {
       await session.transact({
         hooks: extras.journal,
@@ -1109,19 +1119,7 @@ export async function install(
         ops: planOps(plans),
         // Excluded output must really be hidden: a `.gitignore` negation can
         // override the exclude file, so check git's view before committing.
-        ...(repo?.output === "excluded"
-          ? {
-              verify: async () => {
-                const exposed = await exposedOutput(repo, nodeReadOnlyFs, extras.git);
-                if (exposed.length > 0) {
-                  throw new PolicyBlockedError(
-                    "excluded output would be visible to git (an ignore rule re-includes it)",
-                    exposed,
-                  );
-                }
-              },
-            }
-          : {}),
+        ...(verifyHidden ? { verify: verifyHidden } : {}),
       });
     } catch (error) {
       if (error instanceof PlanApplyError) {
@@ -1179,6 +1177,34 @@ export async function install(
     }
   }
   return counts;
+}
+
+/**
+ * Agents whose recorded file output still includes a symlinked destination.
+ */
+async function agentsWithLinkedOutput(
+  existing: import("./lockfile.ts").PluginLockEntry,
+  agents: string[],
+): Promise<string[]> {
+  const linked: string[] = [];
+  for (const agent of agents) {
+    const install = existing.agents[agent];
+    if (
+      !install ||
+      install.root.startsWith("cli:") ||
+      agentProjector(existing, agent) !== "explode"
+    ) {
+      continue;
+    }
+    for (const name of skillNamesFromFiles(install.files)) {
+      const info = await lstat(join(install.root, name)).catch(() => null);
+      if (info?.isSymbolicLink()) {
+        linked.push(agent);
+        break;
+      }
+    }
+  }
+  return linked;
 }
 
 /**

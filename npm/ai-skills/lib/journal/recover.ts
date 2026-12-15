@@ -45,6 +45,8 @@ export interface PlannedOp {
   op: JournalOp;
   origin: OpOrigin;
   roots: string[];
+  /** Trusted project directory every directory down to the op must be real under. */
+  base?: string;
 }
 
 /** Run-time removals and host steps a transaction journals as it goes. */
@@ -65,7 +67,7 @@ export interface DynamicOps {
    * `expectHash` is the hash the content was computed from (`null`: absent);
    * a file changed since then is refused rather than overwritten.
    */
-  writeShared(path: string, content: string, expectHash: string | null): Promise<void>;
+  writeShared(path: string, content: Uint8Array, expectHash: string | null): Promise<void>;
 }
 
 /** What `transact` commits. */
@@ -74,7 +76,7 @@ export interface TransactArgs {
   ops: PlannedOp[];
   next: NextState;
   /** Owner and roots for dynamic removals. */
-  dynamicOrigin?: { origin: OpOrigin; roots: string[] };
+  dynamicOrigin?: { origin: OpOrigin; roots: string[]; base?: string };
   dynamic?: (ops: DynamicOps) => Promise<void>;
   /**
    * Check the applied result before the commit point; a failure compensates
@@ -508,6 +510,7 @@ function dynamicOps(
 ): DynamicOps {
   const origin = owner?.origin ?? { adapter: "gateway", host: "", owner: "" };
   const roots = owner?.roots ?? [];
+  const base = owner?.base;
   return {
     async removeFile(path, expectHash) {
       const hash = await currentHash(path);
@@ -535,10 +538,11 @@ function dynamicOps(
         origin,
         roots,
         hooks,
+        base,
       );
     },
     async removeDir(path) {
-      const done = await txn.applyDynamic({ kind: "rmdir", path }, origin, roots, hooks);
+      const done = await txn.applyDynamic({ kind: "rmdir", path }, origin, roots, hooks, base);
       if (done.kept) {
         throw Object.assign(new Error(`ENOTEMPTY: directory not removed, rmdir '${path}'`), {
           code: "ENOTEMPTY",
@@ -549,8 +553,7 @@ function dynamicOps(
       const done = await txn.applyDynamic(op, opOrigin, [], hooks);
       return Boolean(done.effective);
     },
-    async writeShared(path, text, expectHash) {
-      const content = new TextEncoder().encode(text);
+    async writeShared(path, content, expectHash) {
       await txn.applyDynamic(
         { content, expectHash, hash: sha256(content), kind: "write-file", path, shared: true },
         { ...origin, owner: "" },

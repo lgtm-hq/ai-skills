@@ -1,7 +1,8 @@
 import { dirname, join, sep } from "node:path";
 
+import { assertRealDirectories } from "../../journal/journal.ts";
 import { verifyPlanOps } from "../execute.ts";
-import { copyTreeOps, existsNoFollow, ownedPathHash } from "../fs.ts";
+import { copyTreeOps, existsNoFollow, nullIfAbsent, ownedPathHash } from "../fs.ts";
 import { findHost, hostIds } from "../hosts.ts";
 import { routeGate, supportReport } from "../support.ts";
 import type {
@@ -17,6 +18,7 @@ import {
   createProjectionRegistry,
   fileModeBase,
   materializeOps,
+  modifiedOwnedContent,
   planProjectedFiles,
   resolveDestination,
 } from "../../modes/files.ts";
@@ -95,6 +97,15 @@ export const skillExplodeAdapter: DestinationAdapter = {
     // Committed output is shared through git: copies, never links into one
     // machine's checkout.
     const copy = Boolean(input.options?.copy) || repo?.output === "committed";
+    if (input.mode === "repo-materialize") {
+      // Every directory from the project to the host and store roots must be
+      // real: a symlink swapped in on the way would redirect output outside.
+      const lstat = (path: string) => input.fs.lstat(path).catch(nullIfAbsent);
+      await assertRealDirectories(base, root, "repo-materialize", undefined, lstat);
+      if (!copy) {
+        await assertRealDirectories(base, storeRoot, "repo-materialize", undefined, lstat);
+      }
+    }
     const owned = new Set(input.owned);
     const notes: string[] = [];
     const aliases: Record<string, string> = {};
@@ -155,9 +166,28 @@ export const skillExplodeAdapter: DestinationAdapter = {
     const unownedStore: string[] = [];
     const ops: Op[] = [];
     const writtenStores = new Set<string>();
+    // A recursive replacement may restore the gateway's own recorded files
+    // (that is what a repair is), but anything the receipt never recorded
+    // (notes the user added) is theirs: it stops the plan before any removal.
+    const recorded = input.options?.ownedHashes;
+    const assertIntact = async (path: string) => {
+      if (input.mode !== "repo-materialize" || recorded === undefined) {
+        return;
+      }
+      const extra = (await modifiedOwnedContent(input, path)).filter(
+        (file) => recorded[file] === undefined,
+      );
+      if (extra.length > 0) {
+        throw new Error(
+          `Refusing to replace ${path}: it holds files the gateway did not install ` +
+            `(${extra.join(", ")}); move them, then retry`,
+        );
+      }
+    };
     for (const item of decisions.toWrite) {
       const source = sourceSkills[item.skill]!;
       if (await existsNoFollow(input.fs, item.dest)) {
+        await assertIntact(item.dest);
         ops.push({
           kind: "remove-owned",
           path: item.dest,
@@ -190,6 +220,7 @@ export const skillExplodeAdapter: DestinationAdapter = {
           reuse = identical || !tracked;
         }
         if (storeExists && !reuse) {
+          await assertIntact(item.storeDir);
           ops.push({
             kind: "remove-owned",
             path: item.storeDir,
@@ -222,6 +253,7 @@ export const skillExplodeAdapter: DestinationAdapter = {
       ],
       owns: { files: { ...decisions.claimed[input.host] }, root },
       ...(materialize ? { materialize } : {}),
+      ...(input.mode === "repo-materialize" ? { base } : {}),
     };
   },
   verify(plan, env) {

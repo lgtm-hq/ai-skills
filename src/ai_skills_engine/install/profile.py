@@ -7,9 +7,12 @@ delivery mode chosen per host (``modes``, written by the gateway; #581).
 Reading is strict; writes are atomic (temporary file, fsync, rename).
 """
 
+import os
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+import time
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import get_args
 
@@ -260,11 +263,64 @@ def dump_profile(profile: Profile) -> bytes:
     return yaml.safe_dump(document, sort_keys=False).encode("utf-8")
 
 
+LOCK_WAIT_SECONDS = 10.0
+LOCK_STALE_SECONDS = 60.0
+
+
+@contextmanager
+def profile_lock(path: Path) -> Iterator[None]:
+    """Hold ``<profile>.lock``, the lock the gateway's mode writer takes too.
+
+    Args:
+        path: Profile path.
+
+    Yields:
+        Nothing; the lock is held inside the ``with`` block.
+
+    Raises:
+        InstallError: When another writer holds the lock for too long.
+    """
+    lock = path.with_name(f"{path.name}.lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            try:
+                age = time.time() - lock.stat().st_mtime
+            except FileNotFoundError:
+                continue
+            if age > LOCK_STALE_SECONDS:
+                lock.unlink(missing_ok=True)
+                continue
+            if time.monotonic() > deadline:
+                raise InstallError(
+                    f"{path} is locked by another writer ({lock})"
+                ) from None
+            time.sleep(0.05)
+            continue
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(f"{os.getpid()}\n")
+        break
+    try:
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
+
+
 def write_profile(path: Path, profile: Profile) -> None:
-    """Publish the profile atomically.
+    """Publish the profile atomically under the shared profile lock.
+
+    The engine never changes ``modes`` (the gateway records them), so the
+    modes already on disk when the lock is taken are kept rather than the
+    ones read at the start of a long install.
 
     Args:
         path: Profile path.
         profile: Profile to persist.
     """
-    atomic_write(path=path, data=dump_profile(profile))
+    with profile_lock(path):
+        if path.exists():
+            profile = replace(profile, modes=dict(load_profile(path).modes))
+        atomic_write(path=path, data=dump_profile(profile))

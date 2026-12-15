@@ -453,3 +453,14 @@ def test_profile_hosts_match_the_gateway_host_table() -> None:
         )
     }
     assert_that(gateway).is_equal_to(set(PROFILE_HOSTS))
+
+
+def test_engine_writes_keep_modes_written_meanwhile(tmp_path: Path) -> None:
+    """The engine keeps the gateway's modes on disk when it rewrites the profile."""
+    path = tmp_path / "selection.yaml"
+    path.write_text(f"{API}modes:\n  codex: repo-materialize\n")
+    write_profile(path, Profile(artifacts={}, modes={}))
+    assert_that(dict(load_profile(path).modes)).is_equal_to(
+        {"codex": "repo-materialize"}
+    )
+    assert_that(path.with_name("selection.yaml.lock").exists()).is_false()

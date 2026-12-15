@@ -83,7 +83,11 @@ function receiptOptions(composition: InstallComposition): PlanInput["options"] {
         }
       : {}),
     markerBlocks,
-    storeSkills: [...new Set([...composition.retainStoreSkills, ...ownSkills])],
+    // With a receipt, store ownership is the receipt's owned paths only: a
+    // host link to a store directory does not make it ours (an identical
+    // store found in place stays unclaimed). Legacy locks have no paths, so
+    // their records stand in.
+    storeSkills: receipt ? [] : [...new Set([...composition.retainStoreSkills, ...ownSkills])],
   };
 }
 

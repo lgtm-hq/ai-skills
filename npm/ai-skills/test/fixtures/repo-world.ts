@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import type { AdapterPlan, Mode } from "../../lib/adapters/types.ts";
-import { removeSkills } from "../../lib/gateway-commands.ts";
+import { removeSkills, updateSkills } from "../../lib/gateway-commands.ts";
+import { scopeStateDir } from "../../lib/journal/receipts.ts";
 import { install } from "../../lib/install.ts";
 import type { JournalHooks } from "../../lib/journal/recover.ts";
 import { runGit } from "../../lib/modes/repo.ts";
@@ -105,6 +106,8 @@ export async function installInto(
     agents?: string[];
     /** Skills to install; the plugin ID is the first one. */
     skills?: string[];
+    /** Sources to install from (default: the world's zeta skills). */
+    sources?: Record<string, string>;
     journal?: JournalHooks;
     warn?: (message: string) => void;
     /** Compose only: receives the plans instead of applying them. */
@@ -134,10 +137,56 @@ export async function installInto(
       ...(options.journal ? { journal: options.journal } : {}),
       profilePath: world.profile,
       sourceRoot: null,
-      sourceSkills: world.sources,
+      sourceSkills: options.sources ?? world.sources,
       warn: options.warn ?? (() => {}),
     },
   );
+}
+
+/**
+ * Local sources for the real `raycast` bundle plus a retired extra skill.
+ */
+export async function raycastSources(world: RepoWorld): Promise<Record<string, string>> {
+  const sources: Record<string, string> = {};
+  for (const skill of ["raycast", "pr-raycast", "zeta-old"]) {
+    const dir = join(world.root, "sources", skill);
+    await writeFiles(dir, { "SKILL.md": `# ${skill}\n` });
+    sources[skill] = dir;
+  }
+  return sources;
+}
+
+/**
+ * Update every installed plugin in `cwd` from local sources.
+ */
+export async function updateIn(
+  world: RepoWorld,
+  sourceSkills: Record<string, string> = world.sources,
+  cwd = world.repo,
+): Promise<{ pruned: string[]; updated: string[] }> {
+  return updateSkills(
+    { agents: [], global: false, project: true, skills: [], yes: true },
+    {
+      lockEnvironment: { cwd, home: world.home },
+      now: () => new Date("2026-12-15T01:00:00.000Z"),
+      sourceRoot: null,
+      sourceSkills,
+      warn: () => {},
+    },
+  );
+}
+
+/**
+ * Make every recorded plugin look older, so update refreshes it.
+ */
+export async function ageReceipt(world: RepoWorld, cwd = world.repo): Promise<void> {
+  const { dir } = await scopeStateDir("project", { cwd, home: world.home });
+  const path = join(dir, "receipt.json");
+  const receipt = JSON.parse(await readFile(path, "utf8"));
+  for (const entry of Object.values(receipt.plugins) as Array<{ version: string }>) {
+    entry.version = "0.0.0-old";
+  }
+  await writeFile(path, `${JSON.stringify(receipt, null, 2)}\n`);
 }
 
 /**

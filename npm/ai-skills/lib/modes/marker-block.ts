@@ -147,6 +147,17 @@ export function upsertMarkerBlock(
 ): string {
   const block = findMarkerBlock(text, key);
   const normalized = markerBody(body);
+  const open = `<!-- >>> ai-skills:${key} sha256:`;
+  const reserved = normalized
+    .split("\n")
+    .find((line) => line.startsWith(open) || line.replace(/\r$/, "") === endMarker(key));
+  if (reserved !== undefined) {
+    // The block could not be found again (or would look tampered with).
+    throw new Error(
+      `The ai-skills block body for ${key} contains a marker line (${reserved.trim()}); ` +
+        "remove it from the generated content",
+    );
+  }
   const rendered = `${startMarker(key, normalized)}\n${normalized}${endMarker(key)}\n`;
   if (block) {
     assertIntact(block, path, key, expected);

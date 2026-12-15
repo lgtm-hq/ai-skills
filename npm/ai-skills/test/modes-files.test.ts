@@ -290,6 +290,10 @@ describe("owned content and consent", () => {
       expect((await replan()).ops[0]).toMatchObject({ kind: "remove-owned" });
       await writeFile(join(world.home, ".dummy/user/thing/MAIN.md"), "# my edit\n");
       await expect(replan()).rejects.toThrow("changed since it was installed");
+      // A deleted installed file counts too: replacing would bring it back.
+      await writeFile(join(world.home, ".dummy/user/thing/MAIN.md"), "# thing\n");
+      await rm(join(world.home, ".dummy/user/thing/nested/extra.txt"));
+      await expect(replan()).rejects.toThrow("nested/extra.txt");
     });
   });
 
