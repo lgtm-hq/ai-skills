@@ -17,6 +17,8 @@ import {
   validateUnattendedOptions,
 } from "./options.ts";
 import { rollbackGeneration } from "./journal/rollback.ts";
+import { loadPolicy } from "./policy/load.ts";
+import { requireTransport } from "./policy/evaluate.ts";
 import { formatInstallCounts } from "./ui.ts";
 
 /**
@@ -84,7 +86,12 @@ export async function runCli(argv: string[]): Promise<void> {
   for (const notice of notices) {
     console.warn(`note: ${notice}`);
   }
-  if (isAdapterDryRun(command, options.engine)) {
+  const adapterDryRun = isAdapterDryRun(command, options.engine);
+  if (command === "install" && (adapterDryRun || !options.engine.length)) {
+    // The wizard and batch selector open the baked catalog before install().
+    requireTransport(await loadPolicy(), options.unmanaged ? "git" : "file");
+  }
+  if (adapterDryRun) {
     console.log(await dryRunInstall(options));
     return;
   }

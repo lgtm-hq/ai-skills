@@ -10,5 +10,6 @@ from ai_skills_engine.manifest.record import Record
 class Provenance(Record):
     """Strictness and consumer acceptance of independently authored attestations."""
 
-    mode: Literal["strict", "warn"]
+    mode: Literal["strict", "warn"] | None = None
     accept_attestations: bool = False
+    strict: bool | None = None

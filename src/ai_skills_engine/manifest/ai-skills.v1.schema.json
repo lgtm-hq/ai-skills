@@ -393,6 +393,7 @@
     "provenance": {
       "type": "object",
       "properties": {
+        "strict": { "type": "boolean" },
         "mode": {
           "enum": ["strict", "warn"]
         },
@@ -400,7 +401,7 @@
           "type": "boolean"
         }
       },
-      "required": ["mode"],
+      "anyOf": [{ "required": ["mode"] }, { "required": ["strict"] }],
       "patternProperties": {
         "^x-": {}
       },
@@ -426,6 +427,9 @@
     "policy": {
       "type": "object",
       "properties": {
+        "apiVersion": { "$ref": "policy.v1.schema.json#/properties/apiVersion" },
+        "hosts": { "$ref": "policy.v1.schema.json#/$defs/hosts" },
+        "vendors": { "$ref": "policy.v1.schema.json#/$defs/vendors" },
         "provenance": {
           "$ref": "#/$defs/provenance"
         },
@@ -433,10 +437,10 @@
           "$ref": "#/$defs/deny"
         },
         "roles": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/role"
-          }
+          "oneOf": [
+            { "type": "array", "items": { "$ref": "#/$defs/role" } },
+            { "$ref": "policy.v1.schema.json#/$defs/roles" }
+          ]
         },
         "modes": {
           "type": "object",
@@ -448,10 +452,10 @@
           "additionalProperties": false
         },
         "transports": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/transport"
-          }
+          "oneOf": [
+            { "type": "array", "items": { "$ref": "#/$defs/transport" } },
+            { "$ref": "policy.v1.schema.json#/$defs/transports" }
+          ]
         },
         "repoMaterialize": {
           "enum": ["excluded", "committed"]

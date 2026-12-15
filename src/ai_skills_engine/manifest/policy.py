@@ -22,7 +22,15 @@ class Policy(Record):
 
     provenance: Provenance | None = None
     deny: Deny | None = None
-    roles: tuple[Role, ...] | None = None
+    roles: tuple[Role, ...] | Mapping[str, tuple[Role, ...]] | None = None
     modes: Mapping[str, Mode] = field(default_factory=dict)
-    transports: tuple[Transport, ...] | None = None
+    transports: tuple[Transport, ...] | Mapping[str, tuple[str, ...]] | None = None
     repo_materialize: RepoMaterialize | None = None
+    api_version: str | None = None
+    hosts: Mapping[str, Mapping[str, tuple[Mode, ...]]] | None = None
+    vendors: Mapping[str, tuple[str, ...]] | None = None
+
+    @property
+    def allowed_roles(self) -> tuple[Role, ...] | None:
+        """Return the allowed roles for either manifest spelling."""
+        return self.roles["allow"] if isinstance(self.roles, Mapping) else self.roles

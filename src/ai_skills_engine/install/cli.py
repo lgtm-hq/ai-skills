@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.plan import Command, Plan, Request, plan
-from ai_skills_engine.install.profile import default_path, write_profile
+from ai_skills_engine.install.profile import MODES, default_path, write_profile
 from ai_skills_engine.install.selectors import parse_origin, parse_selector
 from ai_skills_engine.registry.ingest_checks import safe_diagnostic
 
@@ -63,11 +63,27 @@ def _parser(command: Command) -> argparse.ArgumentParser:
     parser.add_argument("-g", "--global", dest="global_scope", action="store_true")
     parser.add_argument("--project", action="store_true")
     parser.add_argument("--scope", choices=("user", "project"))
+    parser.add_argument("--mode", choices=sorted(MODES))
+    parser.add_argument("--projector", choices=("native", "explode"))
     parser.add_argument("-y", "--yes", action="store_true")
     if command is Command.INSTALL:
         parser.add_argument("--exclude", action="append", default=[])
         parser.add_argument("--deny-origin", action="append", default=[])
     return parser
+
+
+def _consumer_root() -> Path:
+    """Find a containing work tree without running git or following artifact paths."""
+    cwd = Path.cwd()
+    for candidate in (cwd, *cwd.parents):
+        try:
+            (candidate / ".git").lstat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise InstallError(f"cannot inspect {candidate}: {exc}") from exc
+        return candidate
+    return cwd
 
 
 def _request(command: Command, args: argparse.Namespace) -> Request:
@@ -90,6 +106,17 @@ def _request(command: Command, args: argparse.Namespace) -> Request:
         raise InstallError(
             f"--scope {args.scope} contradicts the --global/--project flag"
         )
+    scope = args.scope or legacy
+    mode = args.mode
+    if args.projector:
+        projected = (
+            "native-plugin"
+            if args.projector == "native"
+            else ("repo-materialize" if scope == "project" else "user-explode")
+        )
+        if mode and mode != projected:
+            raise InstallError("--mode contradicts --projector")
+        mode = projected
     artifacts = args.artifacts or (
         Path(os.environ[ARTIFACTS_ENV]) if os.environ.get(ARTIFACTS_ENV) else None
     )
@@ -99,9 +126,12 @@ def _request(command: Command, args: argparse.Namespace) -> Request:
         )
     return Request(
         command=command,
+        agents=tuple(args.agent),
+        scope=scope,
+        mode=mode,
         artifacts=artifacts,
         profile_path=args.profile or default_path(env=os.environ, home=Path.home()),
-        repo_root=args.repo_root or Path.cwd(),
+        repo_root=args.repo_root or _consumer_root(),
         excludes=tuple(parse_selector(item) for item in getattr(args, "exclude", [])),
         denies=tuple(parse_origin(item) for item in getattr(args, "deny_origin", [])),
         digests=tuple(args.digest),

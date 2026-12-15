@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { cp, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -100,6 +100,37 @@ afterAll(async () => {
 });
 
 describe("artifact install delegation", () => {
+  test("the launcher applies policy to two re-exports and shared resources", async () => {
+    const policy = join(engine.root, "org.yaml");
+    const built = invoke(
+      [
+        engine.python,
+        "-c",
+        "from pathlib import Path\nfrom install_helpers import build_two_hop\n" +
+          "build_two_hop(Path('source'), Path('artifacts'))",
+      ],
+      {
+        ...engine.env,
+        PYTHONPATH: [join(CHECKOUT_ROOT, "tests"), engine.env.PYTHONPATH].join(delimiter),
+      },
+    );
+    expect(built.stderr).toBe("");
+    expect(built.status).toBe(0);
+    await writeFile(
+      policy,
+      "apiVersion: ai-skills.dev/policy/v1\nvendors: {deny: [github.com/fixture/x]}\n",
+    );
+    const args = ["install", "--artifacts", "artifacts", "--dry-run", "--json"];
+    const env = { ...engine.env, AI_SKILLS_POLICY: policy };
+    const direct = invoke([engine.python, "-m", "ai_skills_engine", ...args], env);
+    const launcher = invoke([process.execPath, join(PACKAGE_ROOT, "bin/skill.ts"), ...args], env);
+    expect(launcher).toEqual(direct);
+    expect(launcher.status).toBe(1);
+    expect(launcher.stderr).toContain(policy);
+    expect(launcher.stderr).toContain("z/tools:skill/helper -> x/tools:resource/script");
+    expect(launcher.stderr).toContain("z/tools:skill/first");
+  }, 30000);
+
   for (const item of EXPECTED.cases) {
     test(`launcher preserves the engine result: ${item.name}`, () => {
       const flags = [

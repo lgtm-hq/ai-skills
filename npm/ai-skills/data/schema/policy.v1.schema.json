@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-skills.dev/schemas/policy.v1.schema.json",
+  "title": "ai-skills organization policy v1",
+  "type": "object",
+  "required": ["apiVersion"],
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": { "const": "ai-skills.dev/policy/v1" },
+    "hosts": { "$ref": "#/$defs/hosts" },
+    "roles": { "$ref": "#/$defs/roles" },
+    "vendors": { "$ref": "#/$defs/vendors" },
+    "transports": { "$ref": "#/$defs/transports" },
+    "provenance": {
+      "type": "object",
+      "required": ["strict"],
+      "additionalProperties": false,
+      "properties": { "strict": { "type": "boolean" } }
+    }
+  },
+  "$defs": {
+    "hosts": {
+      "type": "object",
+      "propertyNames": { "enum": ["claude-code", "codex", "copilot", "cursor"] },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["modes"],
+        "additionalProperties": false,
+        "properties": {
+          "modes": {
+            "type": "array",
+            "items": { "enum": ["native-plugin", "user-explode", "repo-materialize"] }
+          }
+        }
+      }
+    },
+    "roles": {
+      "type": "object",
+      "required": ["allow"],
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "skill",
+              "instruction",
+              "specialist",
+              "workflow",
+              "lifecycle",
+              "integration"
+            ]
+          }
+        }
+      }
+    },
+    "origins": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[^\\s*]+\\*?(?![\\s\\S])" }
+    },
+    "vendors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow": { "$ref": "#/$defs/origins" },
+        "deny": { "$ref": "#/$defs/origins" }
+      }
+    },
+    "transports": {
+      "type": "object",
+      "required": ["allow"],
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "type": "array",
+          "items": { "enum": ["npm", "release-asset", "git", "file"] }
+        }
+      }
+    }
+  }
+}
