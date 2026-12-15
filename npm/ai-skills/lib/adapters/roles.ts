@@ -396,10 +396,18 @@ export function recordedFileRoles(
  * supported file-mode directories under `base`, and the envelope role
  * directories of each native plugin tree in `treeRoots`.
  */
-export function roleEntryDirs(scope: Scope, base: string, treeRoots: readonly string[]): string[] {
+export function roleEntryDirs(
+  scope: Scope,
+  base: string,
+  treeRoots: readonly string[],
+  host?: HostId,
+): string[] {
   const mode: Mode = scope === "project" ? "repo-materialize" : "user-explode";
   const dirs = new Set<string>();
   for (const table of TABLES.values()) {
+    if (host !== undefined && table.host !== host) {
+      continue;
+    }
     for (const role of PROJECTED_ROLES) {
       const cell = roleCell(table, role, mode, scope);
       if (cell.state === "supported" && cell.target?.kind === "directory") {

@@ -2,7 +2,14 @@ import { join } from "node:path";
 
 import { PROJECTED_ROLES } from "../../roles/cells.ts";
 import { verifyPlanOps } from "../execute.ts";
-import { envelopeRoleOps, gatePlanSkills, roleSupport, withProjections } from "../roles.ts";
+import { walkTree } from "../fs.ts";
+import {
+  envelopeRoleOps,
+  gatePlanSkills,
+  roleSupport,
+  staleRoleEntryOps,
+  withProjections,
+} from "../roles.ts";
 import { ENVELOPE_MARKETPLACE, envelopeRoot, renderEnvelopeOps } from "../envelope.ts";
 import { routeGate, supportReport } from "../support.ts";
 import type {
@@ -93,6 +100,7 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
       if (report.route === "unavailable") {
         throw new Error(`${id} cannot plan ${input.host}: ${report.reason}`);
       }
+
       const root = envelopeRoot(input.host, input.env);
       const source = route.stripSourceTag ? stripGitTag(root) : root;
       const plugin = `${input.kept.pluginId}@${ENVELOPE_MARKETPLACE}`;
@@ -101,8 +109,16 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
       // projection is judged against the scope it really reaches: a project
       // request never widens to every project through this route.
       const effective = { effectiveScope: "user" as const };
-      const roleEntries = await envelopeRoleOps(input, join(root, input.kept.pluginId), effective);
+      const pluginDir = join(root, input.kept.pluginId);
+      const roleEntries = await envelopeRoleOps(input, pluginDir, effective);
       const skillRecords = await gatePlanSkills(input, effective);
+      // Role entries retire only through the owner-aware cleanup.
+      const stale = await staleRoleEntryOps(
+        input,
+        pluginDir,
+        await walkTree(input.fs, pluginDir),
+        roleEntries.written,
+      );
       return withProjections(
         {
           adapter: id,
@@ -115,6 +131,7 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
           roots: [root],
           ...(Object.keys(roleEntries.aliases).length > 0 ? { aliases: roleEntries.aliases } : {}),
           ops: [
+            ...stale.ops,
             ...(await renderEnvelopeOps(
               input.fs,
               root,
@@ -138,7 +155,7 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
             },
           ],
           support: report,
-          notes: roleEntries.notes,
+          notes: [...roleEntries.notes, ...stale.notes],
           inventory: input.kept.items === undefined ? ["skill"] : ["skill", ...PROJECTED_ROLES],
         },
         [...roleEntries.records, ...skillRecords],

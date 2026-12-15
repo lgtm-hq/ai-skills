@@ -192,6 +192,11 @@ export async function installCursorPlugin(args: {
       version: args.version,
     };
     for (const relative of PLUGIN_MANIFESTS) {
+      // This installer has no receipt: an existing Cursor manifest (possibly
+      // user-created) is carried over unchanged with the untracked files.
+      if (existed && relative !== PLUGIN_MANIFEST && existsSync(join(paths.pluginDir, relative))) {
+        continue;
+      }
       await makeDir(dirname(join(paths.staging, relative)), { recursive: true });
       await write(join(paths.staging, relative), `${JSON.stringify(manifest, null, 2)}\n`);
     }

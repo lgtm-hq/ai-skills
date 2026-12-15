@@ -35,7 +35,6 @@ import { defaultProfilePath, readProfileModes, writeProfileModes } from "./profi
 import {
   candidateModes,
   checkCatalogPackage,
-  checkRoles,
   detectPolicyMarkers,
   requireMode,
   requireTransport,
@@ -981,12 +980,12 @@ export async function install(
       source = `lgtm-hq/ai-skills@v${packageVersion}`;
     }
   }
-  checkCatalogPackage(policy, vendor?.repo ?? "lgtm-hq/ai-skills");
-  // Role items obey the same allowed roles as the package's skills.
-  checkRoles(
-    policy,
-    (extras.roleItems ?? []).map((item) => item.role),
-  );
+  // Origin and lineage always apply; roles only for what is requested: the
+  // package's skills (when it has any) and each role item.
+  checkCatalogPackage(policy, vendor?.repo ?? "lgtm-hq/ai-skills", [
+    ...(selectedOptions.skills.length > 0 ? ["skill"] : []),
+    ...(extras.roleItems ?? []).map((item) => item.role),
+  ]);
   const scope = resolveScope(selectedOptions);
   const scopedOptions = {
     ...selectedOptions,

@@ -4,6 +4,7 @@ import { readDoctorCache } from "./doctor.ts";
 import { ADAPTERS, adapterFor, assertBuiltinPlan } from "./adapters/index.ts";
 import { nodeReadOnlyFs, sha256 } from "./adapters/fs.ts";
 import { ENVELOPE_ROLE_DIRS, recordedFileRoles } from "./adapters/roles.ts";
+import { isProjectedRole } from "./roles/cells.ts";
 import { destUsesCopyMaterialization } from "./adapters/shared/skill-explode.ts";
 import type {
   AdapterId,
@@ -27,7 +28,13 @@ import {
 } from "./lockfile.ts";
 import type { PluginLockEntry } from "./lockfile.ts";
 import type { Receipt } from "./journal/receipts.ts";
-import { blockHash, MARKER_KEY_PREFIX, markerBody, markerConfigKey } from "./modes/marker-block.ts";
+import {
+  blockHash,
+  carryCreated,
+  MARKER_KEY_PREFIX,
+  markerBody,
+  markerConfigKey,
+} from "./modes/marker-block.ts";
 import { aliasKey, fileModeFor, scopeFromState } from "./modes/plan.ts";
 import type { Projector } from "./modes/plan.ts";
 import { finalizeRepoPlans } from "./modes/repo.ts";
@@ -56,7 +63,7 @@ export interface InstallComposition {
    * The scope's receipt (read without the write lock for dry runs), so a dry
    * run and the install plan against the same ownership, aliases and blocks.
    */
-  receipt?: Pick<Receipt, "aliases" | "configKeys" | "paths"> | null;
+  receipt?: Pick<Receipt, "aliases" | "configKeys" | "paths" | "projections"> | null;
   /** `--allow-marker-block`. */
   allowMarkerBlock?: boolean;
   /** Publisher of the plugin, for qualified capability IDs. */
@@ -282,7 +289,7 @@ export function receiptDelivery(
       }
     }
   }
-  return { aliases, configKeys, projections };
+  return { aliases, configKeys: carryCreated(receipt?.configKeys ?? {}, configKeys), projections };
 }
 
 /**
@@ -461,7 +468,19 @@ function laneRoles(composition: InstallComposition, agent: string): Role[] {
     composition.pluginId,
     composition.receipt ?? null,
   );
-  return [...new Set([...composition.items.map((item) => item.role), ...recorded])].sort();
+  // Roles known only through a loss record (identical content found in place,
+  // never claimed) are judged too, so their obsolete records clear.
+  const audited = Object.values(composition.receipt?.projections ?? {}).flatMap((record) =>
+    record.owner === composition.pluginId &&
+    record.host === agent &&
+    record.mode === mode &&
+    isProjectedRole(record.role)
+      ? [record.role]
+      : [],
+  );
+  return [
+    ...new Set([...composition.items.map((item) => item.role), ...recorded, ...audited]),
+  ].sort();
 }
 
 async function planLane(

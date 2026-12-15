@@ -76,8 +76,16 @@ export function checkRoles(policy: Policy, roles: Iterable<string>): void {
   }
 }
 
-/** The legacy catalog has only skill packages. Full lineage is engine-owned. */
-export function checkCatalogPackage(policy: Policy, repo: string): void {
+/**
+ * The legacy catalog's lineage and origin rules, always applied, plus the
+ * allowed roles for the roles this delivery actually requests (`skill` for
+ * a catalog package's skills, by default).
+ */
+export function checkCatalogPackage(
+  policy: Policy,
+  repo: string,
+  roles: Iterable<string> = ["skill"],
+): void {
   if (policy.strict) {
     throw new Error(
       `policy-blocked: missing lineage in the legacy catalog, use verified artifacts (${policy.sources.join(", ")})`,
@@ -86,9 +94,7 @@ export function checkCatalogPackage(policy: Policy, repo: string): void {
   const origin = repo.split("/").length === 2 ? "github.com/" + repo : repo;
   const matches = (rule: string) =>
     rule.endsWith("*") ? origin.startsWith(rule.slice(0, -1)) : origin === rule;
-  if (policy.roles && !policy.roles.includes("skill")) {
-    throw new Error(`policy-blocked: role skill by ${policy.sources.join(", ")}`);
-  }
+  checkRoles(policy, roles);
   if (
     policy.vendorDenies.some(matches) ||
     policy.vendorAllows.some((list) => !list.some(matches))

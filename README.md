@@ -181,8 +181,12 @@ unless accepted. A role entry is replaced or retired only when this
 package's receipt owns it and it still holds the installed bytes: edited
 entries and files the gateway never installed are kept. When the install
 is given the package's role inventory, entries it no longer keeps retire
-(and a marker block's generated `AGENTS.md` goes once empty); without one,
-installed entries and their records stay as they are.
+(and a marker block's generated `AGENTS.md` goes once empty, whichever
+package's block leaves last); without one, installed entries and their
+records stay as they are. Cursor plugin manifests are rewritten only while
+they hold the bytes the gateway installed. An organization policy's allowed
+roles apply to each role a delivery requests, `skill` only when the package
+has skills.
 The older `--projector native|explode` and `--global/--project` flags still
 work and print a deprecation notice: `native` is `native-plugin`, and
 `explode` is `user-explode` at user scope and `repo-materialize` at project

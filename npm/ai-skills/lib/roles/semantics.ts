@@ -112,21 +112,33 @@ export function joinFrontmatter(entries: Array<[string, unknown]>, body: string)
 const PLAIN = /^[A-Za-z0-9][A-Za-z0-9 ,.()'/_+-]*$/;
 
 /**
- * One frontmatter value as YAML. Strings that would not read back as the
- * same string (a leading `*` alias, `[`/`{` collections, `#` comments, a
- * `: ` mapping) are written as quoted scalars.
+ * One frontmatter value as YAML. A string is written plain only when every
+ * YAML reader (1.1 and 1.2 core schemas) reads it back as that same string;
+ * anything else (aliases, collections, comments, mappings, numbers such as
+ * `123` or `1e3`, booleans, nulls, timestamps) is a quoted scalar.
  */
 function yamlScalar(value: unknown): string {
   if (typeof value === "boolean") {
     return String(value);
   }
   const text = String(value);
-  if (PLAIN.test(text) && !/^(?:true|false|null|yes|no|on|off|~)$/i.test(text)) {
+  if (PLAIN.test(text) && readsBackAsString(text)) {
     return text;
   }
   // JSON strings are valid YAML flow scalars: colons, `#` and leading
   // symbols stay part of the string.
   return JSON.stringify(text);
+}
+
+/** Whether `text` written plain reads back as the same string in YAML 1.1 and 1.2. */
+function readsBackAsString(text: string): boolean {
+  return (["1.1", "1.2"] as const).every((version) => {
+    try {
+      return parse(`value: ${text}`, { version }).value === text;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**
@@ -139,8 +151,7 @@ export function stringList(value: unknown, label: string): string[] | null {
     return null;
   }
   if (typeof value === "string") {
-    return value
-      .split(",")
+    return splitTopLevel(value)
       .map((item) => item.trim())
       .filter((item) => item !== "");
   }
@@ -148,6 +159,29 @@ export function stringList(value: unknown, label: string): string[] | null {
     return value.map((item) => item.trim()).filter((item) => item !== "");
   }
   throw new Error(`${label} must be a string or a list of strings`);
+}
+
+/**
+ * Split on commas outside braces, so a brace expansion such as
+ * `src/{a,b}/**` stays one pattern.
+ */
+function splitTopLevel(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let at = 0; at < text.length; at += 1) {
+    const char = text[at];
+    if (char === "{") {
+      depth += 1;
+    } else if (char === "}" && depth > 0) {
+      depth -= 1;
+    } else if (char === "," && depth === 0) {
+      parts.push(text.slice(start, at));
+      start = at + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
 }
 
 /**

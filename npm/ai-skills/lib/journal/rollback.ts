@@ -220,7 +220,22 @@ async function planRollback(
         if (current === resultHash(op)) {
           if (pre.kind === "file") {
             const content = await txn.readObject("pre", pre.hash);
-            push({ content, hash: pre.hash, kind: "write-file", mode: pre.mode, path: op.path });
+            push({
+              content,
+              hash: pre.hash,
+              kind: "write-file",
+              mode: pre.mode,
+              path: op.path,
+              // A shared file (marker blocks, excludes) stays shared on the way
+              // back: never owned, hash-checked, and confined like the forward write.
+              ...(op.kind === "write-file" && op.shared
+                ? {
+                    expectHash: current,
+                    shared: true as const,
+                    ...(op.confined ? { confined: true as const } : {}),
+                  }
+                : {}),
+            });
           } else {
             push({ expectHash: current!, kind: "remove-owned", path: op.path });
             // Executor ops replace only files or absent paths today; restore
@@ -350,15 +365,26 @@ async function undoMarkerBlocks(
     return null;
   }
   const original = text;
-  for (const match of written.matchAll(BLOCK_START)) {
-    const key = match[1]!;
+  // Keys from both sides: a block the generation wrote or changed, and a
+  // block it retired (present before, absent from what it wrote).
+  const keys = new Set(
+    [...before.matchAll(BLOCK_START), ...written.matchAll(BLOCK_START)].map((match) => match[1]!),
+  );
+  for (const key of keys) {
     try {
       const ours = findMarkerBlock(written, key);
       const earlier = findMarkerBlock(before, key);
-      if (!ours || ours.body === earlier?.body) {
+      if (ours?.body === earlier?.body) {
         continue;
       }
       const now = findMarkerBlock(text, key);
+      if (!ours) {
+        // Retired by this generation: put it back unless something is there.
+        if (earlier && !now) {
+          text = upsertMarkerBlock(text, key, earlier.body, op.path);
+        }
+        continue;
+      }
       if (!now) {
         continue;
       }

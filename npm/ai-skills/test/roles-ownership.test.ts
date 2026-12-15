@@ -1,6 +1,6 @@
 /**
  * Ownership, retirement and confinement of role entries across the install
- * lifecycle (#583 round 2): every scenario runs through the public install,
+ * lifecycle: every scenario runs through the public install,
  * update, remove and rollback functions.
  */
 import { describe, expect, test } from "bun:test";
@@ -9,131 +9,38 @@ import { join } from "node:path";
 
 import { ADAPTERS } from "../lib/adapters/index.ts";
 import { nodeReadOnlyFs } from "../lib/adapters/fs.ts";
-import type { AdapterPlan, KeptItem, Mode } from "../lib/adapters/types.ts";
-import { removeSkills, updateSkills } from "../lib/gateway-commands.ts";
-import { install } from "../lib/install.ts";
+import { hostRoles } from "../lib/adapters/roles.ts";
+import type { AdapterPlan, KeptItem } from "../lib/adapters/types.ts";
+import { updateSkills } from "../lib/gateway-commands.ts";
 import { assertDistinctRoleDestinations, formatPlans } from "../lib/install-plan.ts";
 import { readReceipt, scopeStateDir } from "../lib/journal/receipts.ts";
 import { rollbackGeneration } from "../lib/journal/rollback.ts";
 import { readExcludeBlock } from "../lib/modes/git-exclude.ts";
 import { findMarkerBlock } from "../lib/modes/marker-block.ts";
 import { PolicyBlockedError } from "../lib/modes/repo.ts";
-import { PACKAGE_ROOT } from "../lib/paths.ts";
 import { gateSkills } from "../lib/roles/skill.ts";
-import { hostRoles } from "../lib/adapters/roles.ts";
+import {
+  ACCEPT_DEPLOY,
+  DEPLOY,
+  FIXTURES,
+  installWith,
+  item,
+  OTHER_RULE,
+  PLUGIN,
+  removeUser,
+  RULE,
+  withWorld,
+  writeCatalog,
+} from "./fixtures/role-world.ts";
 import {
   ageReceipt,
-  createRepoWorld,
-  dropRepoWorld,
   git,
   gitStatus,
   readOrNull,
   removeFrom,
   REPO_SKILLS,
   updateIn,
-  writeFiles,
 } from "./fixtures/repo-world.ts";
-import type { RepoWorld } from "./fixtures/repo-world.ts";
-
-const FIXTURES = join(PACKAGE_ROOT, "test", "fixtures", "roles");
-const PLUGIN = "zeta-alpha";
-const ACCEPT_DEPLOY =
-  "apiVersion: ai-skills.dev/v1\noverrides:\n  projection:\n" +
-  `    - capability: lgtm-hq/${PLUGIN}:workflow/deploy\n      field: permissions\n`;
-
-function item(role: KeptItem["role"], id: string, file: string, name = id): KeptItem {
-  return { id, name, role, source: join(FIXTURES, file) };
-}
-
-const RULE = item("instruction", "conventions", "always.md");
-const OTHER_RULE = item("instruction", "migrations", "on-request.mdc");
-const DEPLOY = item("workflow", "deploy", "deploy.md");
-
-async function withWorld<T>(
-  tracked: Record<string, string>,
-  run: (world: RepoWorld) => Promise<T>,
-): Promise<T> {
-  const world = await createRepoWorld(tracked);
-  try {
-    return await run(world);
-  } finally {
-    await dropRepoWorld(world);
-  }
-}
-
-interface InstallCall {
-  agents: string[];
-  /** Omitted: no role inventory is passed (`roleItems` undefined). */
-  items?: KeptItem[];
-  skills?: string[];
-  scope?: "project" | "user";
-  mode?: Mode;
-  warn?: (message: string) => void;
-  dryRun?: (plans: AdapterPlan[]) => void;
-  /** Organization policy document (system level) for this install. */
-  policy?: string;
-}
-
-/** Install through the public API with local sources. */
-function installWith(world: RepoWorld, call: InstallCall) {
-  const user = call.scope === "user";
-  const native = call.mode === "native-plugin";
-  return install(
-    {
-      agents: call.agents,
-      allowMarkerBlock: true,
-      bundle: null,
-      copy: false,
-      global: user,
-      mode: call.mode ?? (user ? "user-explode" : "repo-materialize"),
-      onConflict: null,
-      project: !user,
-      skills: call.skills ?? [PLUGIN],
-      vendor: null,
-      yes: true,
-    },
-    async () => {
-      throw new Error("skills CLI must not run");
-    },
-    () => new Date("2026-12-15T00:00:00.000Z"),
-    { cwd: world.repo, home: world.home },
-    {
-      profilePath: world.profile,
-      ...(call.items === undefined ? {} : { roleItems: call.items }),
-      ...(native
-        ? {
-            hostCapabilities: { cursor: "native" as const },
-            sourceRoot: join(world.root, "catalog"),
-          }
-        : { sourceRoot: null, sourceSkills: world.sources }),
-      warn: call.warn ?? (() => {}),
-      ...(call.dryRun ? { dryRun: call.dryRun } : {}),
-      ...(call.policy === undefined
-        ? {}
-        : {
-            policyInputs: {
-              cwd: world.repo,
-              env: {},
-              home: world.home,
-              profilePath: world.profile,
-              systemPath: join(world.root, "policy.yaml"),
-            },
-          }),
-    },
-  );
-}
-
-async function writeCatalog(world: RepoWorld): Promise<void> {
-  for (const skill of REPO_SKILLS) {
-    await writeFiles(join(world.root, "catalog", "skills", skill), { "SKILL.md": `# ${skill}\n` });
-  }
-}
-
-const removeUser = (world: RepoWorld) =>
-  removeSkills(
-    { agents: [], global: true, project: false, skills: [], yes: true },
-    { lockEnvironment: { cwd: world.repo, home: world.home }, warn: () => {} },
-  );
 
 describe("native Cursor role entries are replaced and retired only by their owner", () => {
   test("edits and personal files survive, an unavailable inventory keeps entries", async () => {

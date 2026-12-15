@@ -406,8 +406,8 @@ export async function finalizeRepoPlans(plans: AdapterPlan[], fs: ReadOnlyFs): P
       byExclude.set(materialize.repo.excludePath, group);
     }
   }
-  // Generated shared files a retirement empties, removed with their exclude.
-  const emptied = new Set<string>();
+  // Generated shared files a retirement empties are removed (their exclude
+  // pattern then follows the planned final state below).
   for (const [path, group] of blockFiles) {
     const repo = group.plan.materialize?.repo ?? null;
     // Marker-block consent never bypasses the tracked-file guard; committed
@@ -439,7 +439,6 @@ export async function finalizeRepoPlans(plans: AdapterPlan[], fs: ReadOnlyFs): P
       if (!group.plan.roots.some((root) => resolve(root) === resolve(path))) {
         group.plan.roots.push(path);
       }
-      emptied.add(resolve(path));
       continue;
     }
     pushShared(group.plan, path, before?.hash ?? null, encodeAs(after, "utf8"), true);
@@ -450,12 +449,15 @@ export async function finalizeRepoPlans(plans: AdapterPlan[], fs: ReadOnlyFs): P
   }
   for (const [path, group] of byExclude) {
     const before = await readShared(fs, path, "latin1");
-    let kept = await neededEntries(before?.text ?? "", group.repo, fs);
-    // A removed generated file no longer needs hiding in this work tree.
-    kept = kept.filter((entry) => {
-      const target = resolve(join(group.repo.top, ...patternPath(entry).split("/")));
-      return !emptied.has(target);
-    });
+    // Needed patterns follow this work tree's planned final state (a path
+    // this transaction removes is gone here) and the live paths of every
+    // other work tree sharing the exclude file (which still need hiding).
+    let kept = await neededEntries(
+      before?.text ?? "",
+      group.repo,
+      fs,
+      plannedRemovals(plans, group.repo.top),
+    );
     if (group.repo.output === "committed") {
       // Output an earlier excluded install hid is committed now: its patterns
       // must go, unless another work tree sharing this exclude file still has
@@ -581,18 +583,58 @@ export function hiddenOutputCheck(
  * Patterns of the current block that still name something in any work tree
  * sharing the exclude file.
  */
-async function neededEntries(text: string, repo: RepoContext, fs: ReadOnlyFs): Promise<string[]> {
+async function neededEntries(
+  text: string,
+  repo: RepoContext,
+  fs: ReadOnlyFs,
+  gone: ReadonlySet<string> = new Set(),
+): Promise<string[]> {
   const present: string[] = [];
   for (const entry of blockEntries(text)) {
     const parts = patternPath(entry).split("/");
     for (const tree of repo.worktrees) {
-      if (await existsNoFollow(fs, join(tree, ...parts))) {
+      const target = join(tree, ...parts);
+      if (resolve(tree) === resolve(repo.top) && gone.has(resolve(target))) {
+        continue;
+      }
+      if (await existsNoFollow(fs, target)) {
         present.push(entry);
         break;
       }
     }
   }
   return present;
+}
+
+/**
+ * Paths under `top` the plans remove and do not write again: gone once the
+ * transaction commits.
+ */
+function plannedRemovals(plans: readonly AdapterPlan[], top: string): Set<string> {
+  const removed = new Set<string>();
+  const written: string[] = [];
+  const root = resolve(top);
+  for (const plan of plans) {
+    for (const op of plan.ops) {
+      if (op.kind === "host-exec") {
+        continue;
+      }
+      const path = resolve(op.path);
+      if (path !== root && !path.startsWith(`${root}${sep}`)) {
+        continue;
+      }
+      if (op.kind === "remove-owned") {
+        removed.add(path);
+      } else {
+        written.push(path);
+      }
+    }
+  }
+  return new Set(
+    [...removed].filter(
+      (path) => !written.some((write) => write === path || write.startsWith(`${path}${sep}`)),
+    ),
+  );
 }
 
 function pushShared(

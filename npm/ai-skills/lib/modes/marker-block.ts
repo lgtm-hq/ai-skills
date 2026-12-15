@@ -74,6 +74,35 @@ export function parseMarkerConfigKey(configKey: string): { path: string; key: st
 }
 
 /**
+ * Receipt keys after a change, with each shared file's creation provenance
+ * kept: when the gateway created a file and the block that recorded it goes
+ * (its package removed or its block retired), the blocks still in that file
+ * inherit the fact, so the last one out still removes the generated file.
+ * A file that existed before any block never gains it.
+ */
+export function carryCreated<T extends { created?: true }>(
+  before: Readonly<Record<string, T>>,
+  after: Readonly<Record<string, T>>,
+): Record<string, T> {
+  const created = new Set(
+    Object.entries(before).flatMap(([key, value]) => {
+      const block = parseMarkerConfigKey(key);
+      return block && value.created ? [block.path] : [];
+    }),
+  );
+  const result = { ...after };
+  for (const path of created) {
+    const keys = Object.keys(result).filter((key) => parseMarkerConfigKey(key)?.path === path);
+    if (keys.length > 0 && !keys.some((key) => result[key]!.created)) {
+      for (const key of keys) {
+        result[key] = { ...result[key]!, created: true };
+      }
+    }
+  }
+  return result;
+}
+
+/**
  * Locate the block for `key`.
  *
  * @returns The block, or null when the file has none for this key.

@@ -9,6 +9,7 @@ import {
   sha256,
   walkTree,
 } from "./fs.ts";
+import { ENVELOPE_ROLE_DIRS } from "./roles.ts";
 import { FIRST_PARTY_MARKETPLACE } from "./shared/native-cli.ts";
 import { assertInsideRoot, assertSafeSkillName } from "./shared/skill-explode.ts";
 import type { KeptSet, Op, ReadOnlyFs } from "./types.ts";
@@ -85,6 +86,12 @@ export async function renderEnvelopeOps(
   for (const entry of await walkTree(fs, pluginDir)) {
     const path = join(pluginDir, entry.relative);
     if (entry.kind === "dir" || (entry.kind === "file" && written.has(path))) {
+      continue;
+    }
+    // Role entries retire only through their owner-aware cleanup
+    // (`staleRoleEntryOps`): an unavailable inventory, an unowned or an
+    // edited entry is never swept with the rest of the tree.
+    if ((ENVELOPE_ROLE_DIRS as readonly string[]).includes(entry.relative.split("/")[0]!)) {
       continue;
     }
     removals.push({ kind: "remove-owned", path, expectHash: await ownedPathHash(fs, path) });
