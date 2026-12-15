@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
+import subprocess  # nosec B404 - fixed git argv, read-only ignore check
 from pathlib import Path
 
 import pytest
@@ -23,7 +23,7 @@ def _ignored(path: str) -> bool:
     """
     git = shutil.which("git")
     assert_that(git).is_not_none()
-    result = subprocess.run(
+    result = subprocess.run(  # nosec B603 - fixed git argv from shutil.which
         [
             str(git),
             "-c",

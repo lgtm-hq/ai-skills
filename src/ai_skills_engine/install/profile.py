@@ -20,6 +20,7 @@ import yaml
 
 from ai_skills_engine.atomic_write import atomic_write
 from ai_skills_engine.install.errors import InstallError
+from ai_skills_engine.install.policy import Document, validate_policy
 from ai_skills_engine.install.selectors import (
     PACKAGE_ID,
     Selector,
@@ -36,7 +37,7 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # keeps the two in step so both readers accept the same profiles.
 PROFILE_HOSTS = frozenset({"claude-code", "codex", "copilot", "cursor"})
 MODES = frozenset(get_args(Mode.__value__))
-_KEYS = frozenset({"apiVersion", "artifacts", "exclude", "deny", "modes"})
+_KEYS = frozenset({"apiVersion", "artifacts", "exclude", "deny", "modes", "policy"})
 
 
 @dataclass(frozen=True)
@@ -48,12 +49,14 @@ class Profile:
         exclude: Persisted capability and package excludes.
         deny: Persisted origin denies.
         modes: Delivery mode per host ID.
+        policy: Optional restrictions authored by the consumer.
     """
 
     artifacts: Mapping[str, str] = field(default_factory=dict)
     exclude: tuple[Selector, ...] = ()
     deny: tuple[str, ...] = ()
     modes: Mapping[str, Mode] = field(default_factory=dict)
+    policy: Document | None = None
 
 
 def default_path(*, env: Mapping[str, str], home: Path) -> Path:
@@ -217,6 +220,11 @@ def parse_profile(text: str, *, source: str) -> Profile:
             artifacts=_artifacts(_present(document, "artifacts", {})),
             exclude=_excludes(_present(document, "exclude", [])),
             deny=_denies(_present(document, "deny", [])),
+            policy=(
+                validate_policy(document["policy"], source=source)
+                if "policy" in document
+                else None
+            ),
             modes=_modes(_present(document, "modes", {})),
         )
     except InstallError as error:
@@ -235,9 +243,11 @@ def load_profile(path: Path) -> Profile:
     Raises:
         InstallError: If the profile exists but cannot be read or decoded.
     """
-    if not path.exists():
-        return Profile()
     try:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return Profile()
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise InstallError(f"{path}: unreadable profile ({error})") from error
@@ -260,6 +270,8 @@ def dump_profile(profile: Profile) -> bytes:
         "deny": [{"origin": origin} for origin in sorted(set(profile.deny))],
         "modes": dict(sorted(profile.modes.items())),
     }
+    if profile.policy is not None:
+        document["policy"] = profile.policy
     return yaml.safe_dump(document, sort_keys=False).encode("utf-8")
 
 
@@ -418,9 +430,8 @@ def profile_lock(path: Path) -> Iterator[None]:
 def write_profile(path: Path, profile: Profile) -> None:
     """Publish the profile atomically under the shared profile lock.
 
-    The engine never changes ``modes`` (the gateway records them), so the
-    modes already on disk when the lock is taken are kept rather than the
-    ones read at the start of a long install.
+    Keep the latest gateway modes and consumer-authored policy under the
+    lock, including edits made during verification.
 
     Args:
         path: Profile path.
@@ -428,5 +439,6 @@ def write_profile(path: Path, profile: Profile) -> None:
     """
     with profile_lock(path):
         if path.exists():
-            profile = replace(profile, modes=dict(load_profile(path).modes))
+            current = load_profile(path)
+            profile = replace(profile, modes=dict(current.modes), policy=current.policy)
         atomic_write(path=path, data=dump_profile(profile))

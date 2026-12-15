@@ -168,8 +168,9 @@ file, not a symlink) accepts that one loss for that one capability: it names
 exactly the fully qualified capability ID
 (`<publisher>/<package>:<role>/<id>`) and one field (`invocation`,
 `activation` or `permissions`; a `scope` entry is valid but never authorizes
-wider delivery), and an entry for one field never covers another. A project request that a route delivers user-wide (the Claude Code
-and Copilot CLIs) is refused for any capability that loses a field, since a
+wider delivery), and an entry for one field never covers another. A
+project request that a route delivers user-wide (the Claude Code and
+Copilot CLIs) is refused for any capability that loses a field, since a
 repository's answers cannot consent for every other project. The receipt
 records every accepted loss and every narrowing one (such as a
 model-invocable workflow delivered as a user-only Cursor command), also for

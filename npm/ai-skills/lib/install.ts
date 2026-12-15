@@ -32,9 +32,23 @@ import { gatewayVersion, singleSkillNote } from "./help.ts";
 import { resolveScope } from "./options.ts";
 import { getPackageVersion } from "./package-version.ts";
 import { defaultProfilePath, readProfileModes, writeProfileModes } from "./profile.ts";
-import { resolveDoctorCapabilities, removeLockedAgentProjection } from "./doctor.ts";
+import {
+  candidateModes,
+  checkCatalogPackage,
+  checkRoles,
+  detectPolicyMarkers,
+  requireMode,
+  requireTransport,
+} from "./policy/evaluate.ts";
+import { loadPolicy } from "./policy/load.ts";
+import type { PolicyInputs } from "./policy/load.ts";
+import {
+  resolveDoctorCapabilities,
+  ensureHostCapability,
+  removeLockedAgentProjection,
+} from "./doctor.ts";
 import { assertProjectorSupported, resolveProjector } from "./adapters/defaults.ts";
-import { hostPluginsRoot, nativeRoute } from "./adapters/hosts.ts";
+import { hostIds, hostPluginsRoot, nativeRoute } from "./adapters/hosts.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
 import { nodeReadOnlyFs } from "./adapters/fs.ts";
@@ -48,7 +62,13 @@ import {
   irreversibleEffects,
   receiptDelivery,
 } from "./install-plan.ts";
-import { aliasKey, modeScopeGate, projectorFor, scopeFromState } from "./modes/plan.ts";
+import {
+  aliasKey,
+  modeFromProjector,
+  modeScopeGate,
+  projectorFor,
+  scopeFromState,
+} from "./modes/plan.ts";
 import { hiddenOutputCheck, managedExcludePaths, readRepoContext } from "./modes/repo.ts";
 import type { GitRunner } from "./modes/repo.ts";
 import type { InstallComposition } from "./install-plan.ts";
@@ -830,6 +850,7 @@ export async function install(
     git?: GitRunner;
     /** Consumer profile path; defaults to the engine's location under the home. */
     profilePath?: string;
+    policyInputs?: PolicyInputs;
   } = {},
 ): Promise<{ alreadyPresent: number; installed: number; repaired: number }> {
   lockEnvironment = lockEnvironment ?? {};
@@ -843,6 +864,50 @@ export async function install(
     throw new Error(
       `--on-conflict=${options.onConflict} is unsupported: upstream skills CLI has no conflict policy. Omit the flag, use overwrite, or remove the existing skill first.`,
     );
+  }
+  const env = {
+    cwd: lockEnvironment.cwd ?? process.cwd(),
+    home: lockEnvironment.home ?? homedir(),
+  };
+  const profilePath =
+    extras.profilePath ??
+    extras.policyInputs?.profilePath ??
+    defaultProfilePath(extras.policyInputs?.env ?? process.env, env.home);
+  const policy = await loadPolicy({ ...extras.policyInputs, ...env, profilePath });
+  requireTransport(policy, options.unmanaged ? "git" : "file");
+  const markerFor = (agent: string) => detectPolicyMarkers(agent, extras.policyInputs?.env);
+  const deliveryScope = scopeFromState(resolveScope(options));
+  for (const agent of options.agents) {
+    const requested = options.projector
+      ? modeFromProjector(options.projector, deliveryScope)
+      : undefined;
+    const markers = markerFor(agent);
+    if (policy.modes.has(agent) || markers.removes.length) {
+      requireMode(
+        policy,
+        agent,
+        deliveryScope,
+        extras.hostCapabilities?.[agent] ?? "native",
+        markers,
+        requested,
+      );
+      // An explicit choice can narrow a probe, never enable a blocked route.
+      if (requested === "native-plugin" && !extras.hostCapabilities?.[agent]) {
+        const capability = extras.dryRun
+          ? (await cachedCapabilities([agent], undefined, {}, env.home))[agent]
+          : (
+              await ensureHostCapability(agent, {
+                ...env,
+                exec: extras.exec,
+                prompt: extras.prompt,
+                yes: options.yes,
+                policyInputs: extras.policyInputs,
+                scope: resolveScope(options),
+              })
+            ).capability;
+        requireMode(policy, agent, deliveryScope, capability ?? "explode", markers, requested);
+      }
+    }
   }
   let source;
   let selectedOptions = options;
@@ -916,6 +981,12 @@ export async function install(
       source = `lgtm-hq/ai-skills@v${packageVersion}`;
     }
   }
+  checkCatalogPackage(policy, vendor?.repo ?? "lgtm-hq/ai-skills");
+  // Role items obey the same allowed roles as the package's skills.
+  checkRoles(
+    policy,
+    (extras.roleItems ?? []).map((item) => item.role),
+  );
   const scope = resolveScope(selectedOptions);
   const scopedOptions = {
     ...selectedOptions,
@@ -931,6 +1002,17 @@ export async function install(
     }
   }
   if (scopedOptions.unmanaged) {
+    const targets = scopedOptions.agents.length ? scopedOptions.agents : hostIds();
+    if (
+      policy.modes.size ||
+      policy.roles ||
+      policy.vendorAllows.length ||
+      policy.vendorDenies.length ||
+      policy.transports ||
+      targets.some((agent) => markerFor(agent).removes.length)
+    ) {
+      throw new Error("policy-blocked: unmanaged delivery cannot enforce policy");
+    }
     if (extras.dryRun) {
       // A dry run never executes anything, including the unmanaged handoff.
       extras.dryRun([], buildSkillsArguments(scopedOptions, source));
@@ -944,13 +1026,10 @@ export async function install(
         "Name agents with -a/--agent, or pass --unmanaged for an unmanaged handoff.",
     );
   }
-  const env = {
-    cwd: lockEnvironment.cwd ?? process.cwd(),
-    home: lockEnvironment.home ?? homedir(),
-  };
+
   const warn = extras.warn ?? ((message: string) => console.warn(message));
   const environment = lockEnvironment;
-  const profilePath = extras.profilePath ?? defaultProfilePath(process.env, env.home);
+
   const proceed = async (
     lock: import("./lockfile.ts").GatewayLock,
     session: StateSession | null,
@@ -961,6 +1040,19 @@ export async function install(
     // The repository policy is read first: an install is only current when
     // its output already has the form the policy asks for.
     const projectRepo = scope === "project" ? await readRepoContext(env.cwd, extras.git) : null;
+    for (const agent of scopedOptions.agents) {
+      if (!scopedOptions.projector && existing?.agents[agent]) {
+        const locked = agentProjector(existing, agent);
+        requireMode(
+          policy,
+          agent,
+          deliveryScope,
+          locked,
+          markerFor(agent),
+          modeFromProjector(locked, deliveryScope),
+        );
+      }
+    }
     const current = await agentsNeedingInstall(
       existing,
       scopedOptions.agents,
@@ -1001,9 +1093,15 @@ export async function install(
       vendor || scopedOptions.projector
         ? {}
         : await profileProjectorsFor(agentsToInstall, existing, profilePath);
-    const probed = agentsToInstall.filter((agent) => !profileProjectors[agent]);
-    const doctorCapabilities = {
-      ...(vendor || scopedOptions.projector
+    // A profile preference cannot supply evidence of native support.
+    const probed = agentsToInstall.filter(
+      (agent) =>
+        !profileProjectors[agent] ||
+        policy.modes.has(agent) ||
+        profileProjectors[agent] === "native",
+    );
+    const doctorCapabilities =
+      vendor || scopedOptions.projector
         ? {}
         : extras.dryRun
           ? await cachedCapabilities(probed, existing, extras.hostCapabilities, env.home)
@@ -1013,11 +1111,24 @@ export async function install(
               home: environment.home,
               hostCapabilities: extras.hostCapabilities,
               prompt: extras.prompt,
+              policyInputs: extras.policyInputs,
               scope,
               yes: scopedOptions.yes,
-            })),
-      ...profileProjectors,
-    };
+            });
+    for (const agent of agentsToInstall) {
+      if (vendor || scopedOptions.projector || existing?.agents[agent]) continue;
+      const capability = doctorCapabilities[agent] ?? resolveProjector(agent);
+      const preferred = profileProjectors[agent];
+      const markers = markerFor(agent);
+      const selected =
+        preferred &&
+        candidateModes(policy, agent, deliveryScope, capability, markers).includes(
+          modeFromProjector(preferred, deliveryScope),
+        )
+          ? modeFromProjector(preferred, deliveryScope)
+          : requireMode(policy, agent, deliveryScope, capability, markers);
+      doctorCapabilities[agent] = projectorFor(selected);
+    }
     const lanes = partitionProjectorLanes(
       agentsToInstall,
       scopedOptions.projector,
@@ -1056,6 +1167,11 @@ export async function install(
       }
       lanes.explode.push(...lane);
       lane.length = 0;
+    }
+    // A missing local native source can trigger a file fallback. Check the
+    // resulting lanes as well, so a native-only policy cannot be bypassed.
+    for (const agent of lanes.explode) {
+      requireMode(policy, agent, deliveryScope, "explode", markerFor(agent));
     }
     const explodeSources =
       lanes.explode.length === 0
@@ -1134,7 +1250,7 @@ export async function install(
           fingerprints: {
             // Adapters this transaction did not plan keep their recorded fingerprints.
             adapters: { ...session.receipt?.fingerprints.adapters, ...adapterFingerprints(plans) },
-            policy: session.receipt?.fingerprints.policy ?? null,
+            policy: policy.fingerprint,
           },
           ...receiptDelivery(session.receipt, plans),
           plugins: stampDelivery(mergeLockEntries(lock, entries).plugins, scope),

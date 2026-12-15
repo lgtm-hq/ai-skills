@@ -14,6 +14,7 @@ from ai_skills_engine.install.chain import dependency_chain
 from ai_skills_engine.install.deny import denied
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.inventory import Inventory
+from ai_skills_engine.install.policy import Policy
 from ai_skills_engine.install.selectors import DenyRule, Selector, SelectorKind
 
 
@@ -75,7 +76,10 @@ class FilterResult:
 
 
 def _removed(
-    inventory: Inventory, excludes: frozenset[Selector], rules: tuple[DenyRule, ...]
+    inventory: Inventory,
+    excludes: frozenset[Selector],
+    rules: tuple[DenyRule, ...],
+    policy: Policy,
 ) -> dict[str, str]:
     """Compute removed IDs and the first reason for each.
 
@@ -83,23 +87,30 @@ def _removed(
         inventory: Merged inventory.
         excludes: Capability and package excludes.
         rules: Origin denies from every source.
+        policy: Additional allow constraints.
 
     Returns:
         Removed capability and resource IDs mapped to reasons.
     """
     removed: dict[str, str] = {}
+    roles, allows = policy.roles, policy.allows
     for key, record in inventory.capabilities.items():
         package = Selector(kind=SelectorKind.PACKAGE, id=record["package"])
         capability = Selector(kind=SelectorKind.CAPABILITY, id=key)
-        hit = denied(record["lineage"], subject=key, rules=rules)
+        hit = denied(record["lineage"], subject=key, rules=rules, allows=allows)
         if capability in excludes or package in excludes:
             selector = capability if capability in excludes else package
             removed[key] = f"excluded by {selector}"
         elif hit is not None:
             removed[key] = hit.reason()
+        elif roles is not None and record["role"] not in roles:
+            removed[key] = f"policy-blocked: role {record['role']}"
     for key, copies in inventory.copies.items():
         owner = inventory.resource_packages.get(key)
-        hits = [denied(copy["lineage"], subject=key, rules=rules) for copy in copies]
+        hits = [
+            denied(copy["lineage"], subject=key, rules=rules, allows=allows)
+            for copy in copies
+        ]
         hit = next((item for item in hits if item is not None), None)
         if owner and Selector(kind=SelectorKind.PACKAGE, id=owner) in excludes:
             removed[key] = f"excluded by package:{owner}"
@@ -109,14 +120,19 @@ def _removed(
 
 
 def filter_inventory(
-    inventory: Inventory, *, excludes: Iterable[Selector], denies: Iterable[DenyRule]
+    inventory: Inventory,
+    *,
+    excludes: Iterable[Selector],
+    denies: Iterable[DenyRule],
+    policy: Policy | None = None,
 ) -> FilterResult:
     """Subtract excludes and denies, then check every kept closure.
 
     Args:
         inventory: Merged, checked inventory.
         excludes: Capability and package excludes.
-        denies: Origin denies from any source.
+        denies: Consumer origin denies.
+        policy: Organization restrictions to apply before closure checking.
 
     Returns:
         Kept and removed sets.
@@ -124,7 +140,13 @@ def filter_inventory(
     Raises:
         ClosureError: If a kept capability needs a removed ID.
     """
-    removed = _removed(inventory, frozenset(excludes), tuple(sorted(set(denies))))
+    policy = policy or Policy()
+    removed = _removed(
+        inventory,
+        frozenset(excludes),
+        tuple(sorted(set(denies) | set(policy.denies))),
+        policy,
+    )
     kept = sorted(key for key in inventory.capabilities if key not in removed)
     violations = []
     for key in kept:

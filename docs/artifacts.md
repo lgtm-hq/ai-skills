@@ -216,10 +216,10 @@ losses are inputs for downstream verification/filtering tests in #578.
 ## Consuming artifacts
 
 `ai-skills-engine install` and `update` (`src/ai_skills_engine/install/`) consume
-an artifact directory (`--artifacts DIR` or `$AI_SKILLS_ARTIFACTS`). They never
-resolve: they read only the indexes, the tars, an optional repository lock and
-the consumer profile. The install package imports nothing from inventory,
-selection, the source cache or the artifact writer.
+an artifact directory (`--artifacts DIR` or `$AI_SKILLS_ARTIFACTS`). They read
+the indexes, tars, optional repository lock, consumer profile and policy sources
+below without resolving new dependencies. The install package imports nothing
+from inventory, selection, the source cache or the artifact writer.
 
 ```sh
 sk install --exclude capability:lgtm-hq/other:skill/jira \
@@ -249,7 +249,7 @@ denied origins`, using qualified IDs only. Resources are kept as dependencies
   make the selection valid.
 - **Deny.** An origin (exact, or a prefix ending in `*`) matches any hop of any
   lineage chain of a capability or resource copy, at any depth. Rules carry
-  their source, so org policy (#582) only adds inputs.
+  their source. Organization policy and `--deny-origin` use the same matcher.
 - **Fail closed.** Missing lineage, a closure ID absent from the merged
   inventory, artifacts that disagree about one ID, or a catalog that disagrees
   with a verified tar stop the command before any write.
@@ -257,9 +257,10 @@ denied origins`, using qualified IDs only. Resources are kept as dependencies
 The profile `~/.config/ai-skills/selection.yaml` (or an absolute
 `$XDG_CONFIG_HOME/ai-skills/`) holds `apiVersion: ai-skills.dev/selection/v1`,
 `artifacts` (one pin per package), `exclude` (`{capability: ID}` or
-`{package: ID}`), `deny` (`{origin: LOCATOR}`) and `modes: {}`, which stays
-reserved for #581. Reading is strict, and writes go to a temporary file that is
-renamed into place. An exclude, persisted or new, that matches nothing in the
+`{package: ID}`), `deny` (`{origin: LOCATOR}`) and `modes` (a preferred delivery
+mode per host). An optional `policy` block can restrict these preferences.
+Reading is strict, and writes go to a temporary file that is renamed into
+place. An exclude, persisted or new, that matches nothing in the
 catalog fails with its name, and so does a recorded package missing from it.
 Projection into agent directories belongs to the destination adapters (#579).
 For now the commands report the verified packages and the kept set. The npm
@@ -269,6 +270,53 @@ bundled engine it refuses them and never falls back to TypeScript.
 the golden artifact. pytest checks the builder and the install entry point
 against it, and `bun test` checks that the launcher reproduces the engine's
 output and exit status.
+
+### Organization policy
+
+Install and update read the system file (`/etc/ai-skills/policy.yaml` or
+`%ProgramData%\ai-skills\policy.yaml`), the file named by `AI_SKILLS_POLICY`,
+the consumer repository's `ai-skills.yaml` policy block and the profile's
+`policy` block, in that order. Vendor manifests supply no policy. Missing
+defaults impose no restrictions. An unreadable or malformed policy, unknown
+version or key (including `trust`), or missing explicitly named file stops the
+command. The [policy schema](../schemas/policy.v1.schema.json) applies to
+standalone files and profile blocks. The repository block can omit the policy
+version and also accepts existing manifest fields.
+
+```yaml
+apiVersion: ai-skills.dev/policy/v1
+hosts:
+  cursor: { modes: [repo-materialize] }
+  claude-code: { modes: [native-plugin, user-explode] }
+roles: { allow: [skill, workflow, specialist, instruction] }
+vendors:
+  allow: [github.com/lgtm-hq/ai-skills, github.com/example/*]
+  deny: [github.com/example/vendor-x]
+transports: { allow: [file] }
+provenance: { strict: true }
+```
+
+Every allow-list must match. An empty list allows nothing. Denials accumulate
+and any `strict: true` requires lineage. The engine checks the transport before
+opening the artifact directory (`file`), checks every origin in every lineage
+chain and drops disallowed roles before checking dependency closure. Artifact
+v1 always requires lineage. The legacy gateway checks the package origin and
+skill role and refuses strict installs because its catalog lacks lineage.
+The manifest's `provenance.mode` independently controls build diagnostics.
+
+Use `sk doctor -a cursor --scope project` to see capability, markers and the
+effective mode separately. Schema 1 cache entries are re-probed. Cursor's
+[Allow Local Plugin Imports](https://cursor.com/docs/plugins#test-plugins-locally)
+setting has no verified on-disk detector. An administrator can report the
+disabled setting with `AI_SKILLS_CURSOR_ALLOW_LOCAL_PLUGIN_IMPORTS=false`.
+This removes native delivery. Setting it to `true` grants no permissions.
+Use system policy for enforced restrictions.
+
+The gateway intersects the available modes with policy for the requested
+scope. An empty intersection, a forbidden explicit `--mode` or `--projector`,
+or a blocked locked mode fails before adapter planning. Use `sk doctor
+--migrate cursor` to change a locked route. The receipt records the effective
+policy fingerprint, or `null` when no policy applies.
 
 ## Host envelopes
 

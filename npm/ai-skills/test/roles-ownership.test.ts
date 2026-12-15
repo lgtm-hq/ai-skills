@@ -70,6 +70,8 @@ interface InstallCall {
   mode?: Mode;
   warn?: (message: string) => void;
   dryRun?: (plans: AdapterPlan[]) => void;
+  /** Organization policy document (system level) for this install. */
+  policy?: string;
 }
 
 /** Install through the public API with local sources. */
@@ -106,6 +108,17 @@ function installWith(world: RepoWorld, call: InstallCall) {
         : { sourceRoot: null, sourceSkills: world.sources }),
       warn: call.warn ?? (() => {}),
       ...(call.dryRun ? { dryRun: call.dryRun } : {}),
+      ...(call.policy === undefined
+        ? {}
+        : {
+            policyInputs: {
+              cwd: world.repo,
+              env: {},
+              home: world.home,
+              profilePath: world.profile,
+              systemPath: join(world.root, "policy.yaml"),
+            },
+          }),
     },
   );
 }
@@ -451,6 +464,32 @@ describe("only an exact repository acceptance authorizes a widening loss", () =>
         "must be a regular file",
       );
       expect(await readOrNull(join(world.repo, ".cursor/commands/deploy.md"))).toBeNull();
+    });
+  });
+});
+
+describe("organization policy allowed roles", () => {
+  const policy = (roles: string) =>
+    `apiVersion: ai-skills.dev/policy/v1\nroles: {allow: [${roles}]}\n`;
+
+  test("a role the policy does not allow is blocked before planning", async () => {
+    await withWorld({}, async (world) => {
+      await writeFile(join(world.root, "policy.yaml"), policy("skill"));
+      await expect(
+        installWith(world, { agents: ["cursor"], items: [RULE, DEPLOY], policy: "system" }),
+      ).rejects.toThrow("policy-blocked: role instruction, workflow");
+      expect(await readOrNull(join(world.repo, ".cursor/rules/conventions.mdc"))).toBeNull();
+      expect(await readReceipt("project", { cwd: world.repo, home: world.home })).toBeNull();
+    });
+  });
+
+  test("an allowed role is delivered", async () => {
+    await withWorld({}, async (world) => {
+      await writeFile(join(world.root, "policy.yaml"), policy("skill, instruction"));
+      await installWith(world, { agents: ["cursor"], items: [RULE], policy: "system" });
+      expect(await readOrNull(join(world.repo, ".cursor/rules/conventions.mdc"))).toContain(
+        "alwaysApply: true",
+      );
     });
   });
 });

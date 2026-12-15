@@ -347,7 +347,7 @@ export async function cachedCapabilities(
   const cache = await readDoctorCache({ home });
   const capabilities: Record<string, Projector> = { ...provided };
   for (const agent of agents) {
-    const cached = cache.hosts[agent]?.capability;
+    const cached = cache.hosts[agent]?.capability?.capability;
     if (!capabilities[agent] && !existing?.agents?.[agent] && cached) {
       capabilities[agent] = cached;
     }

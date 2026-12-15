@@ -87,6 +87,21 @@ function dropSupport(request: SupportRequest): SupportReport {
  */
 export const cursorDropAdapter: DestinationAdapter = {
   id: "cursor-drop",
+  detectPolicyMarkers(env) {
+    // #563 establishes the public setting and its effect, but no disk key.
+    // Accept an explicit observation from the administrator's environment.
+    const source = "AI_SKILLS_CURSOR_ALLOW_LOCAL_PLUGIN_IMPORTS";
+    const value = env[source];
+    if (value !== undefined && value !== "true" && value !== "false") {
+      throw new Error(`${source} must be true or false`);
+    }
+    return {
+      names: value === "false" ? ["local-plugin-import-disabled"] : [],
+      removes: value === "false" ? ["native-plugin"] : [],
+      source: value === undefined ? "unobserved" : source,
+      version: "1",
+    };
+  },
   hosts: DROP_HOSTS,
   modes: ["native-plugin"],
   opKinds: ["mkdir", "write-file", "symlink", "remove-owned"],

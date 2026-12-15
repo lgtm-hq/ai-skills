@@ -1,0 +1,98 @@
+import { nativeRoute } from "../adapters/hosts.ts";
+import { ADAPTERS } from "../adapters/index.ts";
+import type { Mode, PolicyMarkers, Scope } from "../adapters/types.ts";
+import { fileModeFor } from "../modes/plan.ts";
+import type { Projector } from "../modes/plan.ts";
+import type { Policy } from "./merge.ts";
+import schema from "../../data/schema/policy.v1.schema.json" with { type: "json" };
+
+export function detectPolicyMarkers(
+  host: string,
+  env: Record<string, string | undefined> = process.env,
+): PolicyMarkers {
+  const adapter = ADAPTERS.forHost(host, "native-plugin");
+  return (
+    adapter?.detectPolicyMarkers?.(env) ?? { names: [], removes: [], source: "none", version: "1" }
+  );
+}
+
+/** A probe is an upper bound. Markers can remove modes only. */
+export function candidateModes(
+  policy: Policy,
+  host: string,
+  scope: Scope,
+  capability: Projector,
+  markers: PolicyMarkers,
+): Mode[] {
+  const candidates: Mode[] = [fileModeFor(scope)];
+  if (capability === "native" && nativeRoute(host)) candidates.unshift("native-plugin");
+  return candidates.filter(
+    (mode) => (policy.modes.get(host)?.includes(mode) ?? true) && !markers.removes.includes(mode),
+  );
+}
+
+export function requireMode(
+  policy: Policy,
+  host: string,
+  scope: Scope,
+  capability: Projector,
+  markers: PolicyMarkers,
+  requested?: Mode,
+): Mode {
+  const candidates = candidateModes(policy, host, scope, capability, markers);
+  const mode = requested ?? candidates[0];
+  if (mode && candidates.includes(mode)) return mode;
+  const reasons = [...(policy.modeSources.get(host) ?? []), ...markers.names];
+  throw new Error(
+    `policy-blocked: ${host} ${requested ?? "has no allowed mode"} (${scope}), capability=${capability}, policy=${reasons.join(", ") || "none"}`,
+  );
+}
+
+export function requireTransport(policy: Policy, transport: string): void {
+  if (!schema.$defs.transports.properties.allow.items.enum.includes(transport)) {
+    throw new Error(`unclassified artifact transport: ${transport}`);
+  }
+  if (policy.transports && !policy.transports.some((kind) => kind === transport)) {
+    throw new Error(`policy-blocked: transport ${transport} by ${policy.sources.join(", ")}`);
+  }
+}
+
+/**
+ * Refuse capabilities whose role the merged policy does not allow (the
+ * instructions, specialists and workflows delivered beside a package's
+ * skills), before anything is planned.
+ */
+export function checkRoles(policy: Policy, roles: Iterable<string>): void {
+  if (!policy.roles) {
+    return;
+  }
+  const blocked = [...new Set(roles)].filter(
+    (role) => !(policy.roles as readonly string[]).includes(role),
+  );
+  if (blocked.length > 0) {
+    throw new Error(
+      `policy-blocked: role ${blocked.sort().join(", ")} by ${policy.sources.join(", ")}`,
+    );
+  }
+}
+
+/** The legacy catalog has only skill packages. Full lineage is engine-owned. */
+export function checkCatalogPackage(policy: Policy, repo: string): void {
+  if (policy.strict) {
+    throw new Error(
+      `policy-blocked: missing lineage in the legacy catalog, use verified artifacts (${policy.sources.join(", ")})`,
+    );
+  }
+  const origin = repo.split("/").length === 2 ? "github.com/" + repo : repo;
+  const matches = (rule: string) =>
+    rule.endsWith("*") ? origin.startsWith(rule.slice(0, -1)) : origin === rule;
+  if (policy.roles && !policy.roles.includes("skill")) {
+    throw new Error(`policy-blocked: role skill by ${policy.sources.join(", ")}`);
+  }
+  if (
+    policy.vendorDenies.some(matches) ||
+    policy.vendorAllows.some((list) => !list.some(matches))
+  ) {
+    throw new Error(`policy-blocked: origin ${origin} by ${policy.sources.join(", ")}`);
+  }
+}
