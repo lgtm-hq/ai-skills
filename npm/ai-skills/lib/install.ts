@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import type { rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import {
   loadBakedPlugin,
@@ -37,6 +37,7 @@ import { assertProjectorSupported, resolveProjector } from "./adapters/defaults.
 import { hostPluginsRoot, nativeRoute } from "./adapters/hosts.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
+import { nodeReadOnlyFs } from "./adapters/fs.ts";
 import type { AdapterPlan, Mode } from "./adapters/types.ts";
 import { defaultStoreRoot, resolveExplodeSourceSkills } from "./adapters/shared/skill-explode.ts";
 import {
@@ -48,7 +49,7 @@ import {
   receiptDelivery,
 } from "./install-plan.ts";
 import { aliasKey, modeScopeGate, projectorFor, scopeFromState } from "./modes/plan.ts";
-import { hiddenOutputCheck, readRepoContext } from "./modes/repo.ts";
+import { hiddenOutputCheck, managedExcludePaths, readRepoContext } from "./modes/repo.ts";
 import type { GitRunner } from "./modes/repo.ts";
 import type { InstallComposition } from "./install-plan.ts";
 import { readInstallState, readReceipt } from "./journal/receipts.ts";
@@ -961,9 +962,15 @@ export async function install(
     );
     // Committed output must be copies: links left from excluded output (or a
     // policy switch) are moved to copies by reinstalling those hosts.
+    // So must copies an earlier excluded install hid: while the managed block
+    // still lists them they are not committable, and the reinstall releases
+    // those patterns (or refuses when another worktree still needs them).
     const linked =
       projectRepo?.output === "committed" && existing
-        ? await agentsWithLinkedOutput(existing, scopedOptions.agents)
+        ? [
+            ...(await agentsWithLinkedOutput(existing, scopedOptions.agents)),
+            ...(await agentsWithExcludedOutput(existing, scopedOptions.agents, projectRepo)),
+          ]
         : [];
     const agentsToInstall = [...new Set([...current, ...linked])].filter((agent) =>
       scopedOptions.agents.includes(agent),
@@ -1205,6 +1212,31 @@ async function agentsWithLinkedOutput(
     }
   }
   return linked;
+}
+
+/**
+ * Agents whose recorded destinations the repository's managed exclude block
+ * still lists (output an earlier excluded install hid).
+ */
+async function agentsWithExcludedOutput(
+  existing: import("./lockfile.ts").PluginLockEntry,
+  agents: string[],
+  repo: import("./adapters/types.ts").RepoContext,
+): Promise<string[]> {
+  const listed = await managedExcludePaths(repo, nodeReadOnlyFs);
+  if (listed.size === 0) {
+    return [];
+  }
+  return agents.filter((agent) => {
+    const install = existing.agents[agent];
+    if (!install || install.root.startsWith("cli:")) {
+      return false;
+    }
+    return [...skillNamesFromFiles(install.files)].some((name) => {
+      const offset = relative(repo.top, join(install.root, name));
+      return listed.has(offset.split(sep).join("/"));
+    });
+  });
 }
 
 /**

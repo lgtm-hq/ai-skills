@@ -467,6 +467,14 @@ export async function exposedOutput(
 }
 
 /**
+ * Paths (relative to the work tree, POSIX) the managed exclude block lists.
+ */
+export async function managedExcludePaths(repo: RepoContext, fs: ReadOnlyFs): Promise<Set<string>> {
+  const text = (await readShared(fs, repo.excludePath, "latin1"))?.text ?? "";
+  return new Set(blockEntries(text).map(patternPath));
+}
+
+/**
  * The pre-commit check every transaction writing excluded output runs:
  * output git would still show (an ignore rule re-includes it) fails the
  * transaction, which then rolls back. Recovery cannot repeat it, so such a

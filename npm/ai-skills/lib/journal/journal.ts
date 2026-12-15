@@ -808,6 +808,11 @@ export class JournalTxn {
     const op = item.op;
     const io = withDefaults(hooks.io);
     const { staging, trash } = this.tempPaths(index);
+    if (item.base !== undefined && op.kind !== "host-exec") {
+      // A project directory swapped for a symlink since the op ran would
+      // redirect the undo outside the project: refuse before touching it.
+      await assertRealDirectories(resolve(item.base), dirname(resolve(op.path)), "compensation");
+    }
     switch (op.kind) {
       case "mkdir": {
         await removeCreatedDirs(begin.missing ?? [], io, report);

@@ -106,6 +106,8 @@ export async function installInto(
     agents?: string[];
     /** Skills to install; the plugin ID is the first one. */
     skills?: string[];
+    /** `--copy`: real directories instead of store links. */
+    copy?: boolean;
     /** Sources to install from (default: the world's zeta skills). */
     sources?: Record<string, string>;
     journal?: JournalHooks;
@@ -118,7 +120,7 @@ export async function installInto(
     {
       agents: options.agents ?? REPO_AGENTS,
       bundle: null,
-      copy: false,
+      copy: options.copy ?? false,
       global: false,
       mode: options.mode === undefined ? "repo-materialize" : options.mode,
       onConflict: null,

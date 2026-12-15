@@ -2,10 +2,14 @@
 // directories, receipt-only ownership on update, update visibility checks,
 // the excluded-to-committed policy switch and retired renamed skills.
 import { describe, expect, test } from "bun:test";
+import { spawn } from "node:child_process";
 import { lstat, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { readReceipt } from "../lib/journal/receipts.ts";
+import { recoverState } from "../lib/journal/recover.ts";
+import { rollbackGeneration } from "../lib/journal/rollback.ts";
+import { PACKAGE_ROOT } from "../lib/paths.ts";
 import { readExcludeBlock } from "../lib/modes/git-exclude.ts";
 import { aliasKey } from "../lib/modes/plan.ts";
 import { readRepoContext } from "../lib/modes/repo.ts";
@@ -81,6 +85,43 @@ describe("project output never leaves the project through a symlink", () => {
   });
 });
 
+describe("undo never leaves the project through a symlink", () => {
+  test("rollback keeps a file behind a store parent swapped for a symlink", async () => {
+    await withWorld({}, async (world) => {
+      await installInto(world, { agents: ["codex"] });
+      const outside = join(world.root, "outside-agents");
+      await rename(join(world.repo, ".agents"), outside);
+      await symlink(outside, join(world.repo, ".agents"));
+      await rollbackGeneration({
+        env: { cwd: world.repo, home: world.home },
+        report: () => {},
+        scope: "project",
+      }).catch(() => undefined);
+      expect(await readOrNull(join(outside, "skills/zeta-alpha/SKILL.md"))).toBe("# zeta-alpha\n");
+    });
+  });
+
+  test("crash recovery keeps a file behind a store parent swapped for a symlink", async () => {
+    await withWorld({}, async (world) => {
+      const result = await new Promise<NodeJS.Signals | null>((resolve, reject) => {
+        const child = spawn(
+          process.execPath,
+          [join(PACKAGE_ROOT, "test/fixtures/repo-child.ts"), JSON.stringify(world), "after"],
+          { env: { ...process.env, AI_SKILLS_NO_UPDATE_CHECK: "1" }, stdio: "ignore" },
+        );
+        child.on("error", reject);
+        child.on("close", (_code, signal) => resolve(signal));
+      });
+      expect(result).toBe("SIGKILL");
+      const outside = join(world.root, "outside-agents");
+      await rename(join(world.repo, ".agents"), outside);
+      await symlink(outside, join(world.repo, ".agents"));
+      await recoverState({ cwd: world.repo, home: world.home }).catch(() => undefined);
+      expect(await readOrNull(join(outside, "skills/zeta-alpha/SKILL.md"))).toBe("# zeta-alpha\n");
+    });
+  });
+});
+
 describe("updates replace only what the receipt owns", () => {
   test("a reused identical store stays unclaimed, so a later local edit is not overwritten", async () => {
     await withWorld({}, async (world) => {
@@ -144,6 +185,33 @@ describe("switching repoMaterialize from excluded to committed", () => {
       expect((await lstat(dest)).isDirectory()).toBe(true);
       expect(await excludeOf(world)).not.toContain("/.codex/skills/zeta-alpha");
       expect(await gitStatus(world.repo)).toContain("?? .codex/skills/zeta-alpha/SKILL.md");
+    });
+  });
+
+  test("hidden copies from an excluded --copy install become committable on reinstall", async () => {
+    await withWorld({}, async (world) => {
+      await installInto(world, { agents: ["codex"], copy: true });
+      expect(await excludeOf(world)).toContain("/.codex/skills/zeta-alpha/");
+      await writeFile(join(world.repo, "ai-skills.yaml"), COMMITTED["ai-skills.yaml"]);
+      await git(world.repo, "add", "ai-skills.yaml");
+      await git(world.repo, "commit", "-q", "-m", "commit output");
+      await installInto(world, { agents: ["codex"], copy: true });
+      expect(await excludeOf(world)).not.toContain("/.codex/skills/zeta-alpha/");
+      expect(await gitStatus(world.repo)).toContain("?? .codex/skills/zeta-alpha/SKILL.md");
+    });
+  });
+
+  test("hidden copies are not released while another worktree still has them", async () => {
+    await withWorld({}, async (world) => {
+      const tree = join(world.root, "tree");
+      await git(world.repo, "worktree", "add", "-q", tree, "-b", "side");
+      await installInto(world, { agents: ["codex"], copy: true });
+      await installInto(world, { agents: ["codex"], copy: true, cwd: tree });
+      await writeFile(join(world.repo, "ai-skills.yaml"), COMMITTED["ai-skills.yaml"]);
+      await expect(installInto(world, { agents: ["codex"], copy: true })).rejects.toThrow(
+        "Cannot switch",
+      );
+      expect(await gitStatus(tree)).toEqual([]);
     });
   });
 
