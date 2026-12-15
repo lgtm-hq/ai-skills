@@ -1,0 +1,544 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`every supported cell codex instruction user-explode/user projects deterministically 1`] = `
+{
+  "blocks": [
+    {
+      "body": 
+"# Team conventions
+
+Prefer small, reviewed changes.
+"
+,
+      "key": "role-fixtures",
+      "path": "<home>/.codex/AGENTS.md",
+    },
+  ],
+  "lostFields": [],
+  "projections": [
+    {
+      "capability": "fixture/role-fixtures:instruction/conventions",
+      "lost": [],
+      "state": "supported",
+    },
+  ],
+  "state": "supported",
+  "writes": [],
+}
+`;
+
+exports[`every supported cell codex instruction repo-materialize/project projects deterministically 1`] = `
+{
+  "blocks": [
+    {
+      "body": 
+"# Team conventions
+
+Prefer small, reviewed changes.
+"
+,
+      "key": "role-fixtures",
+      "path": "<repo>/AGENTS.md",
+    },
+  ],
+  "lostFields": [],
+  "projections": [
+    {
+      "capability": "fixture/role-fixtures:instruction/conventions",
+      "lost": [],
+      "state": "supported",
+    },
+  ],
+  "state": "supported",
+  "writes": [],
+}
+`;
+
+exports[`every supported cell cursor instruction native-plugin/user projects deterministically 1`] = `
+{
+  "blocks": [],
+  "lostFields": [],
+  "projections": [
+    {
+      "capability": "fixture/role-fixtures:instruction/conventions",
+      "lost": [],
+      "state": "supported",
+    },
+    {
+      "capability": "fixture/role-fixtures:instruction/migrations",
+      "lost": [],
+      "state": "supported",
+    },
+    {
+      "capability": "fixture/role-fixtures:instruction/typescript",
+      "lost": [],
+      "state": "supported",
+    },
+  ],
+  "state": "unverified",
+  "writes": [
+    {
+      "content": 
+"{
+  "description": "Role fixtures",
+  "name": "role-fixtures",
+  "version": "1.0.0"
+}
+"
+,
+      "path": "<home>/.cursor/plugins/local/role-fixtures/.claude-plugin/plugin.json",
+    },
+    {
+      "content": 
+"---
+alwaysApply: true
+---
+# Team conventions
+
+Prefer small, reviewed changes.
+"
+,
+      "path": "<home>/.cursor/plugins/local/role-fixtures/rules/conventions.mdc",
+    },
+    {
+      "content": 
+"---
+description: Database migration guidance
+alwaysApply: false
+---
+Write reversible migrations.
+"
+,
+      "path": "<home>/.cursor/plugins/local/role-fixtures/rules/migrations.mdc",
+    },
+    {
+      "content": 
+"---
+globs: src/**/*.ts,test/**/*.ts
+alwaysApply: false
+---
+# TypeScript rules
+
+Use strict mode.
+"
+,
+      "path": "<home>/.cursor/plugins/local/role-fixtures/rules/typescript.mdc",
+    },
+  ],
+}
+`;
+
+exports[`every supported cell cursor instruction user-explode/user projects deterministically 1`] = `
+{
+  "blocks": [],
+  "lostFields": [],
+  "projections": [
+    {
+      "capability": "fixture/role-fixtures:instruction/conventions",
+      "lost": [],
+      "state": "supported",
+    },
+    {
+      "capability": "fixture/role-fixtures:instruction/typescript",
+      "lost": [],
+      "state": "supported",
+    },
+    {
+      "capability": "fixture/role-fixtures:instruction/migrations",
+      "lost": [],
+      "state": "supported",
+    },
+  ],
+  "state": "supported",
+  "writes": [
+    {
+      "content": 
+"---
+alwaysApply: true
+---
+# Team conventions
+
+Prefer small, reviewed changes.
+"
+,
+      "path": "<home>/.cursor/rules/conventions.mdc",
+    },
+    {
+      "content": 
+"---
+globs: src/**/*.ts,test/**/*.ts
+alwaysApply: false
+---
+# TypeScript rules
+
+Use strict mode.
+"
+,
+      "path": "<home>/.cursor/rules/typescript.mdc",
+    },
+    {
+      "content": 
+"---
+description: Database migration guidance
+alwaysApply: false
+---
+Write reversible migrations.
+"
+,
+      "path": "<home>/.cursor/rules/migrations.mdc",
+    },
+  ],
+}
+`;
+
+exports[`every supported cell cursor instruction repo-materialize/project projects deterministically 1`] = `
+{
+  "blocks": [],
+  "lostFields": [],
+  "projections": [
+    {
+      "capability": "fixture/role-fixtures:instruction/conventions",
+      "lost": [],
+      "state": "supported",
+    },
+    {
+      "capability": "fixture/role-fixtures:instruction/typescript",
+      "lost": [],
+      "state": "supported",
+    },
+    {
+      "capability": "fixture/role-fixtures:instruction/migrations",
+      "lost": [],
+      "state": "supported",
+    },
+  ],
+  "state": "supported",
+  "writes": [
+    {
+      "content": 
+"---
+alwaysApply: true
+---
+# Team conventions
+
+Prefer small, reviewed changes.
+"
+,
+      "path": "<repo>/.cursor/rules/conventions.mdc",
+    },
+    {
+      "content": 
+"---
+globs: src/**/*.ts,test/**/*.ts
+alwaysApply: false
+---
+# TypeScript rules
+
+Use strict mode.
+"
+,
+      "path": "<repo>/.cursor/rules/typescript.mdc",
+    },
+    {
+      "content": 
+"---
+description: Database migration guidance
+alwaysApply: false
+---
+Write reversible migrations.
+"
+,
+      "path": "<repo>/.cursor/rules/migrations.mdc",
+    },
+  ],
+}
+`;
+
+exports[`every supported cell cursor specialist native-plugin/user projects deterministically 1`] = `
+{
+  "blocks": [],
+  "lostFields": [],
+  "projections": [
+    {
+      "capability": "fixture/role-fixtures:specialist/reviewer",
+      "lost": [],
+      "state": "supported",
+    },
+  ],
+  "state": "unverified",
+  "writes": [
+    {
+      "content": 
+"{
+  "description": "Role fixtures",
+  "name": "role-fixtures",
+  "version": "1.0.0"
+}
+"
+,
+      "path": "<home>/.cursor/plugins/local/role-fixtures/.claude-plugin/plugin.json",
+    },
+    {
+      "content": 
+"---
+name: reviewer
+description: Review a diff for correctness bugs.
+---
+Read the diff and report bugs.
+"
+,
+      "path": "<home>/.cursor/plugins/local/role-fixtures/agents/reviewer.md",
+    },
+  ],
+}
+`;
+
+exports[`every supported cell cursor specialist user-explode/user projects deterministically 1`] = `
+{
+  "blocks": [],
+  "lostFields": [],
+  "projections": [
+    {
+      "capability": "fixture/role-fixtures:specialist/reviewer",
+      "lost": [],
+      "state": "supported",
+    },
+  ],
+  "state": "supported",
+  "writes": [
+    {
+      "content": 
+"---
+name: reviewer
+description: Review a diff for correctness bugs.
+---
+Read the diff and report bugs.
+"
+,
+      "path": "<home>/.cursor/agents/reviewer.md",
+    },
+  ],
+}
+`;
+
+exports[`every supported cell cursor specialist repo-materialize/project projects deterministically 1`] = `
+{
+  "blocks": [],
+  "lostFields": [],
+  "projections": [
+    {
+      "capability": "fixture/role-fixtures:specialist/reviewer",
+      "lost": [],
+      "state": "supported",
+    },
+  ],
+  "state": "supported",
+  "writes": [
+    {
+      "content": 
+"---
+name: reviewer
+description: Review a diff for correctness bugs.
+---
+Read the diff and report bugs.
+"
+,
+      "path": "<repo>/.cursor/agents/reviewer.md",
+    },
+  ],
+}
+`;
+
+exports[`every supported cell cursor workflow native-plugin/user projects deterministically 1`] = `
+{
+  "blocks": [],
+  "lostFields": [
+    "invocation",
+  ],
+  "projections": [
+    {
+      "capability": "fixture/role-fixtures:workflow/ship",
+      "lost": [],
+      "state": "supported",
+    },
+    {
+      "capability": "fixture/role-fixtures:workflow/summarize",
+      "lost": [
+        {
+          "effect": "narrowing",
+          "field": "invocation",
+          "from": "model-invocable",
+          "to": "user-only",
+        },
+      ],
+      "state": "partial",
+    },
+  ],
+  "state": "unverified",
+  "writes": [
+    {
+      "content": 
+"{
+  "description": "Role fixtures",
+  "name": "role-fixtures",
+  "version": "1.0.0"
+}
+"
+,
+      "path": "<home>/.cursor/plugins/local/role-fixtures/.claude-plugin/plugin.json",
+    },
+    {
+      "content": 
+"---
+description: Ship the current branch
+---
+Ship $ARGUMENTS after checks pass.
+"
+,
+      "path": "<home>/.cursor/plugins/local/role-fixtures/commands/ship.md",
+    },
+    {
+      "content": 
+"---
+description: Summarize the open PRs
+---
+List open PRs with their status.
+"
+,
+      "path": "<home>/.cursor/plugins/local/role-fixtures/commands/summarize.md",
+    },
+  ],
+}
+`;
+
+exports[`every supported cell cursor workflow user-explode/user projects deterministically 1`] = `
+{
+  "blocks": [],
+  "lostFields": [
+    "invocation",
+  ],
+  "projections": [
+    {
+      "capability": "fixture/role-fixtures:workflow/ship",
+      "lost": [],
+      "state": "supported",
+    },
+    {
+      "capability": "fixture/role-fixtures:workflow/summarize",
+      "lost": [
+        {
+          "effect": "narrowing",
+          "field": "invocation",
+          "from": "model-invocable",
+          "to": "user-only",
+        },
+      ],
+      "state": "partial",
+    },
+  ],
+  "state": "partial",
+  "writes": [
+    {
+      "content": 
+"---
+description: Ship the current branch
+---
+Ship $ARGUMENTS after checks pass.
+"
+,
+      "path": "<home>/.cursor/commands/ship.md",
+    },
+    {
+      "content": 
+"---
+description: Summarize the open PRs
+---
+List open PRs with their status.
+"
+,
+      "path": "<home>/.cursor/commands/summarize.md",
+    },
+  ],
+}
+`;
+
+exports[`every supported cell cursor workflow repo-materialize/project projects deterministically 1`] = `
+{
+  "blocks": [],
+  "lostFields": [
+    "invocation",
+  ],
+  "projections": [
+    {
+      "capability": "fixture/role-fixtures:workflow/ship",
+      "lost": [],
+      "state": "supported",
+    },
+    {
+      "capability": "fixture/role-fixtures:workflow/summarize",
+      "lost": [
+        {
+          "effect": "narrowing",
+          "field": "invocation",
+          "from": "model-invocable",
+          "to": "user-only",
+        },
+      ],
+      "state": "partial",
+    },
+  ],
+  "state": "partial",
+  "writes": [
+    {
+      "content": 
+"---
+description: Ship the current branch
+---
+Ship $ARGUMENTS after checks pass.
+"
+,
+      "path": "<repo>/.cursor/commands/ship.md",
+    },
+    {
+      "content": 
+"---
+description: Summarize the open PRs
+---
+List open PRs with their status.
+"
+,
+      "path": "<repo>/.cursor/commands/summarize.md",
+    },
+  ],
+}
+`;
+
+exports[`every unsupported cell fails planning with its parity state and writes nothing 1`] = `
+[
+  "claude-code/instruction/native-plugin/project=unverified",
+  "claude-code/instruction/native-plugin/user=unverified",
+  "claude-code/instruction/repo-materialize/project=unverified",
+  "claude-code/instruction/user-explode/user=unverified",
+  "claude-code/specialist/native-plugin/project=unverified",
+  "claude-code/specialist/native-plugin/user=unverified",
+  "claude-code/specialist/repo-materialize/project=unverified",
+  "claude-code/specialist/user-explode/user=unverified",
+  "claude-code/workflow/native-plugin/project=unverified",
+  "claude-code/workflow/native-plugin/user=unverified",
+  "claude-code/workflow/repo-materialize/project=unverified",
+  "claude-code/workflow/user-explode/user=unverified",
+  "codex/instruction/native-plugin/project=adapter-missing",
+  "codex/instruction/native-plugin/user=adapter-missing",
+  "codex/specialist/native-plugin/project=adapter-missing",
+  "codex/specialist/native-plugin/user=adapter-missing",
+  "codex/specialist/repo-materialize/project=unverified",
+  "codex/specialist/user-explode/user=unverified",
+  "codex/workflow/native-plugin/project=adapter-missing",
+  "codex/workflow/native-plugin/user=adapter-missing",
+  "codex/workflow/repo-materialize/project=unverified",
+  "codex/workflow/user-explode/user=unverified",
+  "cursor/instruction/native-plugin/project=adapter-missing",
+  "cursor/specialist/native-plugin/project=adapter-missing",
+  "cursor/workflow/native-plugin/project=adapter-missing",
+]
+`;

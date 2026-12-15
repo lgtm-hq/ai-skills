@@ -14,13 +14,16 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
 
 import { existsNoFollow, isAbsent, nodeReadOnlyFs, sha256 } from "../adapters/fs.ts";
+import { SEMANTIC_FIELDS } from "../adapters/types.ts";
 import type {
   AdapterPlan,
   CollisionRule,
   MarkerBlockEdit,
   Op,
+  ProjectionAcceptance,
   ReadOnlyFs,
   RepoContext,
+  SemanticField,
 } from "../adapters/types.ts";
 import { excludePattern, patternPath, readExcludeBlock, writeExcludeBlock } from "./git-exclude.ts";
 import { removeMarkerBlock, upsertMarkerBlock } from "./marker-block.ts";
@@ -118,6 +121,7 @@ export async function readRepoContext(
     collisions: policy.collisions,
     excludePath,
     output: policy.output,
+    projection: policy.projection,
     top,
     tracked,
     worktrees: worktrees.includes(top) ? worktrees : [top, ...worktrees],
@@ -141,21 +145,24 @@ async function hasGitAncestor(start: string): Promise<boolean> {
 }
 
 /**
- * Read `policy.repoMaterialize` and `overrides.collisions` from the work
- * tree's `ai-skills.yaml`. A missing file means excluded output, no answers.
+ * Read `policy.repoMaterialize`, `overrides.collisions` and
+ * `overrides.projection` from the work tree's `ai-skills.yaml`. A missing
+ * file means excluded output and no answers.
  *
  * @throws {Error} When the file exists but the fields are malformed.
  */
-export async function readRepoPolicy(
-  top: string,
-): Promise<{ output: RepoContext["output"]; collisions: CollisionRule[] }> {
+export async function readRepoPolicy(top: string): Promise<{
+  output: RepoContext["output"];
+  collisions: CollisionRule[];
+  projection: ProjectionAcceptance[];
+}> {
   const path = join(top, REPO_POLICY_FILE);
   let text: string;
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
     if (isAbsent(error)) {
-      return { collisions: [], output: "excluded" };
+      return { collisions: [], output: "excluded", projection: [] };
     }
     throw error;
   }
@@ -189,7 +196,36 @@ export async function readRepoPolicy(
       ...(typeof item.name === "string" ? { name: item.name } : {}),
     };
   });
-  return { collisions, output };
+  return { collisions, output, projection: parseAcceptances(overrides.projection, path) };
+}
+
+/**
+ * Parse `overrides.projection`: each entry names one capability and one
+ * semantic field whose loss the repository accepts.
+ *
+ * @throws {Error} When the list or an entry is malformed.
+ */
+function parseAcceptances(raw: unknown, path: string): ProjectionAcceptance[] {
+  if (raw === undefined || raw === null) {
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    throw new Error(`${path}: overrides.projection must be a list`);
+  }
+  return raw.map((item, index): ProjectionAcceptance => {
+    if (
+      !isRecord(item) ||
+      typeof item.capability !== "string" ||
+      item.capability === "" ||
+      !(SEMANTIC_FIELDS as readonly unknown[]).includes(item.field)
+    ) {
+      throw new Error(
+        `${path}: overrides.projection[${index}] needs a capability and a field ` +
+          `(${SEMANTIC_FIELDS.join(", ")})`,
+      );
+    }
+    return { capability: item.capability, field: item.field as SemanticField };
+  });
 }
 
 /**

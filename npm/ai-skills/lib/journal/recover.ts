@@ -471,12 +471,25 @@ export function buildReceipt(txn: JournalTxn, base: Receipt | null): Receipt {
     generation: intent.base.generation + 1,
     paths: Object.fromEntries(Object.entries(paths).filter(([, value]) => owners.has(value.owner))),
     plugins: intent.next.plugins,
+    ...projectionsFor(intent.next.projections ?? base?.projections, owners),
     registrations: registrations.filter((registration) => owners.has(registration.owner)),
     root: intent.root,
     scope: intent.scope,
     txn: intent.txn,
     version: 1,
   };
+}
+
+/**
+ * Semantic-loss records of the remaining plugins; omitted when none remain,
+ * so a receipt without losses keeps its earlier shape.
+ */
+function projectionsFor(
+  records: Receipt["projections"],
+  owners: ReadonlySet<string>,
+): Pick<Receipt, "projections"> {
+  const kept = Object.entries(records ?? {}).filter(([, record]) => owners.has(record.owner));
+  return kept.length > 0 ? { projections: Object.fromEntries(kept) } : {};
 }
 
 /**

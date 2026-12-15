@@ -541,6 +541,24 @@
         }
       ]
     },
+    "projectionAcceptance": {
+      "description": "Consumer acceptance that one capability loses one semantic field when projected to a host. Strict projection rejects every widening loss without a matching entry; a warning never authorizes widening.",
+      "type": "object",
+      "properties": {
+        "capability": {
+          "type": "string",
+          "minLength": 1
+        },
+        "field": {
+          "enum": ["invocation", "activation", "permissions", "scope"]
+        }
+      },
+      "required": ["capability", "field"],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
     "overrides": {
       "type": "object",
       "properties": {
@@ -560,6 +578,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/collision"
+          }
+        },
+        "projection": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/projectionAcceptance"
           }
         },
         "ingestAllow": {

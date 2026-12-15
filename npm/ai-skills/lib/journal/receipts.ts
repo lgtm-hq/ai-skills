@@ -3,7 +3,7 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import type { AdapterId, StateScope as Scope } from "../adapters/types.ts";
+import type { AdapterId, ProjectionRecord, StateScope as Scope } from "../adapters/types.ts";
 import { arePluginEntriesValid, LOCKFILE_VERSION, readLockfile } from "../lockfile.ts";
 import type { GatewayLock, LockEnvironment, PluginLockEntry } from "../lockfile.ts";
 import { isCode, writeDurable } from "./durable.ts";
@@ -67,6 +67,11 @@ export interface Receipt {
   configKeys: Record<string, { owner: string; hash: string }>;
   registrations: HostRegistration[];
   aliases: Record<string, string>;
+  /**
+   * Semantic losses delivered (accepted widening or narrowing), keyed by
+   * `aliasKey()`. Absent when nothing installed lost a field.
+   */
+  projections?: Record<string, ProjectionRecord>;
   /** Per-plugin install records (the facts lock v2 used to hold). */
   plugins: Record<string, PluginLockEntry>;
 }
@@ -269,8 +274,30 @@ function isValidReceipt(
     value.registrations.every(isRegistration) &&
     isRecord(value.aliases) &&
     Object.values(value.aliases).every((item) => typeof item === "string") &&
+    (value.projections === undefined ||
+      (isRecord(value.projections) && Object.values(value.projections).every(isProjection))) &&
     isRecord(value.plugins) &&
     arePluginEntriesValid(value.plugins)
+  );
+}
+
+function isProjection(value: unknown): boolean {
+  const isLoss = (loss: unknown) =>
+    isRecord(loss) &&
+    typeof loss.field === "string" &&
+    typeof loss.from === "string" &&
+    typeof loss.to === "string" &&
+    (loss.effect === "widening" || loss.effect === "narrowing");
+  return (
+    isRecord(value) &&
+    ["capability", "owner", "host", "role", "id", "mode", "scope"].every(
+      (key) => typeof value[key] === "string",
+    ) &&
+    (value.state === "supported" || value.state === "partial") &&
+    Array.isArray(value.accepted) &&
+    value.accepted.every(isLoss) &&
+    Array.isArray(value.narrowed) &&
+    value.narrowed.every(isLoss)
   );
 }
 

@@ -38,7 +38,7 @@ import { hostPluginsRoot, nativeRoute } from "./adapters/hosts.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
 import { nodeReadOnlyFs } from "./adapters/fs.ts";
-import type { AdapterPlan, Mode } from "./adapters/types.ts";
+import type { AdapterPlan, KeptItem, Mode } from "./adapters/types.ts";
 import { defaultStoreRoot, resolveExplodeSourceSkills } from "./adapters/shared/skill-explode.ts";
 import {
   adapterFingerprints,
@@ -815,6 +815,12 @@ export async function install(
     remove?: typeof rm;
     sourceRoot?: string | null;
     sourceSkills?: Record<string, string>;
+    /**
+     * Kept capabilities of other roles (instruction, specialist, workflow)
+     * with local sources, delivered beside the skills through their role
+     * projections. Artifact delivery (#386) supplies these.
+     */
+    roleItems?: KeptItem[];
     storeRoot?: string;
     warn?: (message: string) => void;
     /** Reads the project's repository (`repo-materialize`); injectable for tests. */
@@ -1064,6 +1070,9 @@ export async function install(
     const repo = lanes.explode.length > 0 ? projectRepo : null;
     const composition: InstallComposition = {
       allowMarkerBlock: Boolean(scopedOptions.allowMarkerBlock),
+      // Accepted semantic losses come from the repository's committed answers.
+      projection: projectRepo?.projection ?? [],
+      ...(extras.roleItems?.length ? { items: extras.roleItems } : {}),
       publisher: vendor?.id ?? "lgtm-hq",
       receipt,
       repo,
@@ -1274,7 +1283,8 @@ function ownedByAgent(
 ): Record<string, { root: string; files: Record<string, string> }> {
   const owned: Record<string, { root: string; files: Record<string, string> }> = {};
   for (const plan of plans) {
-    if (plan.owns) {
+    // Lock records track the skill tree; role entries are owned through the receipt.
+    if (plan.owns && plan.role === "skill") {
       owned[plan.host] = plan.owns;
     }
   }

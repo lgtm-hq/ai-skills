@@ -7,12 +7,15 @@ import { destUsesCopyMaterialization } from "./adapters/shared/skill-explode.ts"
 import type {
   AdapterId,
   AdapterPlan,
+  KeptItem,
   KeptSet,
   Mode,
   Op,
   PlanInput,
+  ProjectionAcceptance,
   ReadOnlyFs,
   RepoContext,
+  Role,
 } from "./adapters/types.ts";
 import {
   agentProjector,
@@ -24,7 +27,7 @@ import {
 import type { PluginLockEntry } from "./lockfile.ts";
 import type { Receipt } from "./journal/receipts.ts";
 import { blockHash, MARKER_KEY_PREFIX, markerBody, markerConfigKey } from "./modes/marker-block.ts";
-import { fileModeFor, scopeFromState } from "./modes/plan.ts";
+import { aliasKey, fileModeFor, scopeFromState } from "./modes/plan.ts";
 import type { Projector } from "./modes/plan.ts";
 import { finalizeRepoPlans } from "./modes/repo.ts";
 
@@ -57,6 +60,13 @@ export interface InstallComposition {
   allowMarkerBlock?: boolean;
   /** Publisher of the plugin, for qualified capability IDs. */
   publisher?: string;
+  /**
+   * Kept capabilities of the projected roles, with local sources. File lanes
+   * plan one extra plan per role; native lanes place them in the envelope.
+   */
+  items?: KeptItem[];
+  /** Accepted semantic losses (`overrides.projection`). */
+  projection?: ProjectionAcceptance[];
 }
 
 /**
@@ -83,6 +93,7 @@ function receiptOptions(composition: InstallComposition): PlanInput["options"] {
         }
       : {}),
     markerBlocks,
+    ...(composition.projection?.length ? { projection: composition.projection } : {}),
     // With a receipt, store ownership is the receipt's owned paths only: a
     // host link to a store directory does not make it ours (an identical
     // store found in place stays unclaimed). Legacy locks have no paths, so
@@ -139,6 +150,10 @@ export async function composeInstallPlans(
       plannedStores.add(store);
     }
     plans.push(plan);
+    // Other roles land through their projections, one plan per role.
+    for (const role of keptRoles(composition)) {
+      plans.push(await planLane(composition, agent, PROJECTOR_EXPLODE, fs, {}, role));
+    }
   }
   for (const agent of [...composition.lanes.treeNative, ...composition.lanes.cliNative]) {
     plans.push(
@@ -163,11 +178,28 @@ export async function composeInstallPlans(
  * (`marker:<file>#<package>`) with the hash of the body it writes.
  */
 export function receiptDelivery(
-  receipt: Pick<Receipt, "aliases" | "configKeys"> | null,
+  receipt: Pick<Receipt, "aliases" | "configKeys" | "projections"> | null,
   plans: AdapterPlan[],
-): { aliases: Receipt["aliases"]; configKeys: Receipt["configKeys"] } {
+): Pick<Receipt, "aliases" | "configKeys" | "projections"> {
   const aliases = { ...receipt?.aliases };
   const configKeys = { ...receipt?.configKeys };
+  const projections = { ...receipt?.projections };
+  // A plan replaces every record its package had on its host: a loss that
+  // no longer occurs is no longer recorded.
+  for (const plan of plans) {
+    for (const [key, record] of Object.entries(projections)) {
+      if (record.owner === plan.pluginId && record.host === plan.host) {
+        delete projections[key];
+      }
+    }
+  }
+  for (const plan of plans) {
+    for (const record of plan.projections ?? []) {
+      if (record.state === "partial") {
+        projections[aliasKey(record.owner, record.host, record.role, record.id)] = record;
+      }
+    }
+  }
   for (const plan of plans) {
     Object.assign(aliases, plan.aliases ?? {});
     for (const block of plan.materialize?.blocks ?? []) {
@@ -179,7 +211,7 @@ export function receiptDelivery(
       }
     }
   }
-  return { aliases, configKeys };
+  return { aliases, configKeys, projections };
 }
 
 /**
@@ -279,6 +311,18 @@ export function formatPlans(plans: AdapterPlan[], env: { cwd: string; home: stri
     for (const deviation of support.deviations) {
       lines.push(`deviation\t${deviation.id}\t${deviation.issue}\t${deviation.detail}`);
     }
+    for (const record of plan.projections ?? []) {
+      for (const [kind, losses] of [
+        ["accepted", record.accepted],
+        ["narrowed", record.narrowed],
+      ] as const) {
+        for (const loss of losses) {
+          lines.push(
+            `projection\t${record.capability}\t${kind}\t${loss.field}\t${loss.from} -> ${loss.to}`,
+          );
+        }
+      }
+    }
     for (const note of plan.notes) {
       lines.push(`note\t${note}`);
     }
@@ -328,12 +372,18 @@ function displayPath(path: string, env: { cwd: string; home: string }): string {
   return path;
 }
 
+/** Roles other than skill present in the composition, sorted. */
+function keptRoles(composition: InstallComposition): Role[] {
+  return [...new Set((composition.items ?? []).map((item) => item.role))].sort();
+}
+
 async function planLane(
   composition: InstallComposition,
   agent: string,
   projector: Projector,
   fs: ReadOnlyFs,
   options: PlanInput["options"],
+  role: Role = "skill",
 ): Promise<AdapterPlan> {
   const scope = scopeFromState(composition.scope);
   // Project-scope file delivery is repo-materialize (excluded unless the repo opts in).
@@ -351,8 +401,8 @@ async function planLane(
       ...receiptOptions(composition),
       ...(mode === "repo-materialize" ? { repo: composition.repo ?? null } : {}),
     },
-    owned: ownedSkills(composition.existing, agent),
-    role: "skill",
+    owned: role === "skill" ? ownedSkills(composition.existing, agent) : [],
+    role,
     scope,
   });
   assertBuiltinPlan(plan);
@@ -362,6 +412,7 @@ async function planLane(
 function keptSet(composition: InstallComposition, sources: Record<string, string>): KeptSet {
   return {
     description: composition.description,
+    ...(composition.items?.length ? { items: composition.items } : {}),
     pluginId: composition.pluginId,
     ...(composition.publisher === undefined ? {} : { publisher: composition.publisher }),
     skills: composition.skills.map((name) => {

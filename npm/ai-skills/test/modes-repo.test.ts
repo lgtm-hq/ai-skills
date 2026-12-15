@@ -92,15 +92,24 @@ describe("repository context", () => {
       {
         "ai-skills.yaml":
           "apiVersion: ai-skills.dev/v1\npolicy:\n  repoMaterialize: committed\n" +
-          "overrides:\n  collisions:\n    - capability: zeta\n      action: rename\n      name: zeta-local\n",
+          "overrides:\n  collisions:\n    - capability: zeta\n      action: rename\n      name: zeta-local\n" +
+          "  projection:\n    - capability: acme/tools:workflow/ship\n      field: invocation\n",
       },
       async (world) => {
         expect(await readRepoPolicy(world.repo)).toEqual({
           collisions: [{ action: "rename", capability: "zeta", name: "zeta-local" }],
           output: "committed",
+          projection: [{ capability: "acme/tools:workflow/ship", field: "invocation" }],
         });
         await writeFile(join(world.repo, "ai-skills.yaml"), "policy:\n  repoMaterialize: shared\n");
         await expect(readRepoPolicy(world.repo)).rejects.toThrow("must be excluded or committed");
+        await writeFile(
+          join(world.repo, "ai-skills.yaml"),
+          "overrides:\n  projection:\n    - capability: ship\n      field: everything\n",
+        );
+        await expect(readRepoPolicy(world.repo)).rejects.toThrow("needs a capability and a field");
+        await writeFile(join(world.repo, "ai-skills.yaml"), "overrides:\n  projection: ship\n");
+        await expect(readRepoPolicy(world.repo)).rejects.toThrow("must be a list");
       },
     );
   });

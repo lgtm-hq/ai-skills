@@ -1,4 +1,8 @@
+import { join } from "node:path";
+
+import { PROJECTED_ROLES } from "../../roles/cells.ts";
 import { verifyPlanOps } from "../execute.ts";
+import { envelopeRoleOps, gatePlanSkills, roleSupport, withProjections } from "../roles.ts";
 import { ENVELOPE_MARKETPLACE, envelopeRoot, renderEnvelopeOps } from "../envelope.ts";
 import { routeGate, supportReport } from "../support.ts";
 import type {
@@ -58,8 +62,16 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
     ...(route.stripSourceTag ? [SOURCE_TAG] : []),
   ];
   const support = (request: SupportRequest): SupportReport => {
-    const reason = routeGate(request, { hosts, modes: ["native-plugin"] });
-    return supportReport(id, request, reason ? { route: "unavailable", reason } : { deviations });
+    const reason = routeGate(request, {
+      hosts,
+      modes: ["native-plugin"],
+      roles: ["skill", ...PROJECTED_ROLES],
+    });
+    return roleSupport(
+      id,
+      request,
+      supportReport(id, request, reason ? { route: "unavailable", reason } : { deviations }),
+    );
   };
   return {
     id,
@@ -84,35 +96,48 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
       const root = envelopeRoot(input.host, input.env);
       const source = route.stripSourceTag ? stripGitTag(root) : root;
       const plugin = `${input.kept.pluginId}@${ENVELOPE_MARKETPLACE}`;
-      return {
-        adapter: id,
-        host: input.host,
-        role: input.role,
-        mode: input.mode,
-        scope: input.scope,
-        pluginId: input.kept.pluginId,
-        recovery: "compensating",
-        roots: [root],
-        ops: [
-          ...(await renderEnvelopeOps(input.fs, root, input.kept)),
-          {
-            kind: "host-exec",
-            step: "marketplace-add",
-            argv: [route.binary, "plugin", "marketplace", "add", source],
-            compensate: null,
-            tolerateAlreadyPresent: true,
-          },
-          {
-            kind: "host-exec",
-            step: "plugin-install",
-            argv: [route.binary, "plugin", "install", plugin],
-            compensate: [route.binary, "plugin", "uninstall", plugin],
-            tolerateAlreadyPresent: true,
-          },
-        ],
-        support: report,
-        notes: [],
-      };
+      // Role entries and skill restrictions are judged before any op exists.
+      const roleEntries = await envelopeRoleOps(input, join(root, input.kept.pluginId));
+      const skillRecords = await gatePlanSkills(input);
+      return withProjections(
+        {
+          adapter: id,
+          host: input.host,
+          role: input.role,
+          mode: input.mode,
+          scope: input.scope,
+          pluginId: input.kept.pluginId,
+          recovery: "compensating",
+          roots: [root],
+          ...(Object.keys(roleEntries.aliases).length > 0 ? { aliases: roleEntries.aliases } : {}),
+          ops: [
+            ...(await renderEnvelopeOps(
+              input.fs,
+              root,
+              input.kept,
+              ENVELOPE_MARKETPLACE,
+              roleEntries.ops,
+            )),
+            {
+              kind: "host-exec",
+              step: "marketplace-add",
+              argv: [route.binary, "plugin", "marketplace", "add", source],
+              compensate: null,
+              tolerateAlreadyPresent: true,
+            },
+            {
+              kind: "host-exec",
+              step: "plugin-install",
+              argv: [route.binary, "plugin", "install", plugin],
+              compensate: [route.binary, "plugin", "uninstall", plugin],
+              tolerateAlreadyPresent: true,
+            },
+          ],
+          support: report,
+          notes: [],
+        },
+        [...roleEntries.records, ...skillRecords],
+      );
     },
     verify(plan, env) {
       return verifyPlanOps(plan, env.fs);

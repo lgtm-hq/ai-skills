@@ -141,6 +141,32 @@ the block and the exclude entries out again (keeping any another worktree
 still needs) and releases the project's skill store with its last consumer.
 An explicit `--mode` is remembered per host under `modes:` in the consumer
 profile (`~/.config/ai-skills/selection.yaml`).
+
+Instructions, specialists and workflows are delivered only where host
+evidence (`docs/parity`) marks the cell supported; any other cell fails
+planning with its parity state before anything is written:
+
+| Role        | Cursor (IDE)                              | Codex                             | Claude Code |
+| ----------- | ----------------------------------------- | --------------------------------- | ----------- |
+| instruction | `rules/<id>.mdc` (`alwaysApply`, `globs`) | `AGENTS.md` marker block (opt-in) | unverified  |
+| specialist  | `agents/<id>.md`                          | unverified                        | unverified  |
+| workflow    | `commands/<id>.md` (run only by `/<id>`)  | unverified                        | unverified  |
+
+Cursor paths sit under `~/.cursor`, the repository's `.cursor`, or the user
+plugin tree; Cursor's project plugin tree is `adapter-missing`. Codex reads
+`~/.codex/AGENTS.md` (user) and the repository's `AGENTS.md` (project).
+Projection is strict: if a host would widen what the author allowed (a
+user-only workflow or `disable-model-invocation` skill becoming
+model-invocable, a glob-scoped instruction landing in an always-on file, a
+dropped tool restriction), the install is rejected. An
+`overrides.projection` entry in the repository's `ai-skills.yaml`
+(`{capability, field}`, field one of `invocation`, `activation`,
+`permissions`, `scope`) accepts that one loss; the receipt records every
+accepted loss and every narrowing one (such as a model-invocable workflow
+delivered as a user-only Cursor command), and the plan reports them as lost
+fields. Claude Code enforces `disable-model-invocation`; Codex and Cursor are
+not recorded as enforcing it, so the six user-only skills are rejected there
+unless accepted.
 The older `--projector native|explode` and `--global/--project` flags still
 work and print a deprecation notice: `native` is `native-plugin`, and
 `explode` is `user-explode` at user scope and `repo-materialize` at project

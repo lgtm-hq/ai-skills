@@ -10,7 +10,15 @@ import {
   walkTree,
 } from "../fs.ts";
 import { hostPluginsRoot } from "../hosts.ts";
+import {
+  envelopeRoleOps,
+  gatePlanSkills,
+  roleSupport,
+  staleRoleEntryOps,
+  withProjections,
+} from "../roles.ts";
 import { routeGate, supportReport } from "../support.ts";
+import { isProjectedRole, PROJECTED_ROLES } from "../../roles/cells.ts";
 import type {
   AdapterPlan,
   DestinationAdapter,
@@ -33,9 +41,16 @@ const DROP_HOSTS = [CURSOR_HOST.id];
  * Support for one Cursor tree-drop cell, with the recorded #584 deviation.
  */
 function dropSupport(request: SupportRequest): SupportReport {
-  const reason = routeGate(request, { hosts: DROP_HOSTS, modes: ["native-plugin"] });
+  const reason = routeGate(request, {
+    hosts: DROP_HOSTS,
+    modes: ["native-plugin"],
+    roles: ["skill", ...PROJECTED_ROLES],
+  });
   if (reason) {
     return supportReport("cursor-drop", request, { route: "unavailable", reason });
+  }
+  if (isProjectedRole(request.role)) {
+    return roleSupport("cursor-drop", request, supportReport("cursor-drop", request));
   }
   if (request.scope !== "project") {
     return supportReport("cursor-drop", request);
@@ -86,6 +101,9 @@ export const cursorDropAdapter: DestinationAdapter = {
     if (occupied && !replace) {
       throw new Error(`Refusing to overwrite unowned Cursor plugin at ${pluginDir}`);
     }
+    // Role entries and skill restrictions are judged before any op exists.
+    const roleEntries = await envelopeRoleOps(input, pluginDir);
+    const skillRecords = await gatePlanSkills(input);
     const content: Op[] = [{ kind: "mkdir", path: pluginDir }];
     for (const skill of input.kept.skills) {
       // Same checks the engine applies before copying, so a plan never composes
@@ -108,10 +126,11 @@ export const cursorDropAdapter: DestinationAdapter = {
       content: manifest,
       hash: sha256(manifest),
     });
+    content.push(...roleEntries.ops);
     const overwritten = new Set(
       content.flatMap((op) => (op.kind === "write-file" ? [op.path] : [])),
     );
-    const removals: Op[] = [];
+    const removals: Op[] = await staleRoleEntryOps(input.fs, pluginDir, existing, overwritten);
     for (const entry of existing) {
       if (entry.kind === "dir" || !entry.relative.startsWith("skills/")) {
         continue;
@@ -126,20 +145,24 @@ export const cursorDropAdapter: DestinationAdapter = {
         expectHash: await ownedPathHash(input.fs, path),
       });
     }
-    return {
-      adapter: "cursor-drop",
-      host: input.host,
-      role: input.role,
-      mode: input.mode,
-      scope: input.scope,
-      pluginId: input.kept.pluginId,
-      recovery: "reversible",
-      roots: [pluginDir],
-      ops: [...removals, ...content],
-      support,
-      notes: [],
-      owns: { files: ownedFiles(pluginDir, content), root: pluginDir },
-    };
+    return withProjections(
+      {
+        adapter: "cursor-drop",
+        host: input.host,
+        role: input.role,
+        mode: input.mode,
+        scope: input.scope,
+        pluginId: input.kept.pluginId,
+        recovery: "reversible",
+        roots: [pluginDir],
+        ops: [...removals, ...content],
+        support,
+        notes: [],
+        owns: { files: ownedFiles(pluginDir, content), root: pluginDir },
+        ...(Object.keys(roleEntries.aliases).length > 0 ? { aliases: roleEntries.aliases } : {}),
+      },
+      [...roleEntries.records, ...skillRecords],
+    );
   },
   verify(plan, env) {
     return verifyPlanOps(plan, env.fs);

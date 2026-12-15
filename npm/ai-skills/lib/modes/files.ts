@@ -25,6 +25,7 @@ import type {
   Mode,
   Op,
   PlanInput,
+  ProjectionRecord,
   ReadOnlyFs,
   RepoContext,
 } from "../adapters/types.ts";
@@ -50,6 +51,21 @@ export interface RoleProjection {
    * content as a managed marker block instead, or null. Requires opt-in.
    */
   sharedFile?(host: HostId, mode: Mode): string | null;
+  /**
+   * Convert one kept item's source file into the bytes the host receives.
+   * Without it the source is copied verbatim. It may throw to reject the
+   * plan (before any op exists); its record is carried to the receipt.
+   */
+  render?(item: KeptItem, source: Uint8Array, input: PlanInput): RenderedEntry;
+}
+
+/** One kept item as `RoleProjection.render` converts it. */
+export interface RenderedEntry {
+  /** Appended to the destination name (a file extension). */
+  suffix: string;
+  content: Uint8Array;
+  /** What the conversion cost; the mode layer passes it through unread. */
+  record?: ProjectionRecord;
 }
 
 /** A set of role projections, created per adapter or per test. */
@@ -101,7 +117,7 @@ export class CollisionError extends Error {
 /** What the file-mode planner returns, shaped like the plan fields it fills. */
 export type FilePlanParts = Pick<
   AdapterPlan,
-  "aliases" | "materialize" | "notes" | "ops" | "owns" | "roots"
+  "aliases" | "materialize" | "notes" | "ops" | "owns" | "projections" | "roots"
 >;
 
 /**
@@ -136,7 +152,7 @@ export async function planProjectedFiles(
   const base = fileModeBase(input);
   const shared = projection.sharedFile?.(input.host, input.mode) ?? null;
   if (shared !== null) {
-    return planSharedFile(input, items, join(base, shared));
+    return planSharedFile(projection, input, items, join(base, shared));
   }
   const directory = projection.destination(input.host, input.mode);
   if (directory === null) {
@@ -161,19 +177,28 @@ export async function planProjectedFiles(
   const blocked: string[] = [];
   const owned = new Set(input.owned);
   const claimedBy = new Map<string, string>();
+  const records: ProjectionRecord[] = [];
   for (const item of items) {
     const { key, name, rule } = resolveDestination(input, item, collisions);
-    const clash = claimedBy.get(name);
+    // Converted before anything is decided: a rejected conversion stops the
+    // plan while it still has no ops.
+    const rendered = await renderEntry(projection, input, item);
+    const entry = rendered ? `${name}${rendered.suffix}` : name;
+    const clash = claimedBy.get(entry);
     if (clash !== undefined) {
       throw new Error(
-        `Capabilities ${clash} and ${item.id} both resolve to destination ${name}; ` +
+        `Capabilities ${clash} and ${item.id} both resolve to destination ${entry}; ` +
           "give one of them a different overrides.collisions rename",
       );
     }
-    claimedBy.set(name, item.id);
-    const dest = join(root, name);
-    const sourceTree = (await input.fs.lstat(item.source)).isDirectory();
+    claimedBy.set(entry, item.id);
+    const dest = join(root, entry);
+    assertInside(root, dest);
+    const sourceTree = rendered ? false : (await input.fs.lstat(item.source)).isDirectory();
     const exists = await existsNoFollow(input.fs, dest);
+    // A converted entry is owned by the receipt path it was written to.
+    const ownsDest =
+      owned.has(name) || (rendered !== null && input.options?.ownedHashes?.[dest] !== undefined);
     if (!exists) {
       // A destination the receipt records but that is gone was deleted by the
       // user, not never installed: recreating it would undo that deletion.
@@ -188,10 +213,11 @@ export async function planProjectedFiles(
       }
     }
     if (exists) {
-      if (!owned.has(name)) {
-        if (
-          (await ownedPathHash(input.fs, dest)) === (await ownedPathHash(input.fs, item.source))
-        ) {
+      if (!ownsDest) {
+        const wanted = rendered
+          ? sha256(rendered.content)
+          : await ownedPathHash(input.fs, item.source);
+        if ((await ownedPathHash(input.fs, dest)) === wanted) {
           notes.push(`skipped identical ${dest} (not claiming ${item.id} on ${input.host})`);
           continue;
         }
@@ -221,9 +247,14 @@ export async function planProjectedFiles(
         path: dest,
       });
     }
-    const itemOps = sourceTree
-      ? await copyTreeOps(input.fs, item.source, dest)
-      : await fileOps(input.fs, item.source, dest);
+    const itemOps = rendered
+      ? [renderedOp(rendered, dest)]
+      : sourceTree
+        ? await copyTreeOps(input.fs, item.source, dest)
+        : await fileOps(input.fs, item.source, dest);
+    if (rendered?.record) {
+      records.push(rendered.record);
+    }
     for (const op of itemOps) {
       if (op.kind === "write-file") {
         files[relative(root, op.path).split(sep).join("/")] = op.hash;
@@ -253,8 +284,49 @@ export async function planProjectedFiles(
     ops,
     owns: { files, root },
     roots: [root],
+    ...(records.length > 0 ? { projections: records } : {}),
     ...(input.mode === "repo-materialize" ? { base } : {}),
   };
+}
+
+/**
+ * Convert one item through the projection's `render`, or null to copy it.
+ *
+ * @throws {Error} When a converted item's source is not a single regular file.
+ */
+async function renderEntry(
+  projection: RoleProjection,
+  input: PlanInput,
+  item: KeptItem,
+): Promise<RenderedEntry | null> {
+  if (!projection.render) {
+    return null;
+  }
+  const info = await input.fs.lstat(item.source);
+  if (!info.isFile()) {
+    throw new Error(`${item.id}: a converted entry needs one regular source file (${item.source})`);
+  }
+  const rendered = projection.render(item, await input.fs.readFile(item.source), input);
+  if (rendered.suffix !== "" && !/^\.[a-z0-9]+$/.test(rendered.suffix)) {
+    throw new Error(`${item.id}: unsafe destination suffix ${JSON.stringify(rendered.suffix)}`);
+  }
+  return rendered;
+}
+
+function renderedOp(rendered: RenderedEntry, dest: string): Op {
+  return {
+    content: rendered.content,
+    hash: sha256(rendered.content),
+    kind: "write-file",
+    mode: 0o644,
+    path: dest,
+  };
+}
+
+function assertInside(root: string, path: string): void {
+  if (!resolve(path).startsWith(`${resolve(root)}${sep}`)) {
+    throw new Error(`Destination ${path} leaves ${root}`);
+  }
 }
 
 /**
@@ -349,6 +421,7 @@ function ownedPathSet(input: Pick<PlanInput, "options">): Set<string> {
 }
 
 async function planSharedFile(
+  projection: RoleProjection,
   input: PlanInput,
   items: readonly KeptItem[],
   path: string,
@@ -363,8 +436,14 @@ async function planSharedFile(
     );
   }
   const parts: string[] = [];
+  const records: ProjectionRecord[] = [];
   for (const item of [...items].sort((left, right) => (left.id < right.id ? -1 : 1))) {
-    parts.push(new TextDecoder().decode(await input.fs.readFile(item.source)));
+    const rendered = await renderEntry(projection, input, item);
+    if (rendered?.record) {
+      records.push(rendered.record);
+    }
+    const content = rendered ? rendered.content : await input.fs.readFile(item.source);
+    parts.push(new TextDecoder().decode(content));
   }
   const body = parts.map((part) => (part.endsWith("\n") ? part : `${part}\n`)).join("\n");
   const repo = input.mode === "repo-materialize" ? (input.options?.repo ?? null) : null;
@@ -376,6 +455,7 @@ async function planSharedFile(
     notes: [`marker block ${input.kept.pluginId} in ${path}`],
     ops: [],
     roots: [],
+    ...(records.length > 0 ? { projections: records } : {}),
     ...(input.mode === "repo-materialize" ? { base: fileModeBase(input) } : {}),
   };
 }

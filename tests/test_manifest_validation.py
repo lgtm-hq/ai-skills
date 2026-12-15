@@ -84,6 +84,7 @@ def test_every_record_matches_its_closed_schema(manifest_repo: Path) -> None:
         "migration": model.overrides.migrations[0],
         "attestation": model.overrides.attestations[0],
         "collision": model.overrides.collisions[0],
+        "projectionAcceptance": model.overrides.projection[0],
     }
     for name, record in records.items():
         definition = schema["$defs"][name]
@@ -241,6 +242,65 @@ def test_schema_patterns_use_ecma_end_anchors(
     data["vendors"][0][field] = value
     locations = {item.location for item in validate_document(data)}
     assert_that(locations).contains(f"/vendors/0/{field}")
+
+
+def test_projection_acceptance_loads_as_typed_record(manifest_repo: Path) -> None:
+    """An overrides.projection entry names one capability and one semantic field."""
+    model = load_manifest(manifest_repo / "ai-skills.yaml")
+    acceptance = model.overrides.projection[0]
+    assert_that(acceptance.capability).is_equal_to("local/tools:skill/execute")
+    assert_that(acceptance.field).is_equal_to("invocation")
+    with pytest.raises(FrozenInstanceError):
+        acceptance.field = "scope"
+
+
+@pytest.mark.parametrize(
+    ("entry", "location", "code"),
+    [
+        (
+            {"capability": "local/tools:skill/execute", "field": "everything"},
+            "/overrides/projection/0/field",
+            "schema",
+        ),
+        (
+            {"capability": "local/tools:skill/execute"},
+            "/overrides/projection/0",
+            "schema",
+        ),
+        (
+            {
+                "capability": "local/tools:skill/execute",
+                "field": "scope",
+                "warning": True,
+            },
+            "/overrides/projection/0",
+            "schema",
+        ),
+        (
+            {"capability": "not a qualified id", "field": "scope"},
+            "/overrides/projection/0/capability",
+            "invalid-id",
+        ),
+    ],
+)
+def test_malformed_projection_acceptance_is_rejected(
+    manifest_repo: Path,
+    entry: dict[str, object],
+    location: str,
+    code: str,
+) -> None:
+    """A projection acceptance must name a qualified capability and a known field.
+
+    Args:
+        manifest_repo: Author root with the positive fixture.
+        entry: Replacement acceptance entry.
+        location: Expected diagnostic location.
+        code: Expected diagnostic code.
+    """
+    data = read_document(manifest_repo / "ai-skills.yaml")
+    data["overrides"]["projection"] = [entry]
+    codes = {(item.code, item.location) for item in validate_document(data)}
+    assert_that(codes).contains((code, location))
 
 
 def test_rename_collision_without_name_is_rejected(manifest_repo: Path) -> None:
