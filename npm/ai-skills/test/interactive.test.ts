@@ -343,9 +343,12 @@ describe("completeInteractively", () => {
     const ui = scriptedUi([["document-skills"], ["cursor"], "global", false]);
     const messages: string[] = [];
     ui.intro = (text) => messages.push(text);
+    ui.note = (text) => messages.push(text);
     const prompt = ui.multiselect;
     ui.multiselect = async (input) => {
       if (!input.message.includes("agents")) {
+        expect(messages.join(" ")).toContain("first-party bundles need an ai-skills checkout");
+        expect(messages.join(" ")).toContain("--unmanaged");
         messages.push(input.message);
         expect(input.message).toContain("unmanaged, updated separately from sk update");
         expect(input.message).toContain("whole skill bundles");
@@ -362,6 +365,25 @@ describe("completeInteractively", () => {
     });
     expect(messages[0]).toContain(manifest.version);
     expect(messages.join(" ")).toContain("npx skills add lgtm-hq/ai-skills --skill <name>");
+  });
+
+  test("offers --unmanaged when no local bundles are available", async () => {
+    const previous = process.env.AI_SKILLS_PLUGINS_BAKED;
+    process.env.AI_SKILLS_PLUGINS_BAKED = "/nonexistent";
+    try {
+      await expect(
+        completeInteractively({ ...blankOptions }, scriptedUi([]), {
+          ...offlineDependencies,
+          sourceRoot: null,
+        }),
+      ).rejects.toThrow(/No skill bundles available.*--unmanaged/);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.AI_SKILLS_PLUGINS_BAKED;
+      } else {
+        process.env.AI_SKILLS_PLUGINS_BAKED = previous;
+      }
+    }
   });
 
   test("rejects a named bundle before agent prompts unless explicitly unmanaged", async () => {

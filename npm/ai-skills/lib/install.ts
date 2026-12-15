@@ -153,8 +153,13 @@ export async function completeInteractively(
   });
   if (choices.length === 0) {
     throw new Error(
-      `No skill bundles available. Run from an ai-skills checkout.\n${singleSkillNote()}`,
+      "No skill bundles available. Run from an ai-skills checkout or pass --unmanaged.\n" +
+        singleSkillNote(),
     );
+  }
+  const visible = new Set(choices.map((choice) => choice.value));
+  if (Object.keys(bundles.groups).some((id) => !visible.has(id))) {
+    ui.note("Some first-party bundles need an ai-skills checkout. Pass --unmanaged to list them.");
   }
   const selected = await cancelable(
     ui,

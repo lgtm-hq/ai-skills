@@ -370,5 +370,34 @@ def test_bundle_selection_help(
         cli.main([command, "--help"])
     assert_that(result.value.code).is_zero()
     output = capsys.readouterr().out
-    assert_that(output).contains("whole skill bundle", "Alias for --bundle")
+    assert_that(" ".join(output.split())).contains(
+        "whole skill bundle",
+        "Repeat --bundle",
+        "Alias for --bundle",
+    )
     assert_that(output.index("--bundle ID")).is_less_than(output.index("--skill ID"))
+
+
+@pytest.mark.parametrize("flag", ["--bundle", "--skill"])
+def test_install_selects_every_requested_bundle(
+    flag: str,
+    tmp_path: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Keep both requested packages and omit the unselected third package."""
+    artifacts = build_two_hop(root=tmp_path / "src", destination=tmp_path / "out")
+    status, report, err = run(
+        capsys,
+        "install",
+        "--artifacts",
+        str(artifacts),
+        "--dry-run",
+        flag,
+        "x/tools",
+        flag,
+        "y/tools",
+    )
+    assert_that(status).described_as(err).is_zero()
+    packages = report["packages"] if report else []
+    assert_that([item["id"] for item in packages]).is_equal_to(["x/tools", "y/tools"])

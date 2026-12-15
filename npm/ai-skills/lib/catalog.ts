@@ -28,9 +28,21 @@ export function loadBundles(): Promise<{
 export function unknownBundleMessage(
   id: string,
   bundles: Awaited<ReturnType<typeof loadBundles>>,
+  command: "install" | "remove" | "update" = "install",
 ): string {
-  const unknown = `Unknown bundle: ${id}`;
+  const unknown =
+    command === "install"
+      ? `Unknown bundle: ${id}`
+      : `Bundle is not managed by this gateway lockfile: ${id}`;
+  if (Object.hasOwn(bundles.groups, id)) {
+    return unknown;
+  }
   const owner = Object.keys(bundles.groups).find((key) => bundles.groups[key]!.skills.includes(id));
+  if (command !== "install") {
+    return owner
+      ? `"${id}" is an individual skill in bundle "${owner}". Use sk ${command} --bundle ${owner} to ${command} the whole bundle.`
+      : unknown;
+  }
   if (owner) {
     return [
       unknown,

@@ -26,6 +26,7 @@ describe("gateway help and version", () => {
       for (const args of [[flag], ["install", flag]]) {
         const help = await output(args);
         expect(help).toContain("whole skill bundle");
+        expect(help).toContain("Repeat --bundle");
         expect(help).toContain("Alias for --bundle");
         expect(help.indexOf("--bundle <id>")).toBeLessThan(help.indexOf("--skill <id>"));
         expect(help).toContain("npx skills add lgtm-hq/ai-skills --skill <name>");
@@ -55,6 +56,48 @@ describe("gateway help and version", () => {
 });
 
 describe("bundle selection", () => {
+  test.each(["--bundle", "--skill"])("install keeps every %s ID in order", async (flag) => {
+    const args = ["install", flag, "git-pr", flag, "document-skills", flag, "review"];
+    const { options } = parseArguments(args);
+    expect(options.skills).toEqual(["git-pr", "document-skills", "review"]);
+    const batches = await batchesFromCliOptions(options);
+    expect(batches.map(({ pluginId, vendor }) => [pluginId, vendor])).toEqual([
+      ["git-pr", null],
+      ["document-skills", "anthropics"],
+      ["review", null],
+    ]);
+  });
+
+  test("the install dry run plans both requested bundles", async () => {
+    const plan = await output([
+      "install",
+      "--bundle",
+      "git-pr",
+      "--bundle",
+      "review",
+      "--dry-run",
+      "-y",
+      "-a",
+      "cursor",
+      "-g",
+    ]);
+    expect(plan).toContain("plan\tgit-pr\tcursor\t");
+    expect(plan).toContain("plan\treview\tcursor\t");
+  });
+
+  test.each(["--bundle", "--skill"])("%s requires an ID before the next flag", (flag) => {
+    expect(() => parseArguments(["install", flag, "--help"])).toThrow("requires a bundle ID");
+    expect(() => parseArguments(["install", flag, "-h"])).toThrow("requires a bundle ID");
+  });
+
+  test.each(["install", "update", "remove"])("%s preserves selector conflicts", (command) => {
+    const args = [command, "--bundle", "git-pr", "--bundle", "review"];
+    expect(() => parseArguments([...args, "--skill", "testing"])).toThrow("not both");
+    if (command === "install") {
+      expect(() => parseArguments([...args, "--vendor", "anthropics"])).toThrow("only one source");
+    }
+  });
+
   test.each(["git-pr", "document-skills", "raycast"])(
     "both flags expand %s identically",
     async (id) => {

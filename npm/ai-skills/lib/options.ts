@@ -75,6 +75,7 @@ export function parseArguments(argv: string[]): {
 
   // Engine option names only; `options.engine` also holds their values.
   const engineNames: string[] = [];
+  const bundleIds: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
     const value = args[index + 1];
@@ -116,11 +117,11 @@ export function parseArguments(argv: string[]): {
       options.vendor = value;
       index += 1;
     } else if (argument === "--bundle" || argument === "--skill") {
-      if (!value) {
+      if (!value || value.startsWith("-")) {
         throw new Error("--bundle <id> (alias --skill <id>) requires a bundle ID");
       }
-      if (argument === "--bundle" && command !== "remove" && command !== "update") {
-        options.bundle = value;
+      if (argument === "--bundle") {
+        bundleIds.push(value);
       } else {
         options.skills.push(value);
       }
@@ -167,8 +168,23 @@ export function parseArguments(argv: string[]): {
   if (options.global && options.project) {
     throw new Error("Choose only one scope: --global or --project");
   }
-  if (options.vendor && options.bundle) {
+  if (options.vendor && bundleIds.length > 0) {
     throw new Error("Choose only one source: --bundle or --vendor");
+  }
+  if (bundleIds.length > 0 && options.skills.length > 0) {
+    throw new Error("Choose either --bundle or its alias --skill, not both");
+  }
+  // Maintenance and multi-bundle installs use the same list as the alias.
+  if (bundleIds.length > 0) {
+    if (
+      command === "remove" ||
+      command === "update" ||
+      (command === "install" && bundleIds.length > 1)
+    ) {
+      options.skills = bundleIds;
+    } else {
+      options.bundle = bundleIds[0]!;
+    }
   }
   // Judge placement on option names, never on values that look like options.
   const engineOption = engineNames[0];

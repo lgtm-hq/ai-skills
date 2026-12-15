@@ -26,8 +26,8 @@ export function singleSkillNote(name = "<name>"): string {
   );
 }
 
-const SELECTORS = `  --bundle <id>       Select a whole skill bundle by ID.
-  --skill <id>        Alias for --bundle. Repeat --skill for multiple bundles.`;
+const SELECTORS = `  --bundle <id>       Select a whole skill bundle. Repeat --bundle for multiple bundles.
+  --skill <id>        Alias for --bundle.`;
 const SCOPE = `  -g, --global        Use the user scope (default).
   --project           Use the current project.
   -y, --yes           Run unattended with an explicit scope.`;

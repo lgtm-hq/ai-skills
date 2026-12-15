@@ -421,7 +421,7 @@ Two optional vendor fields keep installs working when upstream reorganizes
   including the old repo saved against a different vendor, still fails the
   source check with `Vendor is no longer available in the gateway registry`.
 - `retired:` maps a package id removed upstream with no replacement to the reason
-  shown to users. `install` reports the reason instead of `Unknown plugin`;
+  shown to users. `install` reports the reason instead of `Unknown bundle`;
   `update` of everything warns and skips an installed retired package (run
   `remove` to uninstall it), and naming it explicitly fails with the reason.
   A retired id must not also be a mapped package.
