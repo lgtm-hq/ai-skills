@@ -37,6 +37,13 @@ upload)
   assets+=(dist/artifacts/index.json)
   jq -e --argjson count "${#assets[@]}" '
       (.packages | length) * 3 + 1 == $count' ai-skills.lock >/dev/null
+  # Reject a partial previous generation before uploading anything. The
+  # no-clobber uploader still guards against a concurrent writer after this check.
+  gh release view "$TAG" --json assets | jq -e --args '
+      [.assets[].name | select(. as $name | $ARGS.positional | index($name))] |
+      if length == 0 then true
+      else error("release assets already exist: " + join(", ")) end
+    ' "${assets[@]##*/}" >/dev/null
   for asset in "${assets[@]}"; do
     ASSET="$asset" bash scripts/upload-release-asset.sh
   done

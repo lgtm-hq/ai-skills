@@ -295,6 +295,8 @@ attestation:
 Any source can require provenance. Every supplied identity list must match.
 An empty list permits no signer. The SAN accepts an exact value or a trailing
 `*`. With no identity list the default signer is the release workflow above.
+To install signed packages from origins other than `github.com/lgtm-hq/ai-skills`,
+configure a matching `attestation.identities` entry even under `required: false`.
 Set `trustedRoot` on an identity or its enclosing `attestation` block to an
 absolute path to a trusted Sigstore root JSON file or the JSONL output of
 `gh attestation trusted-root`. Provision it separately from the artifact.

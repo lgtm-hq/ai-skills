@@ -101,6 +101,10 @@ def generation(tmp_path: Path) -> Path:
         '  [ "$8" = "--signer-workflow" ] &&\n'
         '  [ "$9" = "fixture/skills/.github/workflows/release-artifact.yml" ] &&\n'
         '  [ "${10} ${11}" = "--source-ref refs/tags/v1" ]\n  exit $?\nfi\n'
+        'if [ "$*" = "release view v1 --json assets" ]; then\n'
+        "  echo view >> views\n"
+        "  find published -type f | jq -Rn "
+        """'{assets: [inputs | {name: split("/")[-1]}]}'\n  exit $?\nfi\n"""
         '[ "$#" = 4 ] && [ "$1 $2 $3" = "release upload v1" ] || exit 1\n'
         'echo "$4" >> calls\n[ ! -e "published/${4##*/}" ] || exit 2\n'
         'cp "$4" published/\n'
@@ -110,7 +114,9 @@ def generation(tmp_path: Path) -> Path:
     return tmp_path
 
 
-@pytest.mark.parametrize("damage", ["none", "tar", "checksum", "lock", "subject"])
+@pytest.mark.parametrize(
+    "damage", ["none", "tar", "checksum", "lock", "subject", "later-asset"]
+)
 def test_verify_before_upload_and_never_clobber(generation: Path, damage: str) -> None:
     """Even a bad final package prevents the first upload. Retries cannot replace."""
     files = generation / "dist/artifacts"
@@ -123,6 +129,8 @@ def test_verify_before_upload_and_never_clobber(generation: Path, damage: str) -
         (generation / "ai-skills.lock").write_text('{"packages":[]}')
     if damage == "subject":
         (generation / "bundle").write_text("{}")
+    if damage == "later-asset":
+        (generation / "published/fixture--two.tar.sigstore.json").write_text("prior")
 
     def upload() -> int:
         """Run the actual release publication helper with a fake gh."""
@@ -146,8 +154,11 @@ def test_verify_before_upload_and_never_clobber(generation: Path, damage: str) -
     if damage != "none":
         assert_that(upload()).is_not_zero()
         assert_that((generation / "calls").exists()).is_false()
+        if damage == "later-asset":
+            assert_that((generation / "views").read_text()).is_equal_to("view\n")
         return
     assert_that(upload()).is_zero()
+    assert_that((generation / "views").read_text()).is_equal_to("view\n")
     assert_that((generation / "calls").read_text().splitlines()[-1]).ends_with(
         "/index.json"
     )
