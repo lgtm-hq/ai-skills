@@ -8,7 +8,7 @@ import type { Mode, PlanInput, ProjectionAcceptance, Scope } from "../lib/adapte
 import { formatPlans } from "../lib/install-plan.ts";
 import { readRepoContext } from "../lib/modes/repo.ts";
 import { PACKAGE_ROOT } from "../lib/paths.ts";
-import { ProjectionRejectedError } from "../lib/roles/semantics.ts";
+import { ProjectionRejectedError, UnsupportedCellError } from "../lib/roles/semantics.ts";
 import { skillInvocation } from "../lib/roles/skill.ts";
 import { createRepoWorld, dropRepoWorld } from "./fixtures/repo-world.ts";
 import type { RepoWorld } from "./fixtures/repo-world.ts";
@@ -152,11 +152,12 @@ describe("the six disable-model-invocation skills", () => {
     });
   });
 
-  test("a project request on a user-wide CLI route is refused before any op", async () => {
+  test("a project request on a user-only CLI route is refused before any op", async () => {
     await withWorld(async (world) => {
       const route: [string, Mode, Scope] = ["copilot", "native-plugin", "project"];
       const adapter = ADAPTERS.forHost(route[0], route[1])!;
-      // Accepting the invocation loss never authorizes the user-wide install.
+      // Accepting the invocation and scope losses never opens a user-wide install
+      // for a project request: Copilot has no project-scoped plugins (#584).
       const accept = (["invocation", "scope"] as const).map((field) => ({
         capability: "lgtm-hq/agents:skill/jira",
         field,
@@ -167,11 +168,11 @@ describe("the six disable-model-invocation skills", () => {
       } catch (caught) {
         error = caught;
       }
-      expect(error).toBeInstanceOf(ProjectionRejectedError);
-      expect((error as ProjectionRejectedError).losses.map((loss) => loss.field)).toEqual([
-        "scope",
-      ]);
-      expect((error as Error).message).toContain("lost scope (project → user)");
+      expect(error).toBeInstanceOf(UnsupportedCellError);
+      expect((error as Error).message).toContain(
+        "copilot native-plugin cannot deliver to project scope",
+      );
+      expect((error as Error).message).toContain("use --mode repo-materialize at project scope");
       // At user scope the route delivers where asked: only the accepted loss remains.
       const user = await adapter.plan(
         await input(world, "jira", ["copilot", "native-plugin", "user"], accept),

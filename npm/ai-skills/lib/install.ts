@@ -48,11 +48,11 @@ import {
   removeLockedAgentProjection,
 } from "./doctor.ts";
 import { assertProjectorSupported, resolveProjector } from "./adapters/defaults.ts";
-import { hostIds, hostPluginsRoot, nativeRoute } from "./adapters/hosts.ts";
+import { assertNativeScope, hostIds, hostPluginsRoot, nativeRoute } from "./adapters/hosts.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
 import { nodeReadOnlyFs } from "./adapters/fs.ts";
-import type { AdapterPlan, KeptItem, Mode } from "./adapters/types.ts";
+import type { AdapterPlan, KeptItem, Mode, Scope } from "./adapters/types.ts";
 import { defaultStoreRoot, resolveExplodeSourceSkills } from "./adapters/shared/skill-explode.ts";
 import {
   adapterFingerprints,
@@ -882,6 +882,10 @@ export async function install(
     const requested = options.projector
       ? modeFromProjector(options.projector, deliveryScope)
       : undefined;
+    if (requested === "native-plugin") {
+      // A scope the host route cannot serve is refused before anything runs.
+      assertNativeScope(agent, deliveryScope);
+    }
     const markers = markerFor(agent);
     if (policy.modes.has(agent) || markers.removes.length) {
       requireMode(
@@ -1233,6 +1237,7 @@ export async function install(
       ownedByAgent(plans),
       bakedPlugin,
       roleHostsOf(plans),
+      hostScopesOf(plans),
     );
     if (Object.keys(entries).length === 0) {
       return { alreadyPresent: 0, installed: 0, repaired: 0 };
@@ -1280,6 +1285,18 @@ export async function install(
     });
     return { alreadyPresent, installed, repaired };
   };
+  if (!scopedOptions.projector) {
+    // A locked native record at a scope its host cannot serve is refused
+    // before the state session opens: nothing is executed or written.
+    const locked = (await readInstallState(scope, lockEnvironment)).plugins[
+      resolvePluginId(scopedOptions, vendor)
+    ];
+    for (const agent of scopedOptions.agents) {
+      if (locked?.agents[agent] && agentProjector(locked, agent) === PROJECTOR_NATIVE) {
+        assertNativeScope(agent, deliveryScope);
+      }
+    }
+  }
   if (extras.dryRun) {
     // A dry run never takes the lock, recovers or writes, but it plans against
     // the same receipt (ownership, aliases, blocks) the install would.
@@ -1416,6 +1433,17 @@ function roleHostsOf(plans: AdapterPlan[]): Set<string> {
 }
 
 /**
+ * Host scope each CLI lane's plan registers at, keyed by host.
+ */
+function hostScopesOf(plans: AdapterPlan[]): Record<string, Scope> {
+  return Object.fromEntries(
+    plans.flatMap((plan) =>
+      plan.role === "skill" && plan.hostScope ? [[plan.host, plan.hostScope]] : [],
+    ),
+  );
+}
+
+/**
  * Ownership each lane's plan establishes, keyed by host.
  */
 function ownedByAgent(
@@ -1453,6 +1481,7 @@ function createLockEntries(
   owned: Record<string, { root: string; files: Record<string, string> }>,
   bakedPlugin: import("./catalog.ts").BakedPlugin | null = null,
   roleHosts: ReadonlySet<string> = new Set(),
+  hostScopes: Record<string, Scope> = {},
 ): Record<string, import("./lockfile.ts").PluginLockEntry> {
   lockEnvironment = lockEnvironment ?? {};
   const installedAt = now().toISOString();
@@ -1485,10 +1514,13 @@ function createLockEntries(
       continue;
     }
     if (projector === PROJECTOR_NATIVE) {
+      // The host scope the plan registered at: remove and rollback reuse it.
+      const hostScope = hostScopes[agent] ?? existing?.agents[agent]?.hostScope;
       agents[agent] = {
         files: Object.fromEntries(options.skills.map((name) => [`${name}/SKILL.md`, ""])),
         projector,
         root: `cli:${agent}`,
+        ...(hostScope ? { hostScope } : {}),
       };
       continue;
     }

@@ -506,6 +506,13 @@ function isValidAgentInstall(install: unknown): boolean {
   ) {
     return false;
   }
+  // Only CLI-native records carry a host scope (#584); older ones are user.
+  if (
+    record.hostScope !== undefined &&
+    !(isScope(record.hostScope) && record.root.startsWith("cli:"))
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -650,11 +657,16 @@ function mergeAgentInstalls(previous: AgentInstall, incoming: AgentInstall): Age
       previous.projector !== incoming.projector);
   const mode = incoming.mode ?? previous.mode;
   const scope = incoming.scope ?? previous.scope;
+  // The host registration's scope stays with the same CLI-native record.
+  const hostScope = incoming.root.startsWith("cli:")
+    ? (incoming.hostScope ?? (previous.root === incoming.root ? previous.hostScope : undefined))
+    : undefined;
   return {
     files: replaceFiles ? { ...incoming.files } : { ...previous.files, ...incoming.files },
     root: incoming.root,
     ...(projector === PROJECTOR_NATIVE || projector === PROJECTOR_EXPLODE ? { projector } : {}),
     ...(mode && scope ? { mode, scope } : {}),
+    ...(hostScope ? { hostScope } : {}),
   };
 }
 
@@ -708,6 +720,12 @@ export interface AgentInstall {
   mode?: Mode;
   /** Install scope this record was installed at (#581; absent on older records). */
   scope?: Scope;
+  /**
+   * CLI-native records: scope the host registration lives at (#584). Remove
+   * and rollback reuse it. Absent on older `cli:<agent>` records, whose host
+   * CLI always installed user-wide (see `recordedHostScope`).
+   */
+  hostScope?: Scope;
 }
 
 export interface PluginLockEntry {

@@ -1086,6 +1086,7 @@ describe("install conflict policy", () => {
 });
 
 describe("native projectors", () => {
+  // User scope: Cursor project-native is refused (#584); home is the temp dir.
   test("assembles a Cursor plugin tree and records native hashes", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-native-cursor-"));
     try {
@@ -1098,22 +1099,22 @@ describe("native projectors", () => {
       await install(
         {
           ...unattendedOptions,
-          global: false,
+          global: true,
           projector: "native" as const,
-          project: true,
+          project: false,
         },
         async () => {
           ran = true;
         },
         () => new Date("2026-07-10T16:00:00.000Z"),
-        { cwd },
+        { cwd, home: cwd },
         { sourceRoot },
       );
 
       expect(ran).toBe(false);
       const pluginDir = join(cwd, ".cursor/plugins/local/review");
       expect(await readFile(join(pluginDir, "skills/lint/SKILL.md"), "utf8")).toBe("# lint\n");
-      const lock = await readState("project", { cwd });
+      const lock = await readState("global", { cwd, home: cwd });
       expect(lock.plugins.review.projector).toBe("native");
       expect(lock.plugins.review.agents.cursor.projector).toBe("native");
       expect(lock.plugins.review.agents.cursor.root).toBe(pluginDir);
@@ -1128,6 +1129,7 @@ describe("native projectors", () => {
     }
   });
 
+  // User scope: Cursor project-native is refused (#584); home is the temp dir.
   test("reinstalls a Cursor plugin after a clean native remove", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-native-cursor-reinstall-"));
     try {
@@ -1138,9 +1140,9 @@ describe("native projectors", () => {
       await writeFile(join(sourceRoot, "skills/test/SKILL.md"), "# test\n");
       const nativeOptions = {
         ...unattendedOptions,
-        global: false,
+        global: true,
         projector: "native" as const,
-        project: true,
+        project: false,
       };
       await install(
         nativeOptions,
@@ -1148,20 +1150,20 @@ describe("native projectors", () => {
           throw new Error("explode runner must not run");
         },
         () => new Date("2026-07-10T16:00:00.000Z"),
-        { cwd },
+        { cwd, home: cwd },
         { sourceRoot },
       );
       const pluginDir = join(cwd, ".cursor/plugins/local/review");
       await removeSkills(
         {
           agents: ["cursor"],
-          global: false,
-          project: true,
+          global: true,
+          project: false,
           skills: [],
           yes: true,
         },
         {
-          lockEnvironment: { cwd },
+          lockEnvironment: { cwd, home: cwd },
         },
       );
       await expect(access(pluginDir)).rejects.toMatchObject({ code: "ENOENT" });
@@ -1171,7 +1173,7 @@ describe("native projectors", () => {
           throw new Error("explode runner must not run");
         },
         () => new Date("2026-07-10T17:00:00.000Z"),
-        { cwd },
+        { cwd, home: cwd },
         { sourceRoot },
       );
       expect(await readFile(join(pluginDir, "skills/lint/SKILL.md"), "utf8")).toBe("# lint\n");
@@ -1180,6 +1182,7 @@ describe("native projectors", () => {
     }
   });
 
+  // User scope: Cursor project-native is refused (#584); home is the temp dir.
   test("does not lock untracked Cursor files so remove leaves them", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-native-untracked-"));
     try {
@@ -1190,9 +1193,9 @@ describe("native projectors", () => {
       await writeFile(join(sourceRoot, "skills/test/SKILL.md"), "# test\n");
       const nativeOptions = {
         ...unattendedOptions,
-        global: false,
+        global: true,
         projector: "native" as const,
-        project: true,
+        project: false,
       };
       await install(
         nativeOptions,
@@ -1200,7 +1203,7 @@ describe("native projectors", () => {
           throw new Error("explode runner must not run");
         },
         () => new Date("2026-07-10T16:00:00.000Z"),
-        { cwd },
+        { cwd, home: cwd },
         { sourceRoot },
       );
       const pluginDir = join(cwd, ".cursor/plugins/local/review");
@@ -1211,10 +1214,10 @@ describe("native projectors", () => {
           throw new Error("explode runner must not run");
         },
         () => new Date("2026-07-10T17:00:00.000Z"),
-        { cwd },
+        { cwd, home: cwd },
         { sourceRoot },
       );
-      const lock = await readState("project", { cwd });
+      const lock = await readState("global", { cwd, home: cwd });
       expect(lock.plugins.review.agents.cursor.files["USER-DATA.txt"]).toBeUndefined();
       expect(lock.plugins.review.agents.cursor.files[".claude-plugin/plugin.json"]).toMatch(
         /^[a-f0-9]{64}$/,
@@ -1222,12 +1225,12 @@ describe("native projectors", () => {
       await removeSkills(
         {
           agents: ["cursor"],
-          global: false,
-          project: true,
+          global: true,
+          project: false,
           skills: [],
           yes: true,
         },
-        { lockEnvironment: { cwd } },
+        { lockEnvironment: { cwd, home: cwd } },
       );
       expect(await readFile(join(pluginDir, "USER-DATA.txt"), "utf8")).toBe("keep\n");
     } finally {
@@ -1275,12 +1278,21 @@ describe("native projectors", () => {
         },
       );
       expect(calls).toEqual([
-        ["claude", "plugin", "marketplace", "add", join(cwd, ".ai-skills/native/claude-code")],
-        ["claude", "plugin", "install", "review@ai-skills"],
+        [
+          "claude",
+          "plugin",
+          "marketplace",
+          "add",
+          join(cwd, ".ai-skills/native/claude-code"),
+          "--scope",
+          "project",
+        ],
+        ["claude", "plugin", "install", "review@ai-skills", "--scope", "project"],
       ]);
       const lock = await readState("project", { cwd, home: cwd });
       expect(lock.plugins.review.projector).toBe("native");
       expect(lock.plugins.review.agents["claude-code"]).toMatchObject({
+        hostScope: "project",
         projector: "native" as const,
         root: "cli:claude-code",
       });
@@ -1382,8 +1394,16 @@ describe("native projectors", () => {
         ),
       ).rejects.toThrow("claude plugin install failed: boom");
       expect(calls).toEqual([
-        ["claude", "plugin", "marketplace", "add", join(cwd, ".ai-skills/native/claude-code")],
-        ["claude", "plugin", "install", "review@ai-skills"],
+        [
+          "claude",
+          "plugin",
+          "marketplace",
+          "add",
+          join(cwd, ".ai-skills/native/claude-code"),
+          "--scope",
+          "project",
+        ],
+        ["claude", "plugin", "install", "review@ai-skills", "--scope", "project"],
       ]);
       expect(calls.some((argv) => argv.includes("uninstall"))).toBe(false);
     } finally {
@@ -1391,6 +1411,7 @@ describe("native projectors", () => {
     }
   });
 
+  // User scope: Cursor project-native is refused (#584); home is the temp dir.
   test("splits mixed Cursor native and Codex explode in one install", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-mixed-projectors-"));
     try {
@@ -1404,9 +1425,9 @@ describe("native projectors", () => {
         {
           ...unattendedOptions,
           agents: ["cursor", "codex"],
-          global: false,
+          global: true,
           projector: null,
-          project: true,
+          project: false,
         },
         async (args) => {
           received.push(args);
@@ -1417,7 +1438,7 @@ describe("native projectors", () => {
       );
       expect(received).toEqual([]);
       expect(await readFile(join(cwd, ".codex/skills/lint/SKILL.md"), "utf8")).toBe("# lint\n");
-      const lock = await readState("project", { cwd, home: cwd });
+      const lock = await readState("global", { cwd, home: cwd });
       expect(lock.plugins.review.agents.cursor.projector).toBe("native");
       expect(lock.plugins.review.agents.codex.projector).toBe("explode");
       expect(lock.plugins.review.projector).toBe("explode");
@@ -1553,6 +1574,7 @@ describe("native projectors", () => {
     }
   });
 
+  // User scope: Cursor project-native is refused (#584); home is the temp dir.
   test("removes explode dests when --projector native rematerializes a locked agent", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-projector-override-cleanup-"));
     const explodeFile = join(cwd, ".cursor/skills/jira/SKILL.md");
@@ -1582,19 +1604,19 @@ describe("native projectors", () => {
               version: "0.0.0-dev",
             },
           },
-          scope: "project" as const,
+          scope: "global" as const,
           version: 2,
         },
-        { cwd },
+        { cwd, home: cwd },
       );
       const counts = await install(
         {
           ...unattendedOptions,
           agents: ["cursor"],
           bundle: null,
-          global: false,
+          global: true,
           projector: "native" as const,
-          project: true,
+          project: false,
           skills: ["jira"],
         },
         async () => {
@@ -1614,6 +1636,7 @@ describe("native projectors", () => {
     }
   });
 
+  // User scope: Cursor project-native is refused (#584); home is the temp dir.
   test("commits native lock when --projector dest cleanup fails", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-projector-override-rmfail-"));
     const explodeFile = join(cwd, ".cursor/skills/jira/SKILL.md");
@@ -1644,10 +1667,10 @@ describe("native projectors", () => {
               version: "0.0.0-dev",
             },
           },
-          scope: "project" as const,
+          scope: "global" as const,
           version: 2,
         },
-        { cwd },
+        { cwd, home: cwd },
       );
       await expect(
         install(
@@ -1655,9 +1678,9 @@ describe("native projectors", () => {
             ...unattendedOptions,
             agents: ["cursor"],
             bundle: null,
-            global: false,
+            global: true,
             projector: "native" as const,
-            project: true,
+            project: false,
             skills: ["jira"],
           },
           async () => {
@@ -1675,16 +1698,16 @@ describe("native projectors", () => {
         ),
       ).rejects.toThrow("rm boom");
       expect(warnings.some((message) => message.includes("could not remove"))).toBe(true);
-      const lock = await readState("project", { cwd, home: cwd });
+      const lock = await readState("global", { cwd, home: cwd });
       expect(lock.plugins.jira.agents.cursor.projector).toBe("native");
       expect(await readFile(explodeFile, "utf8")).toBe("# jira\n");
       const lines: string[] = [];
       await runDoctor(
         {
           agents: ["cursor"],
-          global: false,
+          global: true,
           migrate: null,
-          project: true,
+          project: false,
           repair: false,
           yes: true,
         },
@@ -1707,12 +1730,13 @@ describe("native projectors", () => {
     }
   });
 
+  // User scope: Cursor project-native is refused (#584); home is the temp dir.
   test("does not demote a locked native Cursor install when catalog is absent", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-repair-native-no-catalog-"));
     try {
       const pluginDir = join(cwd, ".cursor/plugins/local/review");
       await Bun.write(
-        join(cwd, "ai-skills-lock.json"),
+        join(cwd, ".ai-skills/lock.json"),
         `${JSON.stringify(
           {
             gatewayVersion: "0.0.0-dev",
@@ -1733,7 +1757,7 @@ describe("native projectors", () => {
                 version: "0.0.0-dev",
               },
             },
-            scope: "project" as const,
+            scope: "global" as const,
             version: 2,
           },
           null,
@@ -1744,9 +1768,9 @@ describe("native projectors", () => {
         install(
           {
             ...unattendedOptions,
-            global: false,
+            global: true,
             projector: null,
-            project: true,
+            project: false,
           },
           async () => {
             throw new Error("explode runner must not run");
@@ -1754,13 +1778,14 @@ describe("native projectors", () => {
           () => new Date("2026-07-10T17:00:00.000Z"),
           {
             cwd,
+            home: cwd,
             exists: async () => false,
             hash: async () => "",
           },
           { sourceRoot: null },
         ),
       ).rejects.toThrow("requires a catalog checkout");
-      const lock = await readState("project", { cwd });
+      const lock = await readState("global", { cwd, home: cwd });
       expect(lock.plugins.review.agents.cursor.projector).toBe("native");
       expect(lock.plugins.review.agents.cursor.root).toBe(pluginDir);
     } finally {
@@ -1843,9 +1868,17 @@ describe("native projectors", () => {
         ),
       ).rejects.toThrow("rolled back");
       expect(calls).toEqual([
-        ["claude", "plugin", "marketplace", "add", join(cwd, ".ai-skills/native/claude-code")],
-        ["claude", "plugin", "install", "review@ai-skills"],
-        ["claude", "plugin", "uninstall", "review@ai-skills"],
+        [
+          "claude",
+          "plugin",
+          "marketplace",
+          "add",
+          join(cwd, ".ai-skills/native/claude-code"),
+          "--scope",
+          "project",
+        ],
+        ["claude", "plugin", "install", "review@ai-skills", "--scope", "project"],
+        ["claude", "plugin", "uninstall", "review@ai-skills", "--scope", "project"],
       ]);
     } finally {
       await rm(cwd, { force: true, recursive: true });
@@ -1953,6 +1986,7 @@ describe("native projectors", () => {
     }
   });
 
+  // User scope: Cursor project-native is refused (#584); home is the temp dir.
   test("restores a prior native Cursor tree when lock write fails", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-cursor-restore-"));
     try {
@@ -1965,7 +1999,7 @@ describe("native projectors", () => {
       await mkdir(pluginDir, { recursive: true });
       await writeFile(join(pluginDir, "USER-DATA.txt"), "keep\n");
       await Bun.write(
-        join(cwd, "ai-skills-lock.json"),
+        join(cwd, ".ai-skills/lock.json"),
         `${JSON.stringify(
           {
             gatewayVersion: "0.0.0-dev",
@@ -1987,7 +2021,7 @@ describe("native projectors", () => {
                 version: "0.0.0-old",
               },
             },
-            scope: "project" as const,
+            scope: "global" as const,
             version: 2,
           },
           null,
@@ -1998,13 +2032,13 @@ describe("native projectors", () => {
         install(
           {
             ...unattendedOptions,
-            global: false,
+            global: true,
             projector: "native" as const,
-            project: true,
+            project: false,
           },
           async () => {},
           () => new Date("2026-07-10T16:00:00.000Z"),
-          { cwd },
+          { cwd, home: cwd },
           { journal: { failBeforeCommit: true }, sourceRoot },
         ),
       ).rejects.toThrow("Install rolled back: injected failure before commit");
@@ -2017,6 +2051,7 @@ describe("native projectors", () => {
     }
   });
 
+  // User scope: Cursor project-native is refused (#584); home is the temp dir.
   test("keeps a prior Cursor tree's user files when a write fails mid-install", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-cursor-write-fail-"));
     try {
@@ -2029,7 +2064,7 @@ describe("native projectors", () => {
       await mkdir(pluginDir, { recursive: true });
       await writeFile(join(pluginDir, "USER-DATA.txt"), "keep\n");
       await Bun.write(
-        join(cwd, "ai-skills-lock.json"),
+        join(cwd, ".ai-skills/lock.json"),
         `${JSON.stringify(
           {
             gatewayVersion: "0.0.0-dev",
@@ -2051,7 +2086,7 @@ describe("native projectors", () => {
                 version: "0.0.0-old",
               },
             },
-            scope: "project" as const,
+            scope: "global" as const,
             version: 2,
           },
           null,
@@ -2063,13 +2098,13 @@ describe("native projectors", () => {
         install(
           {
             ...unattendedOptions,
-            global: false,
+            global: true,
             projector: "native" as const,
-            project: true,
+            project: false,
           },
           async () => {},
           () => new Date("2026-07-10T16:00:00.000Z"),
-          { cwd },
+          { cwd, home: cwd },
           {
             journal: {
               io: {
@@ -2088,12 +2123,15 @@ describe("native projectors", () => {
       ).rejects.toThrow("Install rolled back: ENOSPC: disk full");
       expect(await readFile(join(pluginDir, "USER-DATA.txt"), "utf8")).toBe("keep\n");
       await expect(access(join(pluginDir, "skills"))).rejects.toMatchObject({ code: "ENOENT" });
-      expect((await readState("project", { cwd })).plugins.review?.version).toBe("0.0.0-old");
+      expect((await readState("global", { cwd, home: cwd })).plugins.review?.version).toBe(
+        "0.0.0-old",
+      );
     } finally {
       await rm(cwd, { force: true, recursive: true });
     }
   });
 
+  // User scope: Cursor project-native is refused (#584); home is the temp dir.
   test("replaces a Cursor tree without leaving backup trees beside it", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-cursor-no-backup-"));
     try {
@@ -2106,7 +2144,7 @@ describe("native projectors", () => {
       await mkdir(pluginDir, { recursive: true });
       await writeFile(join(pluginDir, "USER-DATA.txt"), "keep\n");
       await Bun.write(
-        join(cwd, "ai-skills-lock.json"),
+        join(cwd, ".ai-skills/lock.json"),
         `${JSON.stringify(
           {
             gatewayVersion: "0.0.0-dev",
@@ -2128,7 +2166,7 @@ describe("native projectors", () => {
                 version: "0.0.0-old",
               },
             },
-            scope: "project" as const,
+            scope: "global" as const,
             version: 2,
           },
           null,
@@ -2138,13 +2176,13 @@ describe("native projectors", () => {
       await install(
         {
           ...unattendedOptions,
-          global: false,
+          global: true,
           projector: "native" as const,
-          project: true,
+          project: false,
         },
         async () => {},
         () => new Date("2026-07-10T16:00:00.000Z"),
-        { cwd },
+        { cwd, home: cwd },
         { sourceRoot, warn: () => {} },
       );
       expect(await readFile(join(pluginDir, "skills/lint/SKILL.md"), "utf8")).toBe("# lint\n");
@@ -2156,6 +2194,7 @@ describe("native projectors", () => {
     }
   });
 
+  // User scope: Cursor project-native is refused (#584); home is the temp dir.
   test("does not touch a leftover Cursor backup when a kept skill has no source", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-cursor-preswap-bak-"));
     try {
@@ -2167,7 +2206,7 @@ describe("native projectors", () => {
       await mkdir(`${pluginDir}.bak`, { recursive: true });
       await writeFile(join(`${pluginDir}.bak`, "USER-DATA.txt"), "stale\n");
       await Bun.write(
-        join(cwd, "ai-skills-lock.json"),
+        join(cwd, ".ai-skills/lock.json"),
         `${JSON.stringify(
           {
             gatewayVersion: "0.0.0-dev",
@@ -2189,7 +2228,7 @@ describe("native projectors", () => {
                 version: "0.0.0-old",
               },
             },
-            scope: "project" as const,
+            scope: "global" as const,
             version: 2,
           },
           null,
@@ -2200,13 +2239,13 @@ describe("native projectors", () => {
         install(
           {
             ...unattendedOptions,
-            global: false,
+            global: true,
             projector: "native" as const,
-            project: true,
+            project: false,
           },
           async () => {},
           () => new Date("2026-07-10T16:00:00.000Z"),
-          { cwd },
+          { cwd, home: cwd },
           { sourceRoot },
         ),
       ).rejects.toThrow("has no source directory");

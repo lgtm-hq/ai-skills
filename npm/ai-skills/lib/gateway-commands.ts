@@ -32,7 +32,7 @@ import {
 } from "./lockfile.ts";
 import { resolveScope } from "./options.ts";
 import { getPackageVersion } from "./package-version.ts";
-import { nativeRoute } from "./adapters/hosts.ts";
+import { nativeRoute, recordedHostScope } from "./adapters/hosts.ts";
 import {
   nativeRoleEntryRoles,
   recordedFileRoles,
@@ -41,6 +41,7 @@ import {
 } from "./adapters/roles.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
+import { otherScopeHoldsCliRegistration } from "./adapters/shared/cli-registrations.ts";
 import { cliUninstallOp } from "./adapters/shared/native-cli.ts";
 import {
   defaultStoreRoot,
@@ -1032,18 +1033,22 @@ async function removePlugin(
     }
   }
   for (const agent of lanes.cliNative) {
+    // The record's own host scope (legacy records: user) picks the
+    // registration; another scope still using it keeps it.
+    const hostScope = recordedHostScope(entry.agents[agent]!);
     if (
-      await siblingLockHasCliNative(
-        pluginId,
+      await otherScopeHoldsCliRegistration({
         agent,
-        context.scope,
-        readInstallState,
-        context.environment,
-      )
+        hostScope,
+        lockEnvironment: context.environment,
+        pluginId,
+        scope: context.scope,
+        warn: context.warn,
+      })
     ) {
       continue;
     }
-    await ops.exec(cliUninstallOp(agent, pluginId), {
+    await ops.exec(cliUninstallOp(agent, pluginId, hostScope), {
       adapter: "gateway",
       host: agent,
       owner: pluginId,
@@ -1817,32 +1822,6 @@ function partitionLockedLanes(entry: import("./lockfile.ts").PluginLockEntry): {
     }
   }
   return { cliNative, treeNative, explode };
-}
-
-/**
- * Whether the other gateway scope still records this plugin as CLI-native.
- *
- * Host CLIs are user-scoped; uninstalling while a sibling lock still owns the
- * plugin would strand that scope. Injected `readLock` helpers that ignore the
- * scope argument (and return the current lock) are treated as having no sibling.
- */
-async function siblingLockHasCliNative(
-  pluginId: string,
-  agent: string,
-  scope: "global" | "project",
-  readLock: typeof readInstallState,
-  lockEnvironment?: Parameters<typeof readInstallState>[1],
-): Promise<boolean> {
-  const siblingScope = scope === "global" ? "project" : "global";
-  const sibling = await readLock(siblingScope, lockEnvironment);
-  if (sibling.scope !== siblingScope) {
-    return false;
-  }
-  const entry = sibling.plugins[pluginId];
-  if (!entry) {
-    return false;
-  }
-  return partitionLockedLanes(entry).cliNative.includes(agent);
 }
 
 /**

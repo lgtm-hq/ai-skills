@@ -36,7 +36,11 @@ export const WORLD_PLUGIN = "zeta-alpha";
 /** Hosts the multi-adapter install delivers to, one per lane. */
 export const WORLD_AGENTS = ["claude-code", "codex", "cursor"];
 
-/** Per-host delivery for the multi-adapter install (no probing). */
+/**
+ * Per-host delivery for the multi-adapter install (no probing). The world
+ * installs at project scope, where Cursor has no native route (#584): its
+ * native capability still falls back to repo-materialize there.
+ */
 export const WORLD_CAPABILITIES: Record<string, "native" | "explode"> = {
   "claude-code": "native",
   codex: "explode",

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -206,6 +206,42 @@ export function parseReceipt(text: string, path: string, scope?: Scope): Receipt
     throw new Error(`Invalid install receipt: ${path}`);
   }
   return value;
+}
+
+/**
+ * Every project scope this machine has committed a receipt for, read from
+ * `<state>/projects/<key>/receipt.json`. Unreadable receipts are listed by
+ * path rather than skipped, so a caller can fail closed.
+ *
+ * @throws {Error} When the projects directory exists but cannot be listed.
+ */
+export async function readProjectReceipts(
+  environment: StateEnvironment = {},
+): Promise<{ receipts: Receipt[]; unreadable: string[] }> {
+  const projects = join(stateRoot(environment), "projects");
+  let keys: string[];
+  try {
+    keys = await readdir(projects);
+  } catch (error) {
+    if (isCode(error, "ENOENT", "ENOTDIR")) {
+      return { receipts: [], unreadable: [] };
+    }
+    throw error;
+  }
+  const receipts: Receipt[] = [];
+  const unreadable: string[] = [];
+  for (const key of keys.sort()) {
+    const path = join(projects, key, "receipt.json");
+    try {
+      const receipt = await readReceiptFile(path, "project");
+      if (receipt) {
+        receipts.push(receipt);
+      }
+    } catch {
+      unreadable.push(path);
+    }
+  }
+  return { receipts, unreadable };
 }
 
 /**

@@ -200,7 +200,7 @@ describe("rollback", () => {
       ).rejects.toThrow("still in effect after rollback");
       // The plugin this transaction installed is uninstalled; nothing else is.
       expect(calls.filter((call) => call.includes("uninstall"))).toEqual([
-        ["claude", "plugin", "uninstall", `${WORLD_PLUGIN}@ai-skills`],
+        ["claude", "plugin", "uninstall", `${WORLD_PLUGIN}@ai-skills`, "--scope", "project"],
       ]);
       expect(await hostPlugins(world)).toEqual([]);
       expect(await deliveredTree(world)).toEqual({});

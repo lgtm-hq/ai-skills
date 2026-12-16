@@ -50,7 +50,7 @@ describe("native Cursor projector", () => {
       await mkdir(join(sourceRoot, "skills/test"), { recursive: true });
       await writeFile(join(sourceRoot, "skills/lint/SKILL.md"), "# lint\n");
       await writeFile(join(sourceRoot, "skills/test/SKILL.md"), "# test\n");
-      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "project" as const });
+      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "global" as const });
       const pluginDir = await installCursorPlugin({
         description: "Lint and test.",
         destRoot,
@@ -126,7 +126,7 @@ describe("native Cursor projector", () => {
       const sourceRoot = join(root, "src");
       await mkdir(join(sourceRoot, "skills/lint"), { recursive: true });
       await writeFile(join(sourceRoot, "skills/lint/SKILL.md"), "# lint\n");
-      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "project" as const });
+      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "global" as const });
       const pluginDir = join(destRoot, "review");
       await mkdir(pluginDir, { recursive: true });
       await writeFile(join(pluginDir, "USER-DATA.txt"), "keep\n");
@@ -152,7 +152,7 @@ describe("native Cursor projector", () => {
       const sourceRoot = join(root, "src");
       await mkdir(join(sourceRoot, "skills/lint"), { recursive: true });
       await writeFile(join(sourceRoot, "skills/lint/SKILL.md"), "# lint\n");
-      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "project" as const });
+      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "global" as const });
       const pluginDir = join(destRoot, "review");
       await mkdir(join(pluginDir, "skills"), { recursive: true });
       await installCursorPlugin({
@@ -175,7 +175,7 @@ describe("native Cursor projector", () => {
       const sourceRoot = join(root, "src");
       await mkdir(join(sourceRoot, "skills/lint"), { recursive: true });
       await writeFile(join(sourceRoot, "skills/lint/SKILL.md"), "# lint\n");
-      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "project" as const });
+      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "global" as const });
       const pluginDir = join(destRoot, "review");
       await mkdir(pluginDir, { recursive: true });
       await writeFile(join(pluginDir, "USER-DATA.txt"), "keep\n");
@@ -205,7 +205,7 @@ describe("native Cursor projector", () => {
       const sourceRoot = join(root, "src");
       await mkdir(join(sourceRoot, "skills/lint"), { recursive: true });
       await writeFile(join(sourceRoot, "skills/lint/SKILL.md"), "# lint\n");
-      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "project" as const });
+      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "global" as const });
       const pluginDir = join(destRoot, "review");
       await mkdir(pluginDir, { recursive: true });
       await writeFile(join(pluginDir, "USER-DATA.txt"), "keep\n");
@@ -237,7 +237,7 @@ describe("native Cursor projector", () => {
       const sourceRoot = join(root, "src");
       await mkdir(join(sourceRoot, "skills/lint"), { recursive: true });
       await writeFile(join(sourceRoot, "skills/lint/SKILL.md"), "# lint\n");
-      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "project" as const });
+      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "global" as const });
       const pluginDir = join(destRoot, "review");
       await mkdir(pluginDir, { recursive: true });
       await writeFile(join(pluginDir, "USER-DATA.txt"), "keep\n");
@@ -287,7 +287,7 @@ describe("native Cursor projector", () => {
   test("does not restore a leftover backup when this run did not swap", async () => {
     const root = await mkdtemp(join(tmpdir(), "ai-skills-cursor-restore-stale-bak-"));
     try {
-      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "project" as const });
+      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "global" as const });
       const pluginDir = join(destRoot, "review");
       await mkdir(pluginDir, { recursive: true });
       await writeFile(join(pluginDir, "USER-DATA.txt"), "fresh\n");
@@ -313,7 +313,7 @@ describe("native Cursor projector", () => {
   test("leaves an existing Cursor tree and leftover backup when neither created nor swapped", async () => {
     const root = await mkdtemp(join(tmpdir(), "ai-skills-cursor-restore-owned-noswap-"));
     try {
-      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "project" as const });
+      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "global" as const });
       const pluginDir = join(destRoot, "review");
       await mkdir(pluginDir, { recursive: true });
       await writeFile(join(pluginDir, "USER-DATA.txt"), "fresh\n");
@@ -338,7 +338,7 @@ describe("native Cursor projector", () => {
       const sourceRoot = join(root, "src");
       await mkdir(join(sourceRoot, "skills/lint"), { recursive: true });
       await writeFile(join(sourceRoot, "skills/lint/SKILL.md"), "# lint\n");
-      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "project" as const });
+      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "global" as const });
       const pluginDir = join(destRoot, "review");
       await mkdir(join(pluginDir, "skills/lint"), { recursive: true });
       await writeFile(join(pluginDir, "skills/lint/SKILL.md"), "# old\n");
@@ -365,7 +365,7 @@ describe("native Cursor projector", () => {
       const sourceRoot = join(root, "src");
       await mkdir(join(sourceRoot, "skills/lint"), { recursive: true });
       await writeFile(join(sourceRoot, "skills/lint/SKILL.md"), "# lint\n");
-      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "project" as const });
+      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "global" as const });
       const pluginDir = join(destRoot, "review");
       await mkdir(join(pluginDir, "skills/lint"), { recursive: true });
       await mkdir(join(pluginDir, "skills/test"), { recursive: true });
@@ -397,7 +397,7 @@ describe("native Cursor projector", () => {
       const sourceRoot = join(root, "src");
       await mkdir(join(sourceRoot, "skills/lint"), { recursive: true });
       await writeFile(join(sourceRoot, "skills/lint/SKILL.md"), "# lint\n");
-      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "project" as const });
+      const destRoot = cursorPluginsRoot({ cwd: root, home: root, scope: "global" as const });
       const pluginDir = join(destRoot, "review");
       await mkdir(join(pluginDir, "skills/lint"), { recursive: true });
       await writeFile(join(pluginDir, "skills/lint/SKILL.md"), "# old\n");
@@ -497,19 +497,33 @@ describe("native CLI projector", () => {
     try {
       expect(CLI_BY_AGENT["claude-code"]).toBe("claude");
       expect(calls).toEqual([
-        ["claude", "plugin", "marketplace", "add", join(home, ".ai-skills/native/claude-code")],
-        ["claude", "plugin", "install", "review@ai-skills"],
+        [
+          "claude",
+          "plugin",
+          "marketplace",
+          "add",
+          join(home, ".ai-skills/native/claude-code"),
+          "--scope",
+          "user",
+        ],
+        ["claude", "plugin", "install", "review@ai-skills", "--scope", "user"],
       ]);
-      // A plugin this run created is compensated on rollback.
+      // A plugin this run created is compensated on rollback, at the same scope.
       await transaction.rollback();
-      expect(calls.at(-1)).toEqual(["claude", "plugin", "uninstall", "review@ai-skills"]);
+      expect(calls.at(-1)).toEqual([
+        "claude",
+        "plugin",
+        "uninstall",
+        "review@ai-skills",
+        "--scope",
+        "user",
+      ]);
     } finally {
       await rm(home, { force: true, recursive: true });
     }
   });
 
-  // The tag-strip deviation itself is asserted through the Copilot support
-  // report in adapters-plan.test.ts ("source-tag-stripped").
+  // Copilot takes no scope flag and never sees a ref-stripped remote source.
   test("adds Copilot's local marketplace", async () => {
     const calls: string[][] = [];
     const { home } = await installThroughPort("copilot", okExec(calls));
@@ -574,6 +588,7 @@ describe("native CLI projector", () => {
   test("treats uninstall of an already-missing plugin as success", async () => {
     await uninstallCliPlugin({
       agent: "copilot",
+      hostScope: "user",
       exec: async () => ({ status: 1, stderr: "plugin not installed", stdout: "" }),
       pluginId: "review",
     });
@@ -583,6 +598,7 @@ describe("native CLI projector", () => {
     await expect(
       uninstallCliPlugin({
         agent: "copilot",
+        hostScope: "user",
         exec: async () => ({ status: 1, stderr: "token not found", stdout: "" }),
         pluginId: "review",
       }),
@@ -593,6 +609,7 @@ describe("native CLI projector", () => {
     await expect(
       uninstallCliPlugin({
         agent: "copilot",
+        hostScope: "user",
         exec: async () => ({ status: 1, stderr: "marketplace does not exist", stdout: "" }),
         pluginId: "review",
       }),
@@ -603,6 +620,7 @@ describe("native CLI projector", () => {
     await expect(
       uninstallCliPlugin({
         agent: "copilot",
+        hostScope: "user",
         exec: async () => ({ status: 1, stderr: "plugin marketplace does not exist", stdout: "" }),
         pluginId: "review",
       }),
@@ -613,6 +631,7 @@ describe("native CLI projector", () => {
     await expect(
       uninstallCliPlugin({
         agent: "copilot",
+        hostScope: "user",
         exec: async () => ({ status: 1, stderr: "plugin still exists", stdout: "" }),
         pluginId: "review",
       }),
@@ -623,6 +642,7 @@ describe("native CLI projector", () => {
     const calls: string[][] = [];
     await uninstallCliPlugin({
       agent: "copilot",
+      hostScope: "user",
       exec: async (command, args) => {
         calls.push([command, ...args]);
         return { status: 0, stderr: "", stdout: "" };

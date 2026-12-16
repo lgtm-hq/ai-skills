@@ -21,8 +21,11 @@ import {
   hostPluginsRoot,
   isKnownHost,
   nativeRoute,
+  nativeScopeRejection,
+  recordedHostScope,
   treeHostIds,
 } from "./adapters/hosts.ts";
+import { otherScopeHoldsCliRegistration } from "./adapters/shared/cli-registrations.ts";
 import { removeCursorPlugin } from "./adapters/cursor/drop.ts";
 import { spawnExec, uninstallCliPlugin } from "./adapters/shared/native-cli.ts";
 import { removeExplodedFiles } from "./adapters/shared/skill-explode.ts";
@@ -322,7 +325,11 @@ export async function runDoctor(
         [
           "host",
           agent,
-          `capability=${modeFromProjector(capability.capability, deliveryScope)}`,
+          // Native capability counts only at a scope the host evidence supports.
+          `capability=${modeFromProjector(
+            nativeScopeRejection(agent, deliveryScope) ? PROJECTOR_EXPLODE : capability.capability,
+            deliveryScope,
+          )}`,
           `source=${capability.source}`,
           `version=${capability.version}`,
           ...markerFields,
@@ -443,6 +450,14 @@ async function hostVersion(
   }
 }
 
+/**
+ * Whether the host's user plugins directory exists.
+ *
+ * Only the user directory is a signal: the #563 IDE probe found that Cursor
+ * loads nothing from `<project>/.cursor/plugins/local`, so its existence
+ * proves no capability (#584). Project-scope support comes from the host's
+ * evidence-backed scope table, never from a directory.
+ */
 async function pluginsLocalExists(
   agent: string,
   environment: Parameters<typeof probeHost>[1] = {},
@@ -450,9 +465,6 @@ async function pluginsLocalExists(
   const home = environment.home ?? homedir();
   const cwd = environment.cwd ?? process.cwd();
   const candidates = [hostPluginsRoot(agent, { cwd, home, scope: "global" })!];
-  if (environment.scope === "project") {
-    candidates.push(hostPluginsRoot(agent, { cwd, home, scope: "project" })!);
-  }
   const access =
     environment.access ??
     (async (path) => {
@@ -857,15 +869,24 @@ export async function removeLockedAgentProjection(
     return;
   }
   const scope = dependencies.scope ?? "global";
-  const readLock = dependencies.readLock ?? readInstallState;
+  const warn = dependencies.warn ?? ((message) => console.warn(message));
+  // The record's own host scope (legacy records: user) picks the registration.
+  const hostScope = recordedHostScope(install);
   if (
-    await siblingLockHasCliNative(pluginId, agent, scope, readLock, dependencies.lockEnvironment)
+    await otherScopeHoldsCliRegistration({
+      agent,
+      hostScope,
+      lockEnvironment: dependencies.lockEnvironment,
+      pluginId,
+      readLock: dependencies.readLock,
+      scope,
+      warn,
+    })
   ) {
-    const warn = dependencies.warn ?? ((message) => console.warn(message));
-    warn(`skipping ${agent} CLI uninstall; sibling scope still owns ${pluginId}`);
+    warn(`skipping ${agent} CLI uninstall; another scope still owns ${pluginId}`);
     return;
   }
-  await uninstallCliPlugin({ agent, exec: dependencies.exec, pluginId });
+  await uninstallCliPlugin({ agent, exec: dependencies.exec, hostScope, pluginId });
 }
 
 async function forceRemoveExplodeSkillDirs(
@@ -876,31 +897,6 @@ async function forceRemoveExplodeSkillDirs(
   for (const name of skillNamesFromFiles(install.files)) {
     await remove(join(install.root, name), { force: true, recursive: true });
   }
-}
-
-/**
- * Whether the other gateway scope still records this plugin as CLI-native.
- *
- * Host CLIs are user-scoped; uninstalling while a sibling lock still owns the
- * plugin would strand that scope.
- */
-async function siblingLockHasCliNative(
-  pluginId: string,
-  agent: string,
-  scope: "global" | "project",
-  readLock: typeof readInstallState,
-  lockEnvironment?: import("./lockfile.ts").LockEnvironment,
-): Promise<boolean> {
-  const siblingScope = scope === "global" ? "project" : "global";
-  const sibling = await readLock(siblingScope, lockEnvironment);
-  if (sibling.scope !== siblingScope) {
-    return false;
-  }
-  const siblingEntry = sibling.plugins[pluginId];
-  if (!siblingEntry?.agents?.[agent]) {
-    return false;
-  }
-  return agentProjector(siblingEntry, agent) === PROJECTOR_NATIVE;
 }
 
 async function defaultMigrateConfirm(message: string): Promise<boolean> {

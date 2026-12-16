@@ -1,4 +1,4 @@
-import { nativeRoute } from "../adapters/hosts.ts";
+import { assertNativeScope, nativeRoute, nativeScopeRejection } from "../adapters/hosts.ts";
 import { ADAPTERS } from "../adapters/index.ts";
 import type { Mode, PolicyMarkers, Scope } from "../adapters/types.ts";
 import { fileModeFor } from "../modes/plan.ts";
@@ -25,7 +25,10 @@ export function candidateModes(
   markers: PolicyMarkers,
 ): Mode[] {
   const candidates: Mode[] = [fileModeFor(scope)];
-  if (capability === "native" && nativeRoute(host)) candidates.unshift("native-plugin");
+  // Native is a candidate only at a scope the host evidence supports (#584).
+  if (capability === "native" && nativeRoute(host) && !nativeScopeRejection(host, scope)) {
+    candidates.unshift("native-plugin");
+  }
   return candidates.filter(
     (mode) => (policy.modes.get(host)?.includes(mode) ?? true) && !markers.removes.includes(mode),
   );
@@ -39,6 +42,10 @@ export function requireMode(
   markers: PolicyMarkers,
   requested?: Mode,
 ): Mode {
+  if (requested === "native-plugin") {
+    // Names the host, the scope and the alternative before any policy verdict.
+    assertNativeScope(host, scope);
+  }
   const candidates = candidateModes(policy, host, scope, capability, markers);
   const mode = requested ?? candidates[0];
   if (mode && candidates.includes(mode)) return mode;

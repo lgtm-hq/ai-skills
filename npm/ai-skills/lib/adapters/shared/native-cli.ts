@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 
-import { HOST_DEFINITIONS } from "../hosts.ts";
-import type { HostExecOp } from "../types.ts";
+import { HOST_DEFINITIONS, nativeRoute } from "../hosts.ts";
+import type { HostExecOp, Scope } from "../types.ts";
 
 /**
  * Host CLI binary for native plugin install/uninstall, read from host definitions.
@@ -41,32 +41,50 @@ export function spawnExec(command: string, args: string[]): Promise<ExecResult> 
 }
 
 /**
- * Uninstall one plugin through a host CLI.
+ * `--scope <scope>` for a host CLI that takes it, else nothing (the host
+ * registers user-wide and its adapter refuses other scopes).
+ */
+export function cliScopeArgs(agent: string, hostScope: Scope): string[] {
+  const route = nativeRoute(agent);
+  return route?.kind === "cli" && route.scopeFlag ? ["--scope", hostScope] : [];
+}
+
+/**
+ * Uninstall one plugin through a host CLI, at the host scope its install
+ * record registered (legacy records: `user`).
  */
 export async function uninstallCliPlugin(args: {
   agent: string;
   pluginId: string;
+  hostScope: Scope;
   marketplace?: string;
   exec?: (command: string, cliArgs: string[]) => Promise<ExecResult>;
 }): Promise<void> {
   const cli = cliForAgent(args.agent);
   const exec = args.exec ?? spawnExec;
   const marketplace = args.marketplace ?? FIRST_PARTY_MARKETPLACE;
-  const removed = await exec(cli, ["plugin", "uninstall", `${args.pluginId}@${marketplace}`]);
+  const removed = await exec(cli, [
+    "plugin",
+    "uninstall",
+    `${args.pluginId}@${marketplace}`,
+    ...cliScopeArgs(args.agent, args.hostScope),
+  ]);
   if (removed.status !== 0 && !isAlreadyAbsent(removed)) {
     throw new Error(`${cli} plugin uninstall failed: ${detail(removed)}`);
   }
 }
 
 /**
- * Host step that unregisters a first-party plugin; compensated by reinstalling it.
+ * Host step that unregisters a first-party plugin at its recorded host
+ * scope; compensated by reinstalling it at that same scope.
  */
-export function cliUninstallOp(agent: string, pluginId: string): HostExecOp {
+export function cliUninstallOp(agent: string, pluginId: string, hostScope: Scope): HostExecOp {
   const cli = cliForAgent(agent);
   const plugin = `${pluginId}@${FIRST_PARTY_MARKETPLACE}`;
+  const scope = cliScopeArgs(agent, hostScope);
   return {
-    argv: [cli, "plugin", "uninstall", plugin],
-    compensate: [cli, "plugin", "install", plugin],
+    argv: [cli, "plugin", "uninstall", plugin, ...scope],
+    compensate: [cli, "plugin", "install", plugin, ...scope],
     kind: "host-exec",
     step: "plugin-uninstall",
     tolerateAlreadyAbsent: true,
@@ -102,13 +120,6 @@ export function isAlreadyAbsent(result: ExecResult): boolean {
 
 export function detail(result: ExecResult): string {
   return (result.stderr || result.stdout || `exit ${result.status}`).trim();
-}
-
-/**
- * Drop a trailing git tag: the recorded Copilot deviation (#584).
- */
-export function stripGitTag(source: string): string {
-  return source.replace(/@[^/]+$/, "");
 }
 
 export interface ExecResult {
