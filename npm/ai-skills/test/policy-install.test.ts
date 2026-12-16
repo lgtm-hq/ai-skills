@@ -277,7 +277,12 @@ test("network permission only narrows and denies remote acquisition before trans
     { path: "profile", document: { network: "any" as const } },
     { path: "repo", document: { network: "artifact-only" as const } },
   ];
-  for (const entries of [sources, [...sources].reverse()]) {
+  for (const entries of [
+    sources,
+    [...sources].reverse(),
+    [sources[0]!, sources[1]!],
+    [sources[2]!, sources[0]!],
+  ]) {
     const policy = mergePolicy(entries);
     expect(policy.network).toBe("none");
     expect(() => requireTransport(policy, "npm")).toThrow("network none");

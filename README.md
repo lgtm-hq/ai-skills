@@ -41,8 +41,11 @@ pinned launcher before running `sk update --global` to move to a new release.
 For npm, private mirrors, git and standalone offline installation, see
 [installing a pinned distribution](docs/artifacts.md#installing-a-pinned-distribution).
 
-The bundled launcher cannot migrate older gateway receipts or manage project
-files and native host registrations. Keep the older gateway for those installs.
+For global gateway installs, `sk update --global` or `sk install --global`
+imports hash-checked skill ownership from the user receipt or v2 lock.
+Use `sk remove --global -a cursor --bundle git-pr` to remove one projection
+and `sk rollback --global` to undo the last change. Keep the older gateway for
+native registration, project delivery, adoption and repair.
 The host commands below refer to the source repository. Loading the generated
 marketplace in each host still requires verification.
 

@@ -29,7 +29,16 @@ export async function readProfilePolicy(path: string): Promise<PolicyDocument | 
   if (!value) throw new Error(`${path}: expected a profile mapping`);
   for (const key of Object.keys(value)) {
     if (
-      !["apiVersion", "artifacts", "exclude", "deny", "modes", "policy", "receipts"].includes(key)
+      ![
+        "apiVersion",
+        "artifacts",
+        "exclude",
+        "deny",
+        "modes",
+        "policy",
+        "receipts",
+        "gatewayImports",
+      ].includes(key)
     ) {
       throw new Error(`${path}: unknown profile key ${key}`);
     }

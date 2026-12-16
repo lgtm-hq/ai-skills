@@ -3,13 +3,24 @@
 import base64
 import hashlib
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ai_skills_engine.atomic_write import atomic_write
 from ai_skills_engine.install.errors import InstallError
-from ai_skills_engine.install.payload import checked_path, skills
+from ai_skills_engine.install.gateway import (
+    DIRECTORIES,
+    Gateway,
+    Links,
+    check_store,
+    ownership,
+    pending_imports,
+    unlinked,
+)
+from ai_skills_engine.install.legacy import select_packages
+from ai_skills_engine.install.payload import skills
 from ai_skills_engine.install.plan import Plan, Request
 from ai_skills_engine.install.policy import Policy
 from ai_skills_engine.install.profile import (
@@ -20,12 +31,6 @@ from ai_skills_engine.install.profile import (
 )
 from ai_skills_engine.install.strict_json import load_object
 
-DIRECTORIES = {
-    "cursor": ".cursor/skills",
-    "claude-code": ".claude/skills",
-    "codex": ".codex/skills",
-    "copilot": ".copilot/skills",
-}
 type Changes = dict[str, tuple[bytes | None, bytes | None]]
 
 
@@ -33,15 +38,9 @@ def _path(profile: Path, name: str) -> Path:
     """Confine journal entries to host directories and the profile."""
     if name == "@profile":
         return profile
-    checked_path(name)
     if not any(name.startswith(prefix + "/") for prefix in DIRECTORIES.values()):
         raise InstallError(f"invalid managed path: {name}")
-    current = Path.home()
-    for part in name.split("/"):
-        current /= part
-        if current.is_symlink() or current.is_junction():
-            raise InstallError(f"refusing linked destination: {current}")
-    return current
+    return unlinked(Path.home(), name)
 
 
 def _read(path: Path) -> bytes | None:
@@ -65,11 +64,51 @@ def _write(path: Path, data: bytes | None) -> None:
         atomic_write(path=path, data=data)
 
 
+def _link_restore(
+    records: dict[str, Any], *, partial: bool
+) -> tuple[dict[Path, Path], set[Path]]:
+    """Allow only directories and files created in place of detached skill links."""
+    links = records.pop("@links", {})
+    if not isinstance(links, dict):
+        raise InstallError("invalid gateway links in rollback journal")
+    restore = {}
+    directories = set()
+    for name, hashes in links.items():
+        dest, store = check_store(name, hashes)
+        children = [key for key in records if key.startswith(name + "/")]
+        if partial and dest.is_symlink() and os.readlink(dest) == str(store):
+            # Interrupted before unlink or after this link was already restored.
+            for key in children:
+                del records[key]
+            continue
+        if dest.is_symlink() or dest.is_junction():
+            raise InstallError(f"rollback refused: changed gateway link {dest}")
+        expected = {unlinked(Path.home(), key) for key in children}
+        for path in expected:
+            for parent in path.parents:
+                directories.add(parent)
+                if parent == dest:
+                    break
+        if dest.exists():
+            if not dest.is_dir() or dest not in directories:
+                raise InstallError(f"rollback refused: unexpected destination {dest}")
+            for item in dest.rglob("*"):
+                if (
+                    item.is_symlink()
+                    or item.is_junction()
+                    or (item not in (directories if item.is_dir() else expected))
+                ):
+                    raise InstallError(f"rollback refused: unowned path {item}")
+        restore[dest] = store
+    return restore, directories
+
+
 def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
     """Preflight every postimage before restoring any preimage."""
     records = load_object(journal.read_bytes(), source=str(journal))
     if "@profile" not in records:
         raise InstallError("rollback journal is missing its profile")
+    links, directories = _link_restore(records, partial=partial)
     restore = {}
     for name, record in records.items():
         if (
@@ -92,8 +131,19 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
         restore[path] = before
     if not partial:
         journal = journal.rename(profile.with_suffix(".pending"))
+    restore_profile = profile in restore
+    previous = restore.pop(profile, None)
     for path, data in restore.items():
         _write(path, data)
+    for directory in sorted(
+        directories, key=lambda item: len(item.parts), reverse=True
+    ):
+        if directory.exists():
+            directory.rmdir()
+    for destination, store in links.items():
+        destination.symlink_to(store, target_is_directory=True)
+    if restore_profile:
+        _write(profile, previous)
     journal.unlink()
 
 
@@ -111,7 +161,9 @@ def rollback(profile: Path) -> None:
             _restore(profile, profile.with_suffix(".rollback"), partial=False)
 
 
-def _commit(path: Path, profile: Profile, changes: Changes) -> None:
+def _commit(
+    path: Path, profile: Profile, changes: Changes, links: Links | None = None
+) -> None:
     """Publish the new profile last, preserving preimages across crashes."""
     pending = path.with_suffix(".pending")
     if pending.exists():
@@ -129,8 +181,14 @@ def _commit(path: Path, profile: Profile, changes: Changes) -> None:
         return
     if "@profile" not in records:
         raise InstallError("destination changes need a new receipt")
-    atomic_write(path=pending, data=json.dumps(records).encode(), mode=0o600)
+    journal = {**records, "@links": links} if links else records
+    atomic_write(path=pending, data=json.dumps(journal).encode(), mode=0o600)
     try:
+        for name, hashes in (links or {}).items():
+            dest, store = check_store(name, hashes)
+            if not dest.is_symlink() or os.readlink(dest) != str(store):
+                raise InstallError(f"gateway link changed during install: {dest}")
+            dest.unlink()
         for name in records:
             target = _path(path, name)
             before, after = changes[name]
@@ -149,16 +207,32 @@ def _project(
     profile: Profile,
     policy: Policy,
     source: str,
+    gateway: Gateway,
     *,
     default: bool,
-) -> tuple[Profile, Changes]:
+) -> tuple[Profile, Changes, Links]:
     """Build the complete operation set without mutating destinations."""
     receipts = dict(result.profile.receipts)
     modes = dict(profile.modes)
     changes: Changes = {}
-    claimed: set[str] = set()
+    selected = {package.id for package in result.packages}
+    claimed = {
+        name
+        for key, record in profile.receipts.items()
+        if key not in selected
+        for name in record.get("paths", {})
+    }
+    imported = set(profile.gateway_imports)
+    links: Links = {}
     for package in result.packages:
         old = profile.receipts.get(package.id, {})
+        local_links: Links = {}
+        if package.id in gateway.plugins:
+            old = {**old, **ownership(gateway, package.id, local_links)}
+            if links.keys() & local_links.keys():
+                raise InstallError("conflicting gateway skill ownership")
+            links.update(local_links)
+            imported.add(package.id)
         hosts = sorted(set(request.agents) | set(old.get("hosts", [])))
         if not hosts or not set(hosts) <= DIRECTORIES.keys():
             raise InstallError("select a supported agent with -a")
@@ -174,11 +248,16 @@ def _project(
         ):
             for host in hosts:
                 relative = DIRECTORIES[host] + "/" + name
-                target = _path(request.profile_path, relative)
                 if relative in claimed:
-                    raise InstallError(f"destination collision: {target}")
+                    raise InstallError(f"destination collision: {relative}")
                 claimed.add(relative)
-                before = _read(target)
+                skill = DIRECTORIES[host] + "/" + name.split("/", 1)[0]
+                target = Path.home() / relative
+                before = (
+                    None
+                    if skill in local_links
+                    else _read(_path(request.profile_path, relative))
+                )
                 if relative not in owned and before is not None:
                     raise InstallError(
                         f"unowned destination: move {target} aside before installing"
@@ -188,6 +267,9 @@ def _project(
                 files[relative] = _hash(data)
                 changes[relative] = before, data
         for relative in owned.keys() - files.keys():
+            if relative in claimed:
+                raise InstallError(f"destination collision: {relative}")
+            claimed.add(relative)
             before = _read(_path(request.profile_path, relative))
             if _hash(before) != owned[relative]:
                 raise InstallError(f"edited destination: {relative}")
@@ -207,7 +289,15 @@ def _project(
                 json.dumps(policy.sources, sort_keys=True).encode()
             ),
         }
-    return replace(result.profile, receipts=receipts, modes=modes), changes
+    for name, hashes in links.items():
+        check_store(name, hashes)
+    following = replace(
+        result.profile,
+        receipts=receipts,
+        modes=modes,
+        gateway_imports=frozenset(imported),
+    )
+    return following, changes, links
 
 
 def deliver(
@@ -216,6 +306,7 @@ def deliver(
     profile: Profile,
     policy: Policy,
     source: str,
+    gateway: Gateway,
     *,
     default: bool,
     dry_run: bool,
@@ -228,6 +319,7 @@ def deliver(
         profile: Original profile used during planning.
         policy: Effective restrictions.
         source: Canonical transport locator.
+        gateway: Global legacy records eligible for migration.
         default: Follow the installed launcher version on update.
         dry_run: Suppress all writes.
 
@@ -241,12 +333,82 @@ def deliver(
         raise InstallError(
             "managed artifact delivery requires --scope user --mode user-explode"
         )
-    following, changes = _project(
-        request, result, profile, policy, source, default=default
+    following, changes, links = _project(
+        request, result, profile, policy, source, gateway, default=default
     )
     if not dry_run:
         with profile_lock(request.profile_path):
             if profile != load_profile(request.profile_path):
                 raise InstallError("profile changed during install, retry")
-            _commit(request.profile_path, following, changes)
+            if gateway != pending_imports(profile):
+                raise InstallError("gateway ownership changed during install, retry")
+            _commit(request.profile_path, following, changes, links)
     return replace(result, profile=following, changed=following != profile)
+
+
+def remove(
+    path: Path,
+    *,
+    hosts: set[str],
+    bundles: list[str],
+    vendor: str | None,
+    dry_run: bool,
+) -> list[tuple[str, str]]:
+    """Remove only selected, unchanged projections in one reversible generation.
+
+    Args:
+        path: Managed profile.
+        hosts: Selected agents, empty for every host of a selected bundle.
+        bundles: Qualified or short package names.
+        vendor: Optional publisher selector.
+        dry_run: Validate without writes.
+
+    Returns:
+        Removed package and host pairs.
+    """
+    profile = load_profile(path)
+    receipts = dict(profile.receipts)
+    artifacts = dict(profile.artifacts)
+    changes: Changes = {}
+    removed: list[tuple[str, str]] = []
+    packages = select_packages(
+        packages=[key for key, item in receipts.items() if "transport" in item],
+        skills=bundles,
+        bundle=None,
+        vendor=vendor,
+    )
+    for key in packages:
+        record = receipts[key]
+        selected = set(record["hosts"])
+        if hosts:
+            selected &= hosts
+        if not selected:
+            continue
+        removed.extend((key, host) for host in sorted(selected))
+        remaining = sorted(set(record["hosts"]) - selected)
+        retained = {}
+        for name, expected in record["paths"].items():
+            if not any(name.startswith(DIRECTORIES[host] + "/") for host in selected):
+                retained[name] = expected
+                continue
+            before = _read(_path(path, name))
+            if _hash(before) != expected:
+                raise InstallError(f"edited or missing destination: {name}")
+            changes[name] = before, None
+        if remaining:
+            receipts[key] = {**record, "hosts": remaining, "paths": retained}
+        else:
+            del receipts[key], artifacts[key]
+    if not removed:
+        raise InstallError("no matching managed user installation")
+    for record in receipts.values():
+        if changes.keys() & record.get("paths", {}).keys():
+            raise InstallError("conflicting managed ownership, reconcile receipts")
+    if not dry_run:
+        with profile_lock(path):
+            if profile != load_profile(path):
+                raise InstallError("profile changed during remove, retry")
+            _commit(
+                path, replace(profile, receipts=receipts, artifacts=artifacts), changes
+            )
+    return removed

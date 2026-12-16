@@ -336,3 +336,18 @@ test("the final re-exporter signs an upstream package under its own origin", asy
     else expect(result.status).toBe(0);
   }
 }, 30000);
+
+test("the launcher removes a managed Cursor bundle and restores it on rollback", async () => {
+  const home = join(engine.root, "remove-home");
+  await mkdir(home);
+  const env = { ...engine.env, HOME: home, USERPROFILE: home };
+  const sk = (...args: string[]) =>
+    invoke([process.execPath, join(PACKAGE_ROOT, "bin/skill.ts"), ...args], env);
+  const file = join(home, ".cursor/skills/peer/SKILL.md");
+  expect(sk("install", "--global", "--artifacts", GOLDEN, "-a", "cursor", "-y").status).toBe(0);
+  const before = readFileSync(file, "utf8");
+  expect(sk("remove", "--global", "-a", "cursor", "--bundle", "tools", "-y").status).toBe(0);
+  expect(existsSync(file)).toBe(false);
+  expect(sk("rollback", "--global").status).toBe(0);
+  expect(readFileSync(file, "utf8")).toBe(before);
+}, 30000);

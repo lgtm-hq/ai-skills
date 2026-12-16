@@ -125,8 +125,6 @@ def _request(command: Command, args: argparse.Namespace) -> Request:
     artifacts = args.artifacts or (
         Path(os.environ[ARTIFACTS_ENV]) if os.environ.get(ARTIFACTS_ENV) else None
     )
-    if os.environ.get("_AI_SKILLS_SOURCE") and not args.artifacts:
-        artifacts = None
     if args.source and args.artifacts:
         raise InstallError("choose --from or --artifacts")
     args.managed = bool(args.source or artifacts is None or scope == "user")
@@ -289,3 +287,48 @@ def update_main(argv: list[str] | None = None) -> int:
         Exit status.
     """
     return run(Command.UPDATE, argv)
+
+
+def remove_main(argv: list[str] | None = None) -> int:
+    """Remove selected managed user projections without resolving a catalog.
+
+    Args:
+        argv: Command arguments.
+
+    Returns:
+        Zero on success, one on refusal.
+    """
+    from ai_skills_engine.install.delivery import remove
+    from ai_skills_engine.install.gateway import DIRECTORIES
+
+    parser = argparse.ArgumentParser(prog="sk remove")
+    parser.add_argument("--profile", type=Path)
+    parser.add_argument("-g", "--global", dest="user", action="store_true")
+    parser.add_argument("--scope", choices=["user"])
+    parser.add_argument(
+        "-a", "--agent", action="append", choices=sorted(DIRECTORIES), default=[]
+    )
+    parser.add_argument("--bundle", "--skill", action="append", default=[])
+    parser.add_argument("--vendor")
+    parser.add_argument("-y", "--yes", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        if not (args.user or args.scope):
+            raise InstallError("managed remove requires --global or --scope user")
+        if not (args.agent or args.bundle or args.vendor):
+            raise InstallError("select --agent, --bundle or --vendor to remove")
+        path = args.profile or default_path(env=os.environ, home=Path.home())
+        removed = remove(
+            path,
+            hosts=set(args.agent),
+            bundles=args.bundle,
+            vendor=args.vendor,
+            dry_run=args.dry_run,
+        )
+        for key, host in removed:
+            print(f"{'would remove' if args.dry_run else 'removed'}\t{key}\t{host}")
+    except (OSError, ValueError) as error:
+        print(f"remove: {safe_diagnostic(str(error))}", file=sys.stderr)
+        return 1
+    return 0

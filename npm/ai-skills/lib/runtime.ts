@@ -72,9 +72,6 @@ export function resolvePackagedRuntime({
 
 /** Forward the process contract without interpreting Python command semantics. */
 export async function runPackagedRuntime(runtime: PackagedRuntime, argv: string[]): Promise<void> {
-  // The engine selects packages and pins. Supply only the local crypto helper,
-  // never an environment verdict or a command discovered through PATH.
-  const extension = import.meta.url.endsWith(".ts") ? "ts" : "js";
   const isolated = runtime.catalog ? ["-I", "-B"] : [];
   const child = spawn(runtime.interpreter, [...isolated, runtime.entryPoint, ...argv], {
     stdio: "inherit",
@@ -90,10 +87,13 @@ export async function runPackagedRuntime(runtime: PackagedRuntime, argv: string[
       PYTHONDONTWRITEBYTECODE: "1",
       BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
       NODE_DISABLE_COMPILE_CACHE: "1",
-      _AI_SKILLS_JS_RUNTIME: process.execPath,
-      _AI_SKILLS_VERIFIER: fileURLToPath(
-        new URL(`./verify-artifact.${extension}`, import.meta.url),
-      ),
+      // Only checkout tests need the TS helper. Releases ship a native companion.
+      ...(!runtime.catalog && import.meta.url.endsWith(".ts")
+        ? {
+            _AI_SKILLS_JS_RUNTIME: process.execPath,
+            _AI_SKILLS_VERIFIER: fileURLToPath(new URL("./verify-artifact.ts", import.meta.url)),
+          }
+        : {}),
     },
   });
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;

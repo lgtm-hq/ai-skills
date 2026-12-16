@@ -914,8 +914,9 @@ Configure the GitHub `npm` environment and npm trusted publishing for the
 launcher, `@lgtm-hq/ai-skills-artifacts` and every
 `@lgtm-hq/ai-skills-<platform>` package. Authorize the calling
 `release-artifact.yml` workflow for reusable publication and use
-`publish-npm.yml` for manual dispatch. Run a dry dispatch first with
-`release_tag` and `dry_run: true`. The existing live publication step retains
+`publish-npm.yml` with `release_tag` for manual verification only. Retry live
+publication by rerunning the failed npm job in the original release workflow
+after its compatibility matrix passes. Live publication retains
 `--provenance`. For a private registry set `NPM_REGISTRY` to its HTTPS URL
 and `NPM_REGISTRY_ENDPOINT` to its Harden Runner endpoint
 (e.g. `registry.example.org:443`). The registry must support the trusted

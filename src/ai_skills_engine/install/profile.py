@@ -38,7 +38,16 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 PROFILE_HOSTS = frozenset({"claude-code", "codex", "copilot", "cursor"})
 MODES = frozenset(get_args(Mode.__value__))
 _KEYS = frozenset(
-    {"apiVersion", "artifacts", "exclude", "deny", "modes", "policy", "receipts"}
+    {
+        "apiVersion",
+        "artifacts",
+        "exclude",
+        "deny",
+        "modes",
+        "policy",
+        "receipts",
+        "gatewayImports",
+    }
 )
 
 
@@ -47,6 +56,7 @@ class Profile:
     """Typed consumer profile.
 
     Attributes:
+        gateway_imports: Bundles already migrated, including subsequent removals.
         receipts: Digest-bound attestation state, committed atomically with pins.
         artifacts: Pinned digest per qualified package ID.
         exclude: Persisted capability and package excludes.
@@ -61,6 +71,7 @@ class Profile:
     modes: Mapping[str, Mode] = field(default_factory=dict)
     policy: Document | None = None
     receipts: Mapping[str, dict[str, Any]] = field(default_factory=dict)
+    gateway_imports: frozenset[str] = frozenset()
 
 
 def default_path(*, env: Mapping[str, str], home: Path) -> Path:
@@ -275,7 +286,13 @@ def parse_profile(text: str, *, source: str) -> Profile:
         raise InstallError(f"{source}: apiVersion must be {PROFILE_API_VERSION}")
     try:
         artifacts = _artifacts(_present(document, "artifacts", {}))
+        imported = document.get("gatewayImports", [])
+        if not isinstance(imported, list) or not all(
+            isinstance(key, str) and PACKAGE_ID.fullmatch(key) for key in imported
+        ):
+            raise InstallError("invalid gatewayImports")
         return Profile(
+            gateway_imports=frozenset(imported),
             artifacts=artifacts,
             receipts=_receipts(document.get("receipts", {}), artifacts),
             exclude=_excludes(_present(document, "exclude", [])),
@@ -330,6 +347,8 @@ def dump_profile(profile: Profile) -> bytes:
         "deny": [{"origin": origin} for origin in sorted(set(profile.deny))],
         "modes": dict(sorted(profile.modes.items())),
     }
+    if profile.gateway_imports:
+        document["gatewayImports"] = sorted(profile.gateway_imports)
     if profile.receipts:
         document["receipts"] = dict(sorted(profile.receipts.items()))
     if profile.policy is not None:

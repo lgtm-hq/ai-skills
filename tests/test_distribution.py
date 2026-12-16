@@ -349,3 +349,274 @@ def test_targeted_update_preserves_other_sources(consumer: Path, golden: Path) -
     write_profile(path, combined)
     assert_that(cli.main(["update", "--global", "--bundle", "tools"])).is_zero()
     assert_that(load_profile(path)).is_equal_to(combined)
+
+
+def test_explicit_artifacts_env_wins_over_launcher(
+    golden: Path, consumer: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An explicit local directory supersedes the packaged default catalog."""
+    monkeypatch.setenv("_AI_SKILLS_SOURCE", f"npm:{transport.ARTIFACTS}@1.2.3")
+    monkeypatch.setenv("_AI_SKILLS_CATALOG", str(consumer / "missing"))
+    monkeypatch.setenv("AI_SKILLS_ARTIFACTS", str(golden))
+    monkeypatch.setattr(transport, "_fetch", Mock(side_effect=AssertionError))
+    assert_that(cli.main(["install", "--global", "-a", "cursor", "-y"])).is_zero()
+    record = load_profile(profile_path(consumer)).receipts["fixture/tools"]
+    assert_that(record).contains_entry(
+        {"transport": "file"}, {"ref": str(golden)}, {"defaultSource": False}
+    )
+
+
+@pytest.mark.parametrize("variable", ["npm_config_registry", "NPM_CONFIG_REGISTRY"])
+def test_registry_environment_overrides_file_defaults(
+    consumer: Path, monkeypatch: pytest.MonkeyPatch, variable: str
+) -> None:
+    """Environment beats file defaults while a scope-specific route stays scoped."""
+    monkeypatch.delenv("npm_config_registry", raising=False)
+    monkeypatch.delenv("NPM_CONFIG_REGISTRY", raising=False)
+    monkeypatch.setenv(variable, "https://env.example/")
+    monkeypatch.setenv("NPM_CONFIG_USERCONFIG", str(consumer / ".npmrc"))
+    (consumer / ".npmrc").write_text("registry=https://user.example/\n")
+    Path(".npmrc").write_text(
+        "registry=https://project.example/\n@org:registry=https://scoped.example/\n"
+    )
+    assert_that(transport._registry("@other")).is_equal_to("https://env.example")
+    assert_that(transport._registry("@org")).is_equal_to("https://scoped.example")
+
+
+def test_remove_selected_host_and_last_bundle(consumer: Path, golden: Path) -> None:
+    """Narrow ownership on partial removal and restore the final pin on rollback."""
+    install = ["install", "--global", "--artifacts", str(golden), "-y"]
+    assert_that(cli.main([*install, "-a", "cursor", "-a", "codex"])).is_zero()
+    path = profile_path(consumer)
+    cursor = consumer / ".cursor/skills/peer/SKILL.md"
+    codex = consumer / ".codex/skills/peer/SKILL.md"
+    extra = cursor.with_name("local.md")
+    extra.write_text("unowned")
+    remove = ["remove", "--global", "--bundle", "tools", "-a", "cursor"]
+    before = path.read_bytes()
+    assert_that(cli.main([*remove, "--dry-run"])).is_zero()
+    assert_that(path.read_bytes()).is_equal_to(before)
+    assert_that(cursor.is_file()).is_true()
+    assert_that(cli.main(remove)).is_zero()
+    assert_that(cursor.exists()).is_false()
+    assert_that(extra.read_text()).is_equal_to("unowned")
+    record = load_profile(path).receipts["fixture/tools"]
+    assert_that(record["hosts"]).is_equal_to(["codex"])
+    assert_that(all(key.startswith(".codex/") for key in record["paths"])).is_true()
+    assert_that(cli.main(["update", "--global"])).is_zero()
+    assert_that(cursor.exists()).is_false()
+    previous = path.read_bytes()
+    assert_that(cli.main(["remove", "--global", "-a", "codex"])).is_zero()
+    assert_that(load_profile(path).artifacts).is_empty()
+    assert_that(load_profile(path).receipts).is_empty()
+    assert_that(codex.exists()).is_false()
+    codex.write_text("new file")
+    assert_that(cli.main(["rollback"])).is_equal_to(1)
+    assert_that(codex.read_text()).is_equal_to("new file")
+    codex.unlink()
+    assert_that(cli.main(["rollback"])).is_zero()
+    assert_that(path.read_bytes()).is_equal_to(previous)
+    assert_that(codex.is_file()).is_true()
+
+
+@pytest.mark.parametrize("damage", ["edited", "missing", "link"])
+def test_remove_preflights_every_file(
+    consumer: Path, golden: Path, damage: str
+) -> None:
+    """A changed destination must leave every host and the receipt untouched."""
+    install = ["install", "--global", "--artifacts", str(golden), "-y"]
+    assert_that(cli.main([*install, "-a", "cursor", "-a", "codex"])).is_zero()
+    path = profile_path(consumer)
+    before = path.read_bytes()
+    cursor = consumer / ".cursor/skills/peer/SKILL.md"
+    codex = consumer / ".codex/skills/peer/SKILL.md"
+    cursor.unlink()
+    if damage == "edited":
+        cursor.write_text("edited")
+    if damage == "link":
+        cursor.symlink_to(codex)
+    assert_that(cli.main(["remove", "--global", "--bundle", "tools"])).is_equal_to(1)
+    assert_that(codex.is_file()).is_true()
+    assert_that(path.read_bytes()).is_equal_to(before)
+    assert_that(path.with_suffix(".pending").exists()).is_false()
+
+
+def _gateway(home: Path, *, receipt: bool, linked: bool) -> Path:
+    """Stage v0.33.0 global explode ownership with its original raw digests."""
+    root = home / ".cursor/skills"
+    skill = root / "peer"
+    store = home / ".agents/skills/peer"
+    if linked:
+        store.mkdir(parents=True)
+        root.mkdir(parents=True)
+        skill.symlink_to(store, target_is_directory=True)
+    else:
+        skill.mkdir(parents=True)
+    file = skill / "SKILL.md"
+    file.write_bytes(b"old gateway bytes")
+    digest = hashlib.sha256(file.read_bytes()).hexdigest()
+    paths = {
+        str((store if linked else skill) / file.name): {
+            "owner": "tools",
+            "hash": digest,
+            "previousHash": None,
+        }
+    }
+    if linked:
+        paths[str(skill)] = {
+            "owner": "tools",
+            "previousHash": None,
+            "hash": hashlib.sha256(f"symlink:{store}".encode()).hexdigest(),
+        }
+    entry = {
+        "vendor": "fixture",
+        "repo": "fixture/artifacts",
+        "sha": "v0.33.0",
+        "version": "0.33.0",
+        "installedAt": "2026-07-10T17:00:00.000Z",
+        "projector": "explode",
+        "skills": ["peer"],
+        "agents": {
+            "cursor": {
+                "projector": "explode",
+                "root": str(root),
+                "files": {"peer/SKILL.md": digest},
+            }
+        },
+    }
+    record = {
+        "version": 1 if receipt else 2,
+        "scope": "global",
+        "gatewayVersion": "0.33.0",
+        "plugins": {"tools": entry},
+    }
+    path = home / ".ai-skills/lock.json"
+    path.parent.mkdir(parents=True)
+    if receipt:
+        path.write_text("stale lock must be ignored")
+        path = home / ".ai-skills/state/user/receipt.json"
+        path.parent.mkdir(parents=True)
+        record.update(root=str(home.resolve()), generation=1, txn="test", paths=paths)
+    path.write_text(json.dumps(record))
+    return path
+
+
+@pytest.mark.parametrize("command", ["install", "update"])
+@pytest.mark.parametrize("receipt", [True, False])
+@pytest.mark.parametrize("linked", [True, False])
+def test_gateway_upgrade_once(
+    consumer: Path,
+    release: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    receipt: bool,
+    linked: bool,
+) -> None:
+    """Upgrade verified gateway bytes via either zero-flag command and undo safely."""
+    legacy = _gateway(consumer, receipt=receipt, linked=linked)
+    original = legacy.read_bytes()
+    skill = consumer / ".cursor/skills/peer"
+    path = profile_path(consumer)
+    monkeypatch.setenv("_AI_SKILLS_SOURCE", f"npm:{transport.ARTIFACTS}@{VERSION}")
+    monkeypatch.setenv("_AI_SKILLS_CATALOG", str(release))
+    monkeypatch.setattr(transport, "_fetch", Mock(side_effect=AssertionError))
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    args = [command, "--global"]
+    assert_that(cli.main([*args, "--dry-run"])).is_zero()
+    assert_that(path.exists()).is_false()
+    assert_that(cli.main(args)).is_zero()
+    assert_that(skill.is_symlink()).is_false()
+    assert_that((skill / "SKILL.md").read_bytes()).is_not_equal_to(b"old gateway bytes")
+    record = load_profile(path).receipts["fixture/tools"]
+    assert_that(record).contains_entry(
+        {"transport": "npm"},
+        {"version": VERSION},
+        {"attestation": "verified"},
+        {"digest": GOLDEN_DIGEST},
+        {"hosts": ["cursor"]},
+    )
+    assert_that(cli.main(["rollback", "--global"])).is_zero()
+    assert_that(path.exists()).is_false()
+    assert_that(skill.is_symlink()).is_equal_to(linked)
+    assert_that((skill / "SKILL.md").read_bytes()).is_equal_to(b"old gateway bytes")
+    assert_that(cli.main(args)).is_zero()
+    assert_that(cli.main(["update", "--global"])).is_zero()
+    assert_that(cli.main(["remove", "--global", "-a", "cursor"])).is_zero()
+    assert_that(cli.main(["update", "--global"])).is_equal_to(1)
+    assert_that(cli.main(["install", "--global"])).is_zero()
+    assert_that(legacy.read_bytes()).is_equal_to(original)
+    if linked:
+        store = consumer / ".agents/skills/peer/SKILL.md"
+        assert_that(store.read_bytes()).is_equal_to(b"old gateway bytes")
+
+
+@pytest.mark.parametrize(
+    "damage", ["edited", "owner", "root", "native", "unsafe", "retarget"]
+)
+def test_gateway_import_refuses_untrusted_ownership(
+    consumer: Path,
+    golden: Path,
+    damage: str,
+) -> None:
+    """An authoritative but unsafe receipt never falls through to the stale lock."""
+    legacy = _gateway(consumer, receipt=True, linked=damage == "retarget")
+    file = consumer / ".cursor/skills/peer/SKILL.md"
+    record = json.loads(legacy.read_bytes())
+    agent = record["plugins"]["tools"]["agents"]["cursor"]
+    if damage == "edited":
+        file.write_text("edited")
+    elif damage == "owner":
+        record["paths"][str(file)]["owner"] = "other"
+    elif damage == "native":
+        agent["projector"] = "native"
+    elif damage == "root":
+        agent["root"] = str(consumer)
+    elif damage == "unsafe":
+        agent["files"] = {"../peer/SKILL.md": "0" * 64}
+    else:
+        file.parent.unlink()
+        file.parent.symlink_to(consumer / ".agents/skills", target_is_directory=True)
+    legacy.write_text(json.dumps(record))
+    assert_that(
+        cli.main(["update", "--global", "--artifacts", str(golden)])
+    ).is_equal_to(1)
+    assert_that(profile_path(consumer).exists()).is_false()
+    assert_that(file.parent.is_symlink()).is_equal_to(damage == "retarget")
+
+
+def test_gateway_link_restored_after_failed_import(
+    consumer: Path, golden: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed commit must put back the original link before releasing the lock."""
+    from ai_skills_engine.atomic_write import atomic_write as write
+
+    _gateway(consumer, receipt=True, linked=True)
+    skill = consumer / ".cursor/skills/peer"
+    target = skill.readlink()
+
+    def fail_commit(*, path: Path, data: bytes, mode: int = 0o644) -> None:
+        """Fail after detaching the skill and projecting its replacement."""
+        if path == profile_path(consumer):
+            raise OSError("failed profile write")
+        write(path=path, data=data, mode=mode)
+
+    monkeypatch.setattr("ai_skills_engine.install.delivery.atomic_write", fail_commit)
+    assert_that(
+        cli.main(["update", "--global", "--artifacts", str(golden)])
+    ).is_equal_to(1)
+    assert_that(skill.readlink()).is_equal_to(target)
+    assert_that((skill / "SKILL.md").read_bytes()).is_equal_to(b"old gateway bytes")
+    assert_that(profile_path(consumer).with_suffix(".pending").exists()).is_false()
+
+
+def test_gateway_link_rollback_protects_new_files(consumer: Path, golden: Path) -> None:
+    """Rollback cannot obscure a new user file by replacing its parent with a link."""
+    _gateway(consumer, receipt=True, linked=True)
+    skill = consumer / ".cursor/skills/peer"
+    assert_that(cli.main(["update", "--global", "--artifacts", str(golden)])).is_zero()
+    (skill / "new.md").write_text("keep")
+    assert_that(cli.main(["rollback"])).is_equal_to(1)
+    assert_that(skill.is_symlink()).is_false()
+    assert_that((skill / "new.md").read_text()).is_equal_to("keep")
+    assert_that((skill / "SKILL.md").exists()).is_true()
+    assert_that(profile_path(consumer).with_suffix(".rollback").exists()).is_true()

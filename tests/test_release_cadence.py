@@ -110,3 +110,18 @@ def test_publishers_wait_for_verified_release(
     assert_that(job["uses"]).is_equal_to(f"./.github/workflows/publish-{consumer}.yml")
     triggers = release_workflows[f"publish-{consumer}"]["on"]
     assert_that(triggers).contains_key("workflow_call").does_not_contain_key("release")
+
+
+def test_manual_npm_dispatch_only_verifies(release_workflows: dict[str, Any]) -> None:
+    """Only the compatibility-gated release caller may enable live publication."""
+    workflow = release_workflows["publish-npm"]
+    assert_that(workflow["on"]["workflow_dispatch"]["inputs"]).does_not_contain_key(
+        "dry_run"
+    )
+    assert_that(workflow["jobs"]["publish"]["env"]["LIVE"]).is_equal_to(
+        "${{ github.event_name == 'release' && !inputs.dry_run && '1' || '0' }}"
+    )
+    job = release_workflows["release-artifact"]["jobs"]["npm"]
+    assert_that(job["with"]["release_tag"]).is_equal_to(
+        "${{ github.event.release.tag_name }}"
+    )

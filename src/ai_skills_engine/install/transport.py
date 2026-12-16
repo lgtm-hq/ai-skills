@@ -24,9 +24,7 @@ ARTIFACTS = "@lgtm-hq/ai-skills-artifacts"
 
 def _registry(scope: str) -> str:
     """Read registry locations only. Never forward credentials to redirects."""
-    default = os.environ.get("npm_config_registry") or os.environ.get(
-        "NPM_CONFIG_REGISTRY"
-    )
+    default = None
     scoped = None
     home = Path.home()
     for path in (home / ".bunfig.toml", Path("bunfig.toml")):
@@ -51,7 +49,12 @@ def _registry(scope: str) -> str:
                     scoped = value.strip()
                 elif key.strip() == "registry":
                     default = value.strip()
-    result = str(scoped or default or "https://registry.npmjs.org").rstrip("/")
+    override = os.environ.get("npm_config_registry") or os.environ.get(
+        "NPM_CONFIG_REGISTRY"
+    )
+    result = str(scoped or override or default or "https://registry.npmjs.org").rstrip(
+        "/"
+    )
     url = urlsplit(result)
     if (
         not url.hostname

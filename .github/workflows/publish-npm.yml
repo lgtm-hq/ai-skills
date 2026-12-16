@@ -16,14 +16,9 @@ name: Publish npm package
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing release tag to publish, for example v1.2.3
+        description: Existing release tag to verify, for example v1.2.3
         required: true
         type: string
-      dry_run:
-        description: Verify the npm tarball without publishing it
-        default: true
-        required: true
-        type: boolean
       dist_tag:
         description: npm dist-tag to publish under
         default: latest
@@ -46,7 +41,7 @@ jobs:
       id-token: write
     env:
       TAG: ${{ inputs.release_tag }}
-      LIVE: ${{ !inputs.dry_run && '1' || '0' }}
+      LIVE: ${{ github.event_name == 'release' && !inputs.dry_run && '1' || '0' }}
       NPM_DIST_TAG: ${{ inputs.dist_tag }}
       NPM_REGISTRY: ${{ vars.NPM_REGISTRY || 'https://registry.npmjs.org' }}
 

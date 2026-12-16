@@ -21,7 +21,7 @@ def main() -> int:
     )
     parser.add_argument("--version", action="version", version=version("ai-skills"))
     parser.add_argument(
-        "command", choices=["install", "update", "list", "doctor", "rollback"]
+        "command", choices=["install", "update", "list", "remove", "doctor", "rollback"]
     )
     if len(sys.argv) < 2:
         parser.print_help()
@@ -30,6 +30,8 @@ def main() -> int:
     rest = sys.argv[2:]
     if args.command in ("doctor", "rollback"):
         return maintenance(rest, doctor=args.command == "doctor")
+    if args.command == "remove":
+        return cli.remove_main(rest)
     if args.command == "list":
         return cli.run(Command.INSTALL, rest, listing=True)
     return cli.run(Command(args.command), rest)

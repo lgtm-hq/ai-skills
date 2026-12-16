@@ -10,8 +10,9 @@ from pathlib import Path
 
 from ai_skills_engine.install import attestation
 from ai_skills_engine.install.artifact_index import parse_index
-from ai_skills_engine.install.delivery import DIRECTORIES, deliver, rollback
+from ai_skills_engine.install.delivery import deliver, rollback
 from ai_skills_engine.install.errors import InstallError
+from ai_skills_engine.install.gateway import DIRECTORIES, Gateway, pending_imports
 from ai_skills_engine.install.plan import Command, Plan, Request, plan
 from ai_skills_engine.install.policy import Policy, load_policy
 from ai_skills_engine.install.profile import Profile, default_path, load_profile
@@ -25,7 +26,7 @@ def _source(
     packaged = os.environ.get("_AI_SKILLS_SOURCE")
     default = not explicit
     if request.command is Command.UPDATE:
-        selected = set(profile.artifacts)
+        selected = profile.artifacts.keys() | request.legacy_ids
         if request.skills or request.vendor:
             from ai_skills_engine.install.legacy import select_packages
 
@@ -37,10 +38,19 @@ def _source(
                     bundle=None,
                 )
             )
-        records = [profile.receipts.get(key, {}) for key in selected]
-        if not records or any("transport" not in record for record in records):
+        importing = selected & request.legacy_ids
+        records = [profile.receipts.get(key, {}) for key in selected - importing]
+        if not selected or any("transport" not in record for record in records):
             raise InstallError("update requires managed receipts, run install first")
-        if not explicit:
+        if importing and request.frozen:
+            raise InstallError("gateway imports need verified pins, omit --frozen")
+        if (
+            not explicit
+            and importing
+            and any(not item["defaultSource"] for item in records)
+        ):
+            raise InstallError("multiple sources: update one --bundle at a time")
+        if not explicit and records:
             sources = {
                 (record["transport"] + ":" + record["ref"], record["defaultSource"])
                 for record in records
@@ -57,11 +67,9 @@ def _source(
     return source, default
 
 
-def _versions(profile: Profile, version: str) -> str:
+def _versions(versions: dict[str, str | None], version: str) -> str:
     """Summarize installed and target catalog versions for the picker."""
-    installed = sorted(
-        {item["version"] for item in profile.receipts.values() if "version" in item}
-    )
+    installed = sorted({item for item in versions.values() if item})
     return f"installed={','.join(installed) or 'none'} target={version}"
 
 
@@ -119,6 +127,8 @@ def managed(
         profile=profile.policy,
         env=os.environ,
     )
+    gateway = pending_imports(profile) if request.scope == "user" else Gateway()
+    request = replace(request, legacy_ids=frozenset(gateway.plugins))
     source, default = _source(request, profile, args.source)
     with resolve(source, policy) as (directory, version):
         path = directory / "index.json"
@@ -146,9 +156,13 @@ def managed(
         args.installed = {
             key: record.get("version") for key, record in profile.receipts.items()
         }
+        for key, plugin in gateway.plugins.items():
+            previous = plugin.get("version")
+            if isinstance(previous, str) and previous.isprintable():
+                args.installed[key] = previous
         args.target = version
         if not args.json:
-            print(_versions(profile, version))
+            print(_versions(args.installed, version))
         ids = [record["id"] for record in index["packages"]]
         if listing:
             if args.json:
@@ -159,9 +173,7 @@ def managed(
                             "packages": [
                                 {
                                     "id": key,
-                                    "installed": profile.receipts.get(key, {}).get(
-                                        "version"
-                                    ),
+                                    "installed": args.installed.get(key),
                                 }
                                 for key in ids
                             ],
@@ -170,7 +182,7 @@ def managed(
                 )
                 return None
             for key in ids:
-                installed = profile.receipts.get(key, {}).get("version", "none")
+                installed = args.installed.get(key) or "none"
                 print(f"{key}\tinstalled={installed}\ttarget={version}")
             return None
         request = _selection(replace(request, artifacts=directory), ids, args.yes)
@@ -183,6 +195,7 @@ def managed(
             profile,
             policy,
             source,
+            gateway,
             default=default,
             dry_run=args.dry_run or args.frozen,
         )

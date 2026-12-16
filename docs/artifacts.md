@@ -288,11 +288,24 @@ records host, mode, scope, policy fingerprint and owned file hashes. Local
 edits stop replacement. Rollback restores the previous generation or recovers
 an interrupted transaction. Profile-only pins cannot authorize managed updates.
 
-Managed delivery currently supports `user-explode` for Cursor, Claude Code,
-Codex and Copilot. Project materialization, host CLI registration and legacy
-gateway receipt migration are unavailable in this launcher. A request for an
-unsupported mode fails. Native marketplace consumers use the generated git
-repository separately.
+Managed delivery supports `user-explode` for Cursor, Claude Code, Codex and
+Copilot. On upgrade, `sk update --global` or `sk install --global` imports the
+selected packages from `~/.ai-skills/state/user/receipt.json` (or the user
+receipt under `AI_SKILLS_STATE_DIR`). Only when that receipt is absent does
+the engine read the v2 `~/.ai-skills/lock.json`. It checks host roots and file
+hashes, then replaces owned links to `~/.agents/skills` with host-local copies.
+It leaves the shared store and gateway records intact. The profile records
+completed imports in `gatewayImports` so removal cannot revive a stale claim.
+If a hash differs, save local edits and restore the recorded bytes before
+retrying. Use the previous gateway for native registration, project delivery,
+adoption, repair and unsupported modes. Non-skill roles are unavailable.
+
+Use `sk remove --global -a cursor --bundle git-pr --dry-run` to preview a
+removal. Omit `--dry-run` to commit. Omitting the package selects all managed
+packages for that host. Omitting the host selects every host of the named
+package. Missing or edited files stop the entire operation. Rollback restores
+the prior files and profile, including original gateway links on import.
+Native marketplace consumers use the generated git repository separately.
 
 ```sh
 sk install --global -a codex --from npm:@lgtm-hq/ai-skills-artifacts@1.4.0 -y

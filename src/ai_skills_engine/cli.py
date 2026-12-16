@@ -80,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         "add": add_command.main,
         "list": lambda args: install_cli.run(Command.INSTALL, args, listing=True),
         "rollback": maintenance,
+        "remove": install_cli.remove_main,
         "doctor": lambda args: maintenance(args, doctor=True),
         "install": install_cli.install_main,
         "update": install_cli.update_main,

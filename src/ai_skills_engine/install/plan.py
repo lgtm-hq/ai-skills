@@ -42,6 +42,7 @@ class Request:
     """Everything a plan may read.
 
     Attributes:
+        legacy_ids: Legacy packages eligible for a first managed update.
         command: ``install`` or ``update``.
         artifacts: Artifact directory.
         profile_path: Consumer profile path.
@@ -69,6 +70,7 @@ class Request:
     agents: tuple[str, ...] = ()
     mode: str | None = None
     scope: str | None = None
+    legacy_ids: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -111,11 +113,12 @@ def _packages(request: Request, profile: Profile, catalog: Sequence[str]) -> lis
                 vendor=request.vendor,
             )
         )
-    if not profile.artifacts:
+    installed = profile.artifacts.keys() | request.legacy_ids
+    if not installed:
         raise InstallError("update: the profile records no artifacts; run install")
     selected = list(
         select_packages(
-            packages=sorted(profile.artifacts),
+            packages=sorted(installed),
             skills=request.skills,
             bundle=request.bundle,
             vendor=request.vendor,
@@ -267,6 +270,7 @@ def plan(request: Request, *, effective: Policy | None = None) -> Plan:
         exclude=tuple(sorted(set(profile.exclude) | set(request.excludes))),
         deny=tuple(sorted(set(profile.deny) | set(request.denies))),
         modes=dict(profile.modes),
+        gateway_imports=profile.gateway_imports,
         policy=profile.policy,
     )
     current = Profile(
@@ -275,6 +279,7 @@ def plan(request: Request, *, effective: Policy | None = None) -> Plan:
         exclude=tuple(sorted(set(profile.exclude))),
         deny=tuple(sorted(set(profile.deny))),
         modes=dict(profile.modes),
+        gateway_imports=profile.gateway_imports,
         policy=profile.policy,
     )
     return Plan(

@@ -164,7 +164,17 @@ async function scenario(
     assert.equal(receipt.attestation, "verified");
     assert.equal(receipt.version, version);
     assert.equal(receipt.transport, source?.transport ?? (client === "direct" ? "file" : "npm"));
-    assert((await readFile(join(home, ".cursor/skills/commit/SKILL.md"))).length);
+    const skill = join(home, ".cursor/skills/commit/SKILL.md");
+    const installed = await readFile(skill);
+    assert(installed.length);
+    await run(
+      [...command, "remove", "--global", "-a", "cursor", "--bundle", "git-pr", "-y"],
+      second,
+      isolated,
+    );
+    await assert.rejects(readFile(skill), { code: "ENOENT" });
+    await run([...command, "rollback", "--global"], first, isolated);
+    assert.deepEqual(await readFile(skill), installed);
     console.log(`${source?.transport ?? client} ${target} ${expected}`);
   } finally {
     await rm(home, { recursive: true, force: true });
