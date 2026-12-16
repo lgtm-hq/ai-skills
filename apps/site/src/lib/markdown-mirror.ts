@@ -1,6 +1,11 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { maskMarkdownCode, rewriteDestinations } from "./markdown-code";
+import {
+  formatMarkdownDestination,
+  maskMarkdownCode,
+  rewriteDestinations,
+  unescapeMarkdownDestination,
+} from "./markdown-code";
 import { resolveMirrorHref, type RepoLinkOptions } from "./rehype-repo-links";
 
 /**
@@ -34,9 +39,10 @@ export function rewriteMirrorLinks(
   options: Required<RepoLinkOptions>,
 ): string {
   const rewrite = (href: string): string => {
-    const bare = href.startsWith("<") && href.endsWith(">") ? href.slice(1, -1) : href;
-    const next = resolveMirrorHref(bare, sourceFile, options);
-    return next === null ? href : href === bare ? next : `<${next}>`;
+    const wasBracketed = href.startsWith("<") && href.endsWith(">");
+    const decoded = unescapeMarkdownDestination(href);
+    const next = resolveMirrorHref(decoded, sourceFile, options);
+    return next === null ? href : formatMarkdownDestination(next, wasBracketed);
   };
   const { masked, unmask } = maskMarkdownCode(markdown);
   const withReferences = masked.replace(

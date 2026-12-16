@@ -29,7 +29,11 @@ import { parse } from "yaml";
 import { projectVersion } from "../src/lib/catalog";
 import { z } from "astro/zod";
 import { catalogJsonSchema, catalogSchema } from "../src/lib/catalog-json";
-import { inlineDestinations, maskMarkdownCode } from "../src/lib/markdown-code";
+import {
+  inlineDestinations,
+  maskMarkdownCode,
+  unescapeMarkdownDestination,
+} from "../src/lib/markdown-code";
 import { rewriteMirrorLinks } from "../src/lib/markdown-mirror";
 import { markdownTitle } from "../src/lib/markdown-text";
 import { CHANNELS, resolveProvenance, type Provenance } from "../src/lib/provenance";
@@ -378,18 +382,48 @@ export function internalLinkProblems(
  * literal examples are never checked. Fragment-only links stay: they are
  * checked against the page.
  */
+function blankRanges(text: string, ranges: { start: number; end: number }[]): string {
+  if (ranges.length === 0) return text;
+  const sorted = [...ranges].sort((a, b) => a.start - b.start);
+  let out = "";
+  let cursor = 0;
+  for (const { start, end } of sorted) {
+    if (end <= cursor) continue;
+    const from = Math.max(start, cursor);
+    out += text.slice(cursor, from) + " ".repeat(end - from);
+    cursor = end;
+  }
+  return out + text.slice(cursor);
+}
+
 export function artifactHrefs(text: string): string[] {
   const prose = maskMarkdownCode(text).masked;
+  const parsedRanges: { start: number; end: number }[] = [];
+  const inline = inlineDestinations(prose);
+  for (const { start, end } of inline) {
+    parsedRanges.push({ start, end });
+  }
+  const referenceMatches = [
+    ...prose.matchAll(/^ {0,3}\[[^\]\n]+\]:[ \t]*(<[^>\n]*>|\S+)(?=\s|$)/gm),
+  ];
+  for (const match of referenceMatches) {
+    if (match.index !== undefined) {
+      parsedRanges.push({ start: match.index, end: match.index + match[0].length });
+    }
+  }
+  const htmlMatches = [...prose.matchAll(/\b(?:href|src)="([^"]+)"/g)];
+  for (const match of htmlMatches) {
+    if (match.index !== undefined) {
+      parsedRanges.push({ start: match.index, end: match.index + match[0].length });
+    }
+  }
+  const bareScanText = blankRanges(prose, parsedRanges);
   const hrefs = [
-    ...inlineDestinations(prose).map(({ raw }) =>
-      raw.startsWith("<") && raw.endsWith(">") ? raw.slice(1, -1) : raw,
-    ),
-    ...[...prose.matchAll(/^ {0,3}\[[^\]\n]+\]:[ \t]*<?(\S+?)>?(?:\s|$)/gm)].map(
-      (match) => match[1] ?? "",
-    ),
-    ...[...prose.matchAll(/\b(?:href|src)="([^"]+)"/g)].map((match) => match[1] ?? ""),
-    ...[...prose.matchAll(/https:\/\/lgtm-hq\.github\.io\/ai-skills\/[^\s)>"'`]*/g)].map((match) =>
-      match[0].replace(/[.,;:]+$/, ""),
+    ...inline.map(({ raw }) => unescapeMarkdownDestination(raw)),
+    ...referenceMatches.map((match) => unescapeMarkdownDestination(match[1] ?? "")),
+    ...htmlMatches.map((match) => match[1] ?? ""),
+    ...[...bareScanText.matchAll(/https:\/\/lgtm-hq\.github\.io\/ai-skills\/[^\s)>"'`]*/g)].map(
+      (match) => match[0].replace(/[.,;:]+$/, ""),
     ),
   ];
   return [...new Set(hrefs.filter((href) => href && href !== "#"))];

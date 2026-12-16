@@ -193,6 +193,41 @@ export function inlineDestinations(text: string): InlineDestination[] {
   return found;
 }
 
+const COMMONMARK_ESCAPE = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g;
+
+/**
+ * Decode a raw Markdown link destination for URL/path lookup: strip optional
+ * `<...>` delimiters and unescape CommonMark ASCII punctuation escapes.
+ */
+export function unescapeMarkdownDestination(raw: string): string {
+  const bare = raw.startsWith("<") && raw.endsWith(">") ? raw.slice(1, -1) : raw;
+  return bare.replace(COMMONMARK_ESCAPE, "$1");
+}
+
+function hasBalancedParens(value: string): boolean {
+  let depth = 0;
+  for (const char of value) {
+    if (char === "(") depth += 1;
+    else if (char === ")") {
+      if (depth === 0) return false;
+      depth -= 1;
+    }
+  }
+  return depth === 0;
+}
+
+/**
+ * Format a resolved destination back into valid Markdown syntax, preserving
+ * `<...>` when originally bracketed or when whitespace/unbalanced parens
+ * require delimiters or escaping.
+ */
+export function formatMarkdownDestination(href: string, wasBracketed: boolean): string {
+  if (wasBracketed) return `<${href}>`;
+  if (/\s/.test(href) && !/[<>]/.test(href)) return `<${href}>`;
+  if (!hasBalancedParens(href)) return href.replace(/[()]/g, "\\$&");
+  return href;
+}
+
 /** Replace every inline link destination with `rewrite(raw)`. */
 export function rewriteDestinations(text: string, rewrite: (raw: string) => string): string {
   let out = "";

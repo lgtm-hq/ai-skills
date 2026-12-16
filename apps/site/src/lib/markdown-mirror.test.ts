@@ -2,7 +2,11 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { artifactHrefs, resolveSiteLink } from "../../scripts/verify-agent-artifacts";
+import {
+  artifactHrefs,
+  artifactLinkProblems,
+  resolveSiteLink,
+} from "../../scripts/verify-agent-artifacts";
 import { closesFence, inlineDestinations, maskMarkdownCode, openingFence } from "./markdown-code";
 import { rewriteMirrorLinks, siteRepoRoot } from "./markdown-mirror";
 import { resolveRepoHref } from "./rehype-repo-links";
@@ -221,6 +225,44 @@ describe("fences and link destinations", () => {
     );
     expect(artifactHrefs("[g](/ai-skills/docs/guide(v2).md)")).toEqual([
       "/ai-skills/docs/guide(v2).md",
+    ]);
+  });
+
+  it("handles escaped parentheses and absolute parenthesized URLs in mirrors and artifactLinkProblems", () => {
+    const absUrl = "https://lgtm-hq.github.io/ai-skills/docs/guide(v2).md";
+    expect(artifactHrefs(`[absolute](${absUrl})`)).toEqual([absUrl]);
+    expect(
+      artifactHrefs(
+        `[absolute](${absUrl}) and https://lgtm-hq.github.io/ai-skills/docs/glossary.md.`,
+      ),
+    ).toEqual([absUrl, "https://lgtm-hq.github.io/ai-skills/docs/glossary.md"]);
+    expect(artifactHrefs("[escaped](/ai-skills/docs/guide\\(v2\\).md)")).toEqual([
+      "/ai-skills/docs/guide(v2).md",
+    ]);
+    expect(rewriteMirrorLinks("[escaped](guide\\(v2\\).md)", source, options)).toBe(
+      "[escaped](/ai-skills/docs/guide(v2).md)",
+    );
+    expect(rewriteMirrorLinks("[unbalanced](guide\\)v2.md)", source, options)).toBe(
+      "[unbalanced](/ai-skills/docs/guide\\)v2.md)",
+    );
+    const artifacts = new Map<string, string>([
+      [
+        "docs.md",
+        [
+          "[relative](/ai-skills/docs/guide(v2).md)",
+          "[escaped](/ai-skills/docs/guide\\(v2\\).md)",
+          `[absolute](${absUrl})`,
+          "Bare: https://lgtm-hq.github.io/ai-skills/docs/glossary.md",
+        ].join("\n"),
+      ],
+    ]);
+    const files = ["docs.md", "docs/guide(v2).md", "docs/glossary.md"];
+    expect(artifactLinkProblems(artifacts, [], files, "/ai-skills/")).toEqual([]);
+    const brokenBare = new Map<string, string>([
+      ["docs.md", "Bare: https://lgtm-hq.github.io/ai-skills/docs/missing.md"],
+    ]);
+    expect(artifactLinkProblems(brokenBare, [], files, "/ai-skills/")).toEqual([
+      "docs.md: https://lgtm-hq.github.io/ai-skills/docs/missing.md does not resolve to a built file",
     ]);
   });
 });
