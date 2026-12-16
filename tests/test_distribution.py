@@ -447,6 +447,55 @@ def test_managed_source_honors_request_bundle(consumer: Path) -> None:
     assert_that(default).is_false()
 
 
+def test_frozen_update_rejects_mixed_default_sources(
+    consumer: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Frozen updates reject mixed default releases instead of picking one."""
+    from ai_skills_engine.install.errors import InstallError
+    from ai_skills_engine.install.managed import _source
+    from ai_skills_engine.install.plan import Command, Request
+    from ai_skills_engine.install.profile import Profile
+
+    monkeypatch.setenv("_AI_SKILLS_SOURCE", f"npm:{transport.ARTIFACTS}@2.0.0")
+    profile = Profile(
+        artifacts={
+            "fixture/tools": "sha256:" + "a" * 64,
+            "fixture/other": "sha256:" + "b" * 64,
+        },
+        receipts={
+            "fixture/tools": {
+                "transport": "npm",
+                "ref": f"{transport.ARTIFACTS}@1.0.0",
+                "defaultSource": True,
+            },
+            "fixture/other": {
+                "transport": "npm",
+                "ref": f"{transport.ARTIFACTS}@1.1.0",
+                "defaultSource": True,
+            },
+        },
+    )
+    frozen = Request(
+        command=Command.UPDATE,
+        artifacts=consumer,
+        profile_path=profile_path(consumer),
+        repo_root=consumer,
+        frozen=True,
+    )
+    with pytest.raises(InstallError, match="multiple sources"):
+        _source(frozen, profile, explicit=None)
+    unfrozen = Request(
+        command=Command.UPDATE,
+        artifacts=consumer,
+        profile_path=profile_path(consumer),
+        repo_root=consumer,
+        frozen=False,
+    )
+    source, default = _source(unfrozen, profile, explicit=None)
+    assert_that(source).is_equal_to(f"npm:{transport.ARTIFACTS}@2.0.0")
+    assert_that(default).is_true()
+
+
 def test_remove_selected_host_and_last_bundle(consumer: Path, golden: Path) -> None:
     """Narrow ownership on partial removal and restore the final pin on rollback."""
     install = ["install", "--global", "--artifacts", str(golden), "-y"]

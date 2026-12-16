@@ -55,7 +55,9 @@ def _source(
                 (record["transport"] + ":" + record["ref"], record["defaultSource"])
                 for record in records
             }
-            if len(sources) != 1 and not all(item[1] for item in sources):
+            if len(sources) != 1 and (
+                request.frozen or not all(item[1] for item in sources)
+            ):
                 raise InstallError("multiple sources: update one --bundle at a time")
             recorded, default = sources.pop()
             explicit = packaged if default and not request.frozen else recorded
