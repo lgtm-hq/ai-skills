@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { maskMarkdownCode } from "./markdown-code";
+import { maskMarkdownCode, rewriteDestinations } from "./markdown-code";
 import { resolveMirrorHref, type RepoLinkOptions } from "./rehype-repo-links";
 
 /**
@@ -15,7 +15,6 @@ export function siteRepoRoot(cwd: string = process.cwd()): string {
   return root;
 }
 
-const INLINE_LINK = /\]\(\s*(<[^>\n]*>|[^\s)]+)((?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?\s*)\)/g;
 const REFERENCE = /^( {0,3}\[[^\]\n]+\]:[ \t]*)(<[^>\n]*>|\S+)/gm;
 const HTML_ATTRIBUTE = /\b(href|src)="([^"]+)"/g;
 
@@ -40,9 +39,13 @@ export function rewriteMirrorLinks(
     return next === null ? href : href === bare ? next : `<${next}>`;
   };
   const { masked, unmask } = maskMarkdownCode(markdown);
-  const rewritten = masked
-    .replace(REFERENCE, (_, label: string, target: string) => `${label}${rewrite(target)}`)
-    .replace(INLINE_LINK, (_, target: string, title: string) => `](${rewrite(target)}${title})`)
-    .replace(HTML_ATTRIBUTE, (_, name: string, value: string) => `${name}="${rewrite(value)}"`);
+  const withReferences = masked.replace(
+    REFERENCE,
+    (_, label: string, target: string) => `${label}${rewrite(target)}`,
+  );
+  const rewritten = rewriteDestinations(withReferences, rewrite).replace(
+    HTML_ATTRIBUTE,
+    (_, name: string, value: string) => `${name}="${rewrite(value)}"`,
+  );
   return unmask(rewritten);
 }

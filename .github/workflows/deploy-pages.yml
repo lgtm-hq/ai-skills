@@ -9,7 +9,13 @@ name: Deploy - GitHub Pages
 # group, scripts/ci/site/resolve-deploy-revision.sh picks the newest commit on
 # main whose quality run succeeded, and the run builds and publishes that.
 # Whichever run survives the queue publishes the newest checked site, and the
-# site never moves backwards.
+# resolver refuses anything older than the commit the live site was built
+# from, so the site never moves backwards.
+# Only eligible runs (successful quality runs for main, or a dispatch from
+# main) join the pages group. Failed, cancelled or off-main quality runs get a
+# group of their own, so they cannot replace a pending eligible deployment
+# before skipping. The eligibility test below matches the build job's if:
+# tests/test_site_deploy_revision.py keeps them equal.
 
 'on':
   workflow_run:
@@ -24,7 +30,14 @@ name: Deploy - GitHub Pages
 permissions: {}
 
 concurrency:
-  group: pages
+  group: >-
+    ${{ ((github.event_name == 'workflow_dispatch' &&
+    github.ref == 'refs/heads/main') ||
+    (github.event.workflow_run.conclusion == 'success' &&
+    github.event.workflow_run.event == 'push' &&
+    github.event.workflow_run.head_branch == 'main' &&
+    github.event.workflow_run.head_repository.full_name == github.repository))
+    && 'pages' || format('pages-ineligible-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -64,6 +77,7 @@ jobs:
             registry.npmjs.org:443
             bun.sh:443
             nodejs.org:443
+            lgtm-hq.github.io:443
       - name: Checkout repository
         # yamllint disable-line rule:line-length
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,6 +87,8 @@ jobs:
           # stamp reports channel: released on a release tag.
           fetch-depth: 0
           persist-credentials: false
+      # Reads the live site's catalog.json (lgtm-hq.github.io) for the deployed
+      # commit, the floor no deployment goes below.
       - name: Resolve the newest checked revision
         id: revision
         env:

@@ -5,7 +5,8 @@
  * - token budgets for llms.txt and the task packets (estimate: characters / 4);
  * - the provenance stamp on llms.txt, the packets and catalog.json, which must
  *   equal this build's version, commit and channel (no stale stamps);
- * - catalog.json against its schema, and its counts against bundles.yaml,
+ * - catalog.json against its schema and against the published
+ *   catalog.schema.json, and its counts against bundles.yaml,
  *   vendors.yaml and skills/*\/SKILL.md, plus the count sentence in llms.txt
  *   and the count on the skills page;
  * - 1:1 parity between Markdown-sourced HTML routes and their .md mirrors: each
@@ -26,8 +27,9 @@ import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { projectVersion } from "../src/lib/catalog";
-import { catalogSchema } from "../src/lib/catalog-json";
-import { maskMarkdownCode } from "../src/lib/markdown-code";
+import { z } from "astro/zod";
+import { catalogJsonSchema, catalogSchema } from "../src/lib/catalog-json";
+import { inlineDestinations, maskMarkdownCode } from "../src/lib/markdown-code";
 import { rewriteMirrorLinks } from "../src/lib/markdown-mirror";
 import { markdownTitle } from "../src/lib/markdown-text";
 import { CHANNELS, resolveProvenance, type Provenance } from "../src/lib/provenance";
@@ -379,7 +381,9 @@ export function internalLinkProblems(
 export function artifactHrefs(text: string): string[] {
   const prose = maskMarkdownCode(text).masked;
   const hrefs = [
-    ...[...prose.matchAll(/\]\(\s*<?([^\s)>]+)>?/g)].map((match) => match[1] ?? ""),
+    ...inlineDestinations(prose).map(({ raw }) =>
+      raw.startsWith("<") && raw.endsWith(">") ? raw.slice(1, -1) : raw,
+    ),
     ...[...prose.matchAll(/^ {0,3}\[[^\]\n]+\]:[ \t]*<?(\S+?)>?(?:\s|$)/gm)].map(
       (match) => match[1] ?? "",
     ),
@@ -415,6 +419,36 @@ export function artifactLinkProblems(
   return problems;
 }
 
+/**
+ * Check the published catalog.schema.json: it must parse, equal the schema
+ * generated from the source, and accept the published catalog.json, so the
+ * endpoint consumers validate against is the one the gate trusts.
+ */
+export function publishedSchemaProblems(schemaText: string, catalog: unknown): string[] {
+  let schema: Record<string, unknown>;
+  try {
+    schema = JSON.parse(schemaText) as Record<string, unknown>;
+  } catch {
+    return ["catalog.schema.json is not valid JSON"];
+  }
+  const problems: string[] = [];
+  if (JSON.stringify(schema) !== JSON.stringify(catalogJsonSchema())) {
+    problems.push("catalog.schema.json differs from the schema generated from the source");
+  }
+  let validator: z.ZodType;
+  try {
+    validator = z.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0]);
+  } catch (error: unknown) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return [...problems, `catalog.schema.json is not a usable JSON Schema: ${reason}`];
+  }
+  const result = validator.safeParse(catalog);
+  if (!result.success) {
+    problems.push(`catalog.json fails the published catalog.schema.json: ${result.error.message}`);
+  }
+  return problems;
+}
+
 const LEAKED_SYNTAX =
   /\b(class:list|set:html|client:(load|idle|visible)|Astro\.props)\b|\{\s*\w+\.map\(/;
 
@@ -445,6 +479,11 @@ export function verify(
   const catalogJson = JSON.parse(read("catalog.json")) as Record<string, string | number>;
   for (const problem of provenanceProblems(catalogJson, expected)) {
     problems.push(`catalog.json provenance: ${problem}`);
+  }
+  if (files.includes("catalog.schema.json")) {
+    problems.push(...publishedSchemaProblems(read("catalog.schema.json"), catalogJson));
+  } else {
+    problems.push("catalog.schema.json is missing");
   }
   const parsed = catalogSchema.safeParse(catalogJson);
   if (!parsed.success) {

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { artifactHrefs, resolveSiteLink } from "../../scripts/verify-agent-artifacts";
-import { maskMarkdownCode } from "./markdown-code";
+import { closesFence, inlineDestinations, maskMarkdownCode, openingFence } from "./markdown-code";
 import { rewriteMirrorLinks, siteRepoRoot } from "./markdown-mirror";
 import { resolveRepoHref } from "./rehype-repo-links";
 import { docIdFromPath, docRoute, isPublishedDoc, markdownRoute, skillRoute } from "./routes";
@@ -163,5 +163,64 @@ describe("code spans and the repository root", () => {
     expect(resolveRepoHref("../#readme", source, options)).toBe(
       "https://github.com/lgtm-hq/ai-skills#readme",
     );
+  });
+});
+
+describe("fences and link destinations", () => {
+  const source = join(repoRoot, "docs", "README.md");
+  const tildeExample = ["~~~md", "~~~text", "[x](glossary.md)", "~~~", "[x](glossary.md)"].join(
+    "\n",
+  );
+
+  it("closes a fence only with whitespace after it", () => {
+    expect(openingFence("~~~md")).toBe("~~~");
+    expect(closesFence("~~~text", "~~~")).toBe(false);
+    expect(closesFence("~~~  ", "~~~")).toBe(true);
+    expect(closesFence("````", "```")).toBe(true);
+    expect(closesFence("```", "~~~")).toBe(false);
+  });
+
+  it("does not treat a backtick info string with a backtick as a fence", () => {
+    expect(openingFence("```js")).toBe("```");
+    expect(openingFence("```x``` and [y](glossary.md)")).toBeUndefined();
+    expect(openingFence("~~~ `ok` for tildes")).toBe("~~~");
+  });
+
+  it("rewrites the real link after a tilde block whose content looks like a fence", () => {
+    expect(rewriteMirrorLinks(tildeExample, source, options).split("\n")).toEqual([
+      "~~~md",
+      "~~~text",
+      "[x](glossary.md)",
+      "~~~",
+      "[x](/ai-skills/docs/glossary.md)",
+    ]);
+    expect(artifactHrefs(tildeExample)).toEqual(["glossary.md"]);
+  });
+
+  it("keeps links after a line that starts with a triple-backtick inline span", () => {
+    const text = "```code``` then [y](glossary.md)\n\n[z](glossary.md)";
+    expect(rewriteMirrorLinks(text, source, options)).toBe(
+      "```code``` then [y](/ai-skills/docs/glossary.md)\n\n[z](/ai-skills/docs/glossary.md)",
+    );
+    expect(artifactHrefs(text)).toEqual(["glossary.md"]);
+  });
+
+  it("keeps balanced parentheses in link destinations", () => {
+    expect(inlineDestinations('[g](guide(v2).md) and [h](<a b.md> "T")').map((d) => d.raw)).toEqual(
+      ["guide(v2).md", "<a b.md>"],
+    );
+    expect(inlineDestinations("[g](open(.md")).toEqual([]);
+    expect(
+      rewriteMirrorLinks(
+        '[g](parity/probe-log(v2).md#x) and [t](glossary.md "T")',
+        source,
+        options,
+      ),
+    ).toBe(
+      '[g](/ai-skills/docs/parity/probe-log(v2).md#x) and [t](/ai-skills/docs/glossary.md "T")',
+    );
+    expect(artifactHrefs("[g](/ai-skills/docs/guide(v2).md)")).toEqual([
+      "/ai-skills/docs/guide(v2).md",
+    ]);
   });
 });

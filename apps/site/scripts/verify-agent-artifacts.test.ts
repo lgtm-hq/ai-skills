@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
+import { catalogJsonSchema } from "../src/lib/catalog-json";
 import type { Provenance } from "../src/lib/provenance";
 import {
   artifactHrefs,
@@ -14,6 +15,7 @@ import {
   mirrorSource,
   mirrorTitle,
   provenanceProblems,
+  publishedSchemaProblems,
   readStamp,
   resolveSiteLink,
   sourceCounts,
@@ -400,5 +402,44 @@ describe("literal examples and protocol-relative links", () => {
     ).toEqual([
       "docs/index.html: //lgtm-hq.github.io/ai-skills/missing/ does not resolve to a built file",
     ]);
+  });
+});
+
+describe("published catalog schema", () => {
+  const schema = JSON.stringify(catalogJsonSchema(), null, 2);
+  const catalog = {
+    schema_version: 1,
+    version: "0.34.0",
+    commit_sha: SHA,
+    channel: "main-unreleased",
+    source: { repository: "https://github.com/lgtm-hq/ai-skills", files: ["bundles.yaml"] },
+    counts: { bundles: 0, skills: 0, ungrouped_skills: 0, vendors: 0 },
+    bundles: [],
+    ungrouped: [],
+    skills: [],
+    vendors: [],
+  };
+
+  it("accepts a catalog that the published schema validates", () => {
+    expect(publishedSchemaProblems(schema, catalog)).toEqual([]);
+  });
+
+  it("rejects an unparsable or altered schema artifact", () => {
+    expect(publishedSchemaProblems("{not json", catalog)).toEqual([
+      "catalog.schema.json is not valid JSON",
+    ]);
+    const altered = JSON.parse(schema) as { properties: { channel: { enum: string[] } } };
+    altered.properties.channel.enum = ["released"];
+    const problems = publishedSchemaProblems(JSON.stringify(altered), catalog);
+    expect(problems[0]).toBe(
+      "catalog.schema.json differs from the schema generated from the source",
+    );
+    expect(problems[1]).toMatch(/^catalog.json fails the published catalog.schema.json/);
+  });
+
+  it("rejects a catalog the published schema does not accept", () => {
+    const problems = publishedSchemaProblems(schema, { ...catalog, channel: "beta" });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/^catalog.json fails the published catalog.schema.json/);
   });
 });

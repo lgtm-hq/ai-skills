@@ -7,8 +7,13 @@
 # revision. Every run, once it holds the group, publishes the newest commit on
 # main's first-parent history whose Quality - Documentation Site run
 # succeeded. Whichever run survives the queue therefore publishes the newest
-# checked site, and a deployment never moves the site backwards: every earlier
-# deployment published a checked commit that is the same or older.
+# checked site.
+#
+# Run results are not a stable record: rerunning a deployed commit's quality
+# run removes it from the successful set while it runs, and for good if the
+# rerun fails. So the resolver also reads the commit the live site was built
+# from (commit_sha in its catalog.json) and refuses any candidate that does
+# not descend from it. Rerunning deployed B can then never publish older A.
 #
 # Inputs (environment):
 #   REPOSITORY     owner/repo
@@ -17,6 +22,10 @@
 #   MAIN_SHA       optional tip of main, present locally (skips the fetch)
 #   MAX_COMMITS    how far back to look on main (default 200)
 #   CHECKOUT       check out the chosen revision, detached (default true)
+#   DEPLOYED_SHA   optional commit the live site was built from; empty means
+#                  nothing is deployed yet (skips reading the live catalog)
+#   SITE_CATALOG_URL  live catalog to read commit_sha from (default the
+#                  production catalog.json); 404 means nothing deployed yet
 #   GITHUB_OUTPUT  receives deploy=true|false and sha=<revision>
 # Run from a clone of the repository.
 set -euo pipefail
@@ -30,6 +39,7 @@ fi
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
 MAX_COMMITS="${MAX_COMMITS:-200}"
 CHECKOUT="${CHECKOUT:-true}"
+SITE_CATALOG_URL="${SITE_CATALOG_URL:-https://lgtm-hq.github.io/ai-skills/catalog.json}"
 
 fail() {
   echo "::error title=Pages deploy revision::$*" >&2
@@ -60,6 +70,31 @@ if [[ -z "${CHECKED_SHAS+set}" ]]; then
     --jq "${query}")" || fail "could not list successful quality runs"
 fi
 
+# The commit the live site was built from: the floor no deployment goes below.
+if [[ -n "${DEPLOYED_SHA+set}" ]]; then
+  deployed="${DEPLOYED_SHA}"
+else
+  body="$(mktemp)"
+  status="$(curl --silent --show-error --location --max-time 30 --output "${body}" \
+    --write-out '%{http_code}' "${SITE_CATALOG_URL}")" ||
+    fail "could not read the deployed catalog at ${SITE_CATALOG_URL}"
+  case "${status}" in
+  200)
+    deployed="$(sed -n 's/^[[:space:]]*"commit_sha":[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' \
+      "${body}" | head -n 1)"
+    [[ -n "${deployed}" ]] || fail "the deployed catalog has no commit_sha"
+    ;;
+  404) deployed="" ;;
+  *) fail "reading ${SITE_CATALOG_URL} returned HTTP ${status}" ;;
+  esac
+  rm -f "${body}"
+fi
+if [[ -n "${deployed}" ]]; then
+  [[ "${deployed}" =~ ^[0-9a-f]{40}$ ]] || fail "deployed commit is not a full SHA: ${deployed}"
+  git cat-file -e "${deployed}^{commit}" 2>/dev/null ||
+    fail "the deployed commit ${deployed} is not in this repository's history"
+fi
+
 chosen=""
 while IFS= read -r revision; do
   if [[ -n "${revision}" ]] && grep -Fxq -- "${revision}" <<<"${checked}"; then
@@ -72,6 +107,13 @@ if [[ -z "${chosen}" ]]; then
   echo "deploy=false" >>"${GITHUB_OUTPUT}"
   echo "::notice title=Pages deploy skipped::no checked commit among the last" \
     "${MAX_COMMITS} commits on main (${main_sha})"
+  exit 0
+fi
+
+if [[ -n "${deployed}" ]] && ! git merge-base --is-ancestor "${deployed}" "${chosen}"; then
+  echo "deploy=false" >>"${GITHUB_OUTPUT}"
+  echo "::notice title=Pages deploy skipped::${chosen} is older than the deployed ${deployed};" \
+    "the newest checked commit does not descend from the live site"
   exit 0
 fi
 
