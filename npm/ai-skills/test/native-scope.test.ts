@@ -1582,6 +1582,42 @@ describe("round 6", () => {
     expect(calls.some((call) => call.argv[2] === "install")).toBe(true);
   });
 
+  test("a resumed add keeps its proof when the recovered install then compensates", async () => {
+    const env = { cwd: projectA, home };
+    const sources = await skillSources(bundleCatalog.groups.review.skills, join(root, "src"));
+    // Crash right after the host add, before the journal saw its answer.
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        join(PACKAGE_ROOT, "test/fixtures/copilot-crash-child.ts"),
+        JSON.stringify({ cwd: projectA, home, killIn: "exec", sources }),
+      ],
+      { env: { ...process.env, AI_SKILLS_NO_UPDATE_CHECK: "1" }, stderr: "pipe", stdout: "pipe" },
+    );
+    expect(await child.exited).not.toBe(0);
+    // Recovery resumes the add (the host says it exists), then the plugin
+    // install fails and the transaction compensates.
+    answer = (argv) =>
+      argv[3] === "add"
+        ? { status: 1, stderr: "Marketplace already exists", stdout: "" }
+        : argv[2] === "install"
+          ? { status: 1, stderr: "network error", stdout: "" }
+          : ok();
+    const lines = await recoverState(env, { exec });
+    expect(lines.some((line) => line.includes("rolled-forward"))).toBe(false);
+    expect((await readState("global", env)).plugins.review).toBeUndefined();
+    // The retry meets "already exists" and still recognizes the add as its own.
+    answer = exists;
+    await install({ ...claude, ...USER, agents: ["copilot"] }, forbidSkillsCli, undefined, env, {
+      exec,
+      sourceSkills: sources,
+      warn: () => {},
+    });
+    expect((await readState("global", env)).plugins.review?.agents.copilot?.projector).toBe(
+      "native",
+    );
+  });
+
   test("a failed install keeps proof of its irreversible marketplace add for the retry", async () => {
     const env = { cwd: projectA, home };
     const sources = await skillSources(bundleCatalog.groups.review.skills, join(root, "src"));

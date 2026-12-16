@@ -853,10 +853,12 @@ export class JournalTxn {
           if (result.status !== 0 && !tolerated) {
             throw new Error(`${commandLabel(op.argv)} failed: ${detail(result)}`);
           }
-          if (op.step === "marketplace-add" && !tolerated) {
+          if (op.step === "marketplace-add" && (!tolerated || resumedAdd)) {
             // The add cannot be undone: record it durably now, outside the
             // transaction, so compensation or a rollback never loses the
-            // proof that this registration is the gateway's own.
+            // proof that this registration is the gateway's own. A resumed
+            // add is this transaction's own too (its begin record says so),
+            // even when the host now answers that it already exists.
             await this.recordMarketplaceAdd(op.argv);
           }
           await hooks.duringOp?.(index);
