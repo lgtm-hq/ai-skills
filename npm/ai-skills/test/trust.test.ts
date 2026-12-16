@@ -185,3 +185,57 @@ test("a stale digest shows additions relative to the closest complete prior gran
     delta: { commands: [], endpoints: [], events: [], secrets: [] },
   });
 });
+
+const launcherCases: [string[], boolean][] = await Bun.file(
+  join(import.meta.dir, "../../../tests/fixtures/trust/launchers.json"),
+).json();
+
+test.each(launcherCases)("recomputes the pin for %j and rejects a forged flag", (argv, pinned) => {
+  const commands = [argv];
+  const approval = { ...grant, commands };
+  const restriction = { trust: { forbidUnpinnedLaunchers: true } };
+  const tool = argv[0]!
+    .split(/[\\/]/)
+    .at(-1)!
+    .toLowerCase()
+    .replace(/\.(?:exe|cmd|bat)$/, "");
+  const index = (pin: boolean) =>
+    catalog({
+      execSurface: { ...golden.integration, commands, launchers: [{ tool, pinned: pin }] },
+    });
+  expect(decide([approval], restriction, index(pinned))).toEqual(
+    pinned
+      ? { id, state: "granted" }
+      : { id, state: "policy-blocked", reason: "unpinned-launcher" },
+  );
+  expect(decide([approval], restriction, index(!pinned))).toEqual({
+    id,
+    state: "policy-blocked",
+    reason: "invalid-surface",
+  });
+});
+
+test("launcher records must exactly match sorted unique tool and pin pairs", () => {
+  const commands = [
+    ["npx", "float"],
+    ["npx", "other"],
+    ["npx", "ok@1.2.3"],
+  ];
+  const floating = { tool: "npx", pinned: false };
+  const fixed = { tool: "npx", pinned: true };
+  const evaluate = (launchers: (typeof floating)[]) =>
+    decide(
+      [{ ...grant, commands }],
+      {},
+      catalog({ execSurface: { ...golden.integration, commands, launchers } }),
+    );
+  expect(evaluate([floating, fixed])).toEqual({ id, state: "granted" });
+  for (const claims of [
+    [],
+    [fixed],
+    [fixed, floating],
+    [floating, fixed, { tool: "other", pinned: true }],
+  ]) {
+    expect(evaluate(claims)).toEqual({ id, state: "policy-blocked", reason: "invalid-surface" });
+  }
+});

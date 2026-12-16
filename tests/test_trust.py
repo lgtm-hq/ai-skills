@@ -2,7 +2,9 @@
 
 import io
 import json
+import os
 import shutil
+import subprocess  # nosec B404 - replace process entry points with a test failure
 import tarfile
 from pathlib import Path
 
@@ -47,24 +49,7 @@ def executable_repo(artifact_repo: Path) -> Path:
 
 
 @pytest.mark.parametrize(
-    ("argv", "pinned"),
-    [
-        (["npx", "tool@latest", "other@2.3.4"], False),
-        (["bunx", "@scope/pkg@^1.0.0"], False),
-        (["npx", "-y", "@scope/pkg@1.2.3"], True),
-        (["npx", "--package", "pkg@1.2.3", "tool"], True),
-        (["npx", "-p", "pkg@1.2.3", "-p", "other", "tool"], False),
-        (["env", "npx", "floating"], False),
-        (["uvx", "--python", "3.12", "tool==1.2.3"], True),
-        (["docker", "run", "--network", "host", "img@sha256:" + "f" * 64], True),
-        (["uvx", "tool"], False),
-        (["uvx", "tool@1.2.3"], True),
-        (["pipx", "run", "tool"], False),
-        (["pipx", "run", "--spec", "tool==2.1", "tool"], True),
-        (["docker", "run", "server:latest", "x@sha256:" + "f" * 64], False),
-        (["docker", "run", "-i", "--rm", "image@sha256:" + "a" * 64], True),
-        (["/bin/sh", "-c", "npx pkg@1.2.3"], False),
-    ],
+    ("argv", "pinned"), json.loads((FIXTURES / "launchers.json").read_bytes())
 )
 def test_launcher_pins(argv: list[str], pinned: bool) -> None:
     """A later pinned argument cannot mask a floating launcher."""
@@ -124,14 +109,17 @@ def test_fetch_build_and_plan_without_processes(
         """Fail on any command invocation."""
         pytest.fail("unexpected subprocess")
 
-    for name in (
-        "subprocess.Popen",
-        "subprocess.run",
-        "os.system",
-        "os.execv",
-        "os.posix_spawn",
-    ):
-        monkeypatch.setattr(name, forbidden, raising=False)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    for name in dir(os):
+        if name == "system" or name.startswith(
+            ("exec", "spawn", "posix_spawn", "fork")
+        ):
+            monkeypatch.setattr(os, name, forbidden)
+    for guard in (subprocess.run, os.system):
+        assert_that(guard).is_same_as(forbidden)
+        with pytest.raises(pytest.fail.Exception, match="unexpected subprocess"):
+            guard("/process-guard")
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w:gz") as archive:
         archive.add(executable_repo, arcname="archive")
@@ -263,6 +251,7 @@ def test_verified_index_invalidation(
     consumer: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
     change: dict[str, object],
     code: str,
 ) -> None:
@@ -288,6 +277,11 @@ def test_verified_index_invalidation(
     assert_that(json.loads(capsys.readouterr().out)["removed"][CAP]).is_equal_to(
         f"policy-blocked: {code}"
     )
+    monkeypatch.setattr("builtins.input", lambda _: "yes")
+    assert_that(cli.main(["trust", "grant", CAP, "--target", "repo", *args])).is_zero()
+    capsys.readouterr()
+    assert_that(cli.main(["install", "--dry-run", "--json", *args])).is_zero()
+    assert_that(json.loads(capsys.readouterr().out)["removed"]).does_not_contain(CAP)
 
 
 def test_plan_reports_required_grant_before_closure_failure(
@@ -315,3 +309,123 @@ def test_plan_reports_required_grant_before_closure_failure(
     assert_that(captured.err).contains("trust-missing")
     assert_that(cli.main(["install", *args])).is_equal_to(1)
     assert_that((consumer / ".config/ai-skills/selection.yaml").exists()).is_false()
+
+
+@pytest.mark.parametrize(
+    ("source", "restriction", "reason"),
+    [
+        ("org", {"trust": "forbid"}, "trust-forbidden"),
+        ("org", {"trust": {"forbidUnpinnedLaunchers": True}}, "unpinned-launcher"),
+        ("repo", {"trust": "forbid"}, "trust-forbidden"),
+        ("repo", {"vendors": {"allow": []}}, "denied origin"),
+        ("repo", {"vendors": {"deny": ["github.com/fixture/*"]}}, "denied origin"),
+        ("profile", {"roles": {"allow": ["skill"]}}, "role integration"),
+        ("profile", {"trust": "forbid"}, "trust-forbidden"),
+        ("deny", {"deny": [{"origin": "github.com/fixture/*"}]}, "denied origin"),
+    ],
+)
+@pytest.mark.parametrize("during", [False, True])
+def test_grant_respects_effective_policy(
+    executable_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    source: str,
+    restriction: dict[str, object],
+    reason: str,
+    during: bool,
+) -> None:
+    """A veto in another source prevents the prompt or invalidates confirmation."""
+    directory = tmp_path / "artifacts"
+    bake_fixture(root=executable_repo, destination=directory)
+    profile = tmp_path / "profile.yaml"
+    repo = tmp_path / "ai-skills.yaml"
+    org = tmp_path / "org.yaml"
+    version = {"apiVersion": "ai-skills.dev/policy/v1"}
+    selection = {"apiVersion": "ai-skills.dev/selection/v1"}
+    org.write_text(json.dumps(version))
+    repo.write_text("{}")
+    monkeypatch.setenv("AI_SKILLS_POLICY", str(org))
+
+    def restrict() -> None:
+        """Apply a veto outside the chosen grant destination."""
+        if source == "org":
+            org.write_text(json.dumps({**version, **restriction}))
+        elif source == "repo":
+            repo.write_text(json.dumps({"policy": restriction}))
+        elif source == "profile":
+            profile.write_text(
+                json.dumps({**selection, "policy": {**version, **restriction}})
+            )
+        else:
+            profile.write_text(json.dumps({**selection, **restriction}))
+
+    def confirm(prompt: str) -> str:
+        """Restrict the policy after review but before accepting."""
+        assert_that(during).is_true()
+        restrict()
+        return "yes"
+
+    if not during:
+        restrict()
+    monkeypatch.setattr("builtins.input", confirm)
+    target = "profile" if source in {"org", "repo"} else "repo"
+    args = [
+        "trust",
+        "grant",
+        CAP,
+        "--target",
+        target,
+        "--profile",
+        str(profile),
+        "--artifacts",
+        str(directory),
+        "--repo-root",
+        str(tmp_path),
+    ]
+    assert_that(cli.main(args)).is_equal_to(1)
+    captured = capsys.readouterr()
+    assert_that(captured.err).contains("policy-blocked", reason)
+    assert_that(bool(captured.out)).is_equal_to(during)
+    if target == "repo":
+        assert_that(repo.read_text()).is_equal_to("{}")
+    else:
+        assert_that(profile.exists()).is_false()
+
+
+def test_grant_rejects_replaced_catalog(
+    executable_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A changed digest or command after the prompt requires fresh consent."""
+    directory = tmp_path / "artifacts"
+    bake_fixture(root=executable_repo, destination=directory)
+    profile = tmp_path / "profile.yaml"
+
+    def replace(prompt: str) -> str:
+        """Replace the reviewed catalog before confirming."""
+        path = executable_repo / "integration.json"
+        data = json.loads(path.read_bytes())
+        data["mcpServers"]["local"]["args"].append("different")
+        path.write_text(json.dumps(data))
+        directory.rename(tmp_path / "previous")
+        bake_fixture(root=executable_repo, destination=directory)
+        return "yes"
+
+    monkeypatch.setattr("builtins.input", replace)
+    args = [
+        "trust",
+        "grant",
+        CAP,
+        "--profile",
+        str(profile),
+        "--artifacts",
+        str(directory),
+        "--repo-root",
+        str(executable_repo),
+    ]
+    assert_that(cli.main(args)).is_equal_to(1)
+    assert_that(capsys.readouterr().err).contains("changed during confirmation")
+    assert_that(profile.exists()).is_false()

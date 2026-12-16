@@ -140,8 +140,12 @@ closed. Any origin or role veto or `trust: forbid` wins. Vendor trust blocks
 are errors.
 
 Validation flags floating `npx`, `bunx`, `uvx`, `pipx run`, `docker run`
-and opaque shell commands as `unpinned-launcher`. Pin packages to exact versions
-and images to SHA-256 digests. Shell text requires approval in full.
+and their subcommand aliases as `unpinned-launcher`. Pin packages to exact versions
+and images to SHA-256 digests. Unknown launcher options, nested launchers, wrappers
+and opaque shell commands also count as unpinned. Shell text requires approval in
+full. Both planners recompute launcher classifications from the exact argv arrays
+and reject conflicting metadata. Grant creation checks effective policy before
+confirmation and again before saving.
 `trust.forbidUnpinnedLaunchers: true` rejects these launches even with a grant.
 
 ### Commands

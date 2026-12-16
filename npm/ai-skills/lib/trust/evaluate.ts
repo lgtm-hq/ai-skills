@@ -2,6 +2,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import schema from "../../data/schema/artifact-index.v1.schema.json" with { type: "json" };
 import lineage from "../../data/schema/lineage.v1.schema.json" with { type: "json" };
 import type { Policy } from "../policy/merge.ts";
+import { classifyLaunchers } from "./launchers.ts";
 import type { Grant, Surface } from "./grants.ts";
 
 interface Executable {
@@ -56,24 +57,17 @@ function size(delta: Surface): number {
 function evaluate(record: Executable, policy: Policy): Decision {
   const { id, origin, role, treeDigest: digest, execSurface } = record;
   const blocked = { id, state: "policy-blocked" } as const;
-  const { launchers, ...surface } = execSurface;
+  const { launchers: claimed, ...surface } = execSurface;
+  const launchers = classifyLaunchers(surface.commands);
   const origins = record.lineage.flatMap((chain) => chain.lineage.map((hop) => hop.origin));
   if (
     origin !== origins[0] ||
     !id.includes(`:${role}/`) ||
     (!surface.commands.length && !surface.endpoints.length) ||
     (role === "lifecycle" && !surface.events.length) ||
-    surface.commands.some(
-      ([cmd]) =>
-        !launchers.some(
-          ({ tool }) =>
-            tool ===
-            cmd!
-              .split(/[\\/]/)
-              .at(-1)!
-              .toLowerCase()
-              .replace(/\.exe$/, ""),
-        ),
+    claimed.length !== launchers.length ||
+    launchers.some(
+      ({ tool, pinned }, i) => claimed[i]?.tool !== tool || claimed[i]?.pinned !== pinned,
     )
   )
     return { ...blocked, reason: "invalid-surface" };

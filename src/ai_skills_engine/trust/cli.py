@@ -12,6 +12,7 @@ import yaml
 from ai_skills_engine.atomic_write import atomic_write
 from ai_skills_engine.install.artifact_index import load_catalog
 from ai_skills_engine.install.cli import ARTIFACTS_ENV, _consumer_root
+from ai_skills_engine.install.deny import denied
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.filter import ClosureError, filter_inventory
 from ai_skills_engine.install.inventory import Inventory, merge_indexes
@@ -129,8 +130,55 @@ def _plan(
         raise failure
 
 
+def _review(*, root: Path, path: Path, directory: Path | None, key: str) -> Document:
+    """Reload the catalog and all policy inputs before offering or saving a grant.
+
+    Args:
+        root: Repository whose policy applies.
+        path: Selection profile, including persistent origin denies.
+        directory: Local artifact catalog.
+        key: Qualified capability ID.
+
+    Returns:
+        The complete proposal and its validated launcher classifications.
+
+    Raises:
+        InstallError: For a prohibited or unknown executable.
+    """
+    profile = load_profile(path)
+    policy = load_policy(
+        repo_root=root, profile_path=path, profile=profile.policy, env=os.environ
+    )
+    inventory = _inventory(directory=directory, policy=policy)
+    record = inventory.capabilities.get(key)
+    if not record or record["role"] not in EXECUTABLE:
+        raise InstallError(f"Unknown executable: {key}")
+    rules = [DenyRule(origin=value, source="profile") for value in profile.deny]
+    hit = denied(
+        record["lineage"],
+        subject=key,
+        rules=[*policy.denies, *rules],
+        allows=policy.allows,
+    )
+    if hit:
+        raise InstallError(f"policy-blocked: {hit.reason()}")
+    roles = policy.roles
+    if roles is not None and record["role"] not in roles:
+        raise InstallError(f"policy-blocked: role {record['role']}")
+    reason, _ = evaluate(record=record, policy=policy)
+    if reason not in {
+        None,
+        "trust-missing",
+        "trust-origin-changed",
+        "trust-digest-changed",
+        "trust-new-surface",
+    }:
+        raise InstallError(f"policy-blocked: {reason}")
+    return {"grant": proposal(record), "launchers": record["execSurface"]["launchers"]}
+
+
 def _edit(path: Path, target: str, key: str, grant: Document | None) -> None:
-    """Update only the chosen source while retaining its other declarations.
+    """Update the chosen source while the caller holds its profile lock.
 
     Args:
         path: Consumer policy location.
@@ -142,48 +190,45 @@ def _edit(path: Path, target: str, key: str, grant: Document | None) -> None:
         ValueError: For an unsafe target, invalid policy or missing approval.
         InstallError: For a malformed policy document.
     """
-    with profile_lock(path):
-        if path.is_symlink() or (target != "profile" and not path.is_file()):
-            raise ValueError(f"Expected a regular consumer file: {path}")
-        exists = path.exists()
-        text = path.read_text(encoding="utf-8") if exists else ""
-        data = (
-            load_unique_yaml_text(text=text, source=str(path))
-            if exists
-            else {"apiVersion": PROFILE_API_VERSION}
+    if path.is_symlink() or (target != "profile" and not path.is_file()):
+        raise ValueError(f"Expected a regular consumer file: {path}")
+    exists = path.exists()
+    text = path.read_text(encoding="utf-8") if exists else ""
+    data = (
+        load_unique_yaml_text(text=text, source=str(path))
+        if exists
+        else {"apiVersion": PROFILE_API_VERSION}
+    )
+    if not isinstance(data, dict):
+        raise InstallError(f"{path}: expected a mapping")
+    version = policy_schema()["properties"]["apiVersion"]["const"]
+    doc = (
+        data
+        if target == "org"
+        else data.setdefault(
+            "policy", {"apiVersion": version} if target == "profile" else {}
         )
-        if not isinstance(data, dict):
-            raise InstallError(f"{path}: expected a mapping")
-        version = policy_schema()["properties"]["apiVersion"]["const"]
-        doc = (
-            data
-            if target == "org"
-            else data.setdefault(
-                "policy", {"apiVersion": version} if target == "profile" else {}
-            )
-        )
-        validate_policy(doc, source=str(path), repo=target == "repo")
-        trust = doc.setdefault("trust", {})
-        if trust == "forbid":
-            raise ValueError(f"trust is forbidden by {path}")
-        before = trust.get("grants", [])
-        after = [item for item in before if item["capability"] != key]
-        if grant is not None:
-            after.append(grant)
-        elif before == after:
-            raise ValueError(f"No grant for {key} in {path}")
-        if after:
-            trust["grants"] = after
-        else:
-            trust.pop("grants")
-            if not trust:
-                doc.pop("trust")
-        validate_policy(doc, source=str(path), repo=target == "repo")
-        updated = (
-            patch_document(text=text, data=data) if exists else yaml.safe_dump(data)
-        )
-        mode = stat.S_IMODE(path.stat().st_mode) if exists else 0o600
-        atomic_write(path=path, data=updated.encode(), mode=mode)
+    )
+    validate_policy(doc, source=str(path), repo=target == "repo")
+    trust = doc.setdefault("trust", {})
+    if trust == "forbid":
+        raise ValueError(f"trust is forbidden by {path}")
+    before = trust.get("grants", [])
+    after = [item for item in before if item["capability"] != key]
+    if grant is not None:
+        after.append(grant)
+    elif before == after:
+        raise ValueError(f"No grant for {key} in {path}")
+    if after:
+        trust["grants"] = after
+    else:
+        trust.pop("grants")
+        if not trust:
+            doc.pop("trust")
+    validate_policy(doc, source=str(path), repo=target == "repo")
+    updated = patch_document(text=text, data=data) if exists else yaml.safe_dump(data)
+    mode = stat.S_IMODE(path.stat().st_mode) if exists else 0o600
+    atomic_write(path=path, data=updated.encode(), mode=mode)
 
 
 def run(argv: list[str] | None = None, *, planning: bool = False) -> int:
@@ -212,17 +257,20 @@ def run(argv: list[str] | None = None, *, planning: bool = False) -> int:
     try:
         root = args.repo_root or _consumer_root()
         path = args.profile or default_path(env=os.environ, home=Path.home())
-        profile = load_profile(path)
-        policy = load_policy(
-            repo_root=root, profile_path=path, profile=profile.policy, env=os.environ
-        )
-        if planning:
-            inventory = _inventory(directory=args.artifacts, policy=policy)
-            _plan(inventory, policy, profile, machine=args.json)
-            return 0
-        if args.action == "list":
-            for source, item in grants(policy):
-                print(source, json.dumps(item, sort_keys=True), sep="\t")
+        if planning or args.action == "list":
+            profile = load_profile(path)
+            policy = load_policy(
+                repo_root=root,
+                profile_path=path,
+                profile=profile.policy,
+                env=os.environ,
+            )
+            if planning:
+                inventory = _inventory(directory=args.artifacts, policy=policy)
+                _plan(inventory, policy, profile, machine=args.json)
+            else:
+                for source, item in grants(policy):
+                    print(source, json.dumps(item, sort_keys=True), sep="\t")
             return 0
         if not args.id:
             parser.error("expected a capability ID")
@@ -234,22 +282,21 @@ def run(argv: list[str] | None = None, *, planning: bool = False) -> int:
                 raise ValueError("--target org requires AI_SKILLS_POLICY")
             target = Path(os.environ["AI_SKILLS_POLICY"])
         if args.action == "revoke":
-            _edit(path=target, target=args.target, key=args.id, grant=None)
+            with profile_lock(target):
+                _edit(path=target, target=args.target, key=args.id, grant=None)
             return 0
-        inventory = _inventory(directory=args.artifacts, policy=policy)
-        record = inventory.capabilities.get(args.id)
-        if not record or record["role"] not in EXECUTABLE:
-            raise ValueError(f"Unknown executable: {args.id}")
-        grant = proposal(record)
-        print(
-            json.dumps(
-                {"grant": grant, "launchers": record["execSurface"]["launchers"]},
-                indent=2,
-            )
-        )
+        review = _review(root=root, path=path, directory=args.artifacts, key=args.id)
+        print(json.dumps(review, indent=2))
         if input(f"Grant in {target}? [y/N] ").strip().lower() not in {"y", "yes"}:
             return 1
-        _edit(path=target, target=args.target, key=args.id, grant=grant)
+        with profile_lock(target):
+            if review != _review(
+                root=root, path=path, directory=args.artifacts, key=args.id
+            ):
+                raise InstallError(
+                    "Executable changed during confirmation. Review it again."
+                )
+            _edit(path=target, target=args.target, key=args.id, grant=review["grant"])
         return 0
     except (ValueError, OSError, EOFError) as error:
         print(error, file=sys.stderr)
