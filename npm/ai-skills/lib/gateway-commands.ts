@@ -1333,12 +1333,13 @@ async function currentPluginSkills(
  * the receipt gives it that exists, or a marker block it owns in a shared
  * file that exists.
  */
-async function liveRoleHosts(
+export async function liveRoleHosts(
   pluginId: string,
   entry: import("./lockfile.ts").PluginLockEntry,
   receipt: Receipt | null,
   scope: "global" | "project",
   environment: { cwd?: string; home?: string },
+  probe: (path: string) => Promise<unknown> = lstat,
 ): Promise<Set<string>> {
   const hosts = new Set<string>();
   if (!receipt) {
@@ -1348,7 +1349,16 @@ async function liveRoleHosts(
   const base = resolve(
     scope === "project" ? (environment.cwd ?? process.cwd()) : (environment.home ?? homedir()),
   );
-  const live = async (path: string) => (await lstat(path).catch(() => null)) !== null;
+  // Absent (ENOENT, ENOTDIR) is no role state; any other error (EACCES,
+  // EIO) stops the update rather than dropping the package's ownership.
+  const live = async (path: string) =>
+    (await probe(path).catch((error: unknown) => {
+      const code = error && typeof error === "object" && "code" in error ? error.code : null;
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        return null;
+      }
+      throw error;
+    })) !== null;
   for (const host of Object.keys(entry.agents)) {
     if (agentProjector(entry, host) !== PROJECTOR_EXPLODE) {
       continue;

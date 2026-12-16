@@ -4,7 +4,8 @@
  * rollback functions.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { basename, dirname, join } from "node:path";
 import { parse } from "yaml";
 
@@ -13,13 +14,19 @@ import { envelopeRoot } from "../lib/adapters/envelope.ts";
 import { nodeReadOnlyFs } from "../lib/adapters/fs.ts";
 import { ADAPTERS } from "../lib/adapters/index.ts";
 import type { ReadOnlyFs } from "../lib/adapters/types.ts";
-import { updateSkills } from "../lib/gateway-commands.ts";
+import { liveRoleHosts, updateSkills } from "../lib/gateway-commands.ts";
 import { readReceipt, receiptView, scopeStateDir } from "../lib/journal/receipts.ts";
 import { rollbackGeneration } from "../lib/journal/rollback.ts";
 import { readExcludeBlock } from "../lib/modes/git-exclude.ts";
 import { findMarkerBlock } from "../lib/modes/marker-block.ts";
+import { isLegacyManifest } from "../lib/adapters/cursor/drop-adapter.ts";
 import { parseInstruction, projectInstruction } from "../lib/roles/instruction.ts";
-import { splitFrontmatter } from "../lib/roles/semantics.ts";
+import { parseWorkflow, projectWorkflow } from "../lib/roles/workflow.ts";
+import {
+  gateProjection,
+  ProjectionRejectedError,
+  splitFrontmatter,
+} from "../lib/roles/semantics.ts";
 import {
   ACCEPT_DEPLOY,
   DEPLOY,
@@ -237,6 +244,221 @@ describe("another spelling of a destination already on disk is the same destinat
       expect((await readdir(rules)).sort()).toEqual(["guide.mdc"]);
       await removeFrom(world);
       expect(await readdir(rules).catch(() => [])).toEqual([]);
+    });
+  });
+});
+
+describe("round 6 edges", () => {
+  test("a native Cursor rule recorded under another spelling is kept, not swept", async () => {
+    await withWorld({}, async (world) => {
+      await writeCatalog(world);
+      const native = { agents: ["cursor"], mode: "native-plugin" as const, scope: "user" as const };
+      const rules = join(world.home, ".cursor/plugins/local", PLUGIN, "rules");
+      await installWith(world, { ...native, items: [RULE] });
+      // The receipt owns the entry as `Conventions.mdc`, the spelling on disk
+      // (native names are kebab-case, so only a recorded spelling can differ).
+      const { dir } = await scopeStateDir("global", env(world));
+      const receiptPath = join(dir, "receipt.json");
+      const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
+      const lower = join(rules, "conventions.mdc");
+      const upper = join(rules, "Conventions.mdc");
+      receipt.paths[upper] = receipt.paths[lower];
+      delete receipt.paths[lower];
+      await writeFile(receiptPath, JSON.stringify(receipt));
+      const bytes = (await readOrNull(lower))!;
+      await rename(lower, join(rules, "tmp.mdc"));
+      await rename(join(rules, "tmp.mdc"), upper);
+
+      await installWith(world, { ...native, items: [RULE] });
+      // One rule, under the kept spelling, on any volume.
+      expect((await readdir(rules)).sort()).toEqual(["conventions.mdc"]);
+      expect(await readOrNull(lower)).toBe(bytes);
+    });
+  });
+
+  test("user-invocable: false is read, and dropping it is a widening loss", () => {
+    const source =
+      "---\ndescription: Background sync\nuser-invocable: false\n---\n# Sync\n\nSync.\n";
+    const workflow = parseWorkflow(source, "claude-code-command", "x");
+    expect(workflow.invocation).toBe("model-only");
+    const { lost } = projectWorkflow(workflow, "cursor-command");
+    expect(lost).toEqual([
+      { effect: "widening", field: "invocation", from: "model-only", to: "user-only" },
+    ]);
+    const subject = {
+      host: "cursor",
+      id: "sync",
+      mode: "user-explode" as const,
+      owner: PLUGIN,
+      publisher: "lgtm-hq",
+      role: "workflow" as const,
+      scope: "user" as const,
+    };
+    expect(() => gateProjection(subject, lost)).toThrow(ProjectionRejectedError);
+    expect(
+      gateProjection(subject, lost, [
+        { capability: `lgtm-hq/${PLUGIN}:workflow/sync`, field: "invocation" },
+      ]).accepted,
+    ).toEqual(lost);
+    expect(() =>
+      parseWorkflow(
+        "---\ndescription: x\ndisable-model-invocation: true\nuser-invocable: false\n---\n",
+        "claude-code-command",
+        "x",
+      ),
+    ).toThrow("leaves no invoker");
+  });
+
+  test("a cutover from file delivery to native retires the standalone rules", async () => {
+    await withWorld({}, async (world) => {
+      await writeCatalog(world);
+      const standalone = join(world.home, ".cursor/rules/conventions.mdc");
+      await installWith(world, { agents: ["cursor"], items: [RULE], scope: "user" });
+      expect(await readOrNull(standalone)).not.toBeNull();
+      await installWith(world, {
+        agents: ["cursor"],
+        items: [RULE],
+        mode: "native-plugin",
+        scope: "user",
+      });
+      expect(await readOrNull(standalone)).toBeNull();
+      expect(
+        await readOrNull(
+          join(world.home, ".cursor/plugins/local", PLUGIN, "rules/conventions.mdc"),
+        ),
+      ).toContain("alwaysApply: true");
+    });
+    await withWorld({}, async (world) => {
+      await writeCatalog(world);
+      const standalone = join(world.home, ".cursor/rules/conventions.mdc");
+      await installWith(world, { agents: ["cursor"], items: [RULE], scope: "user" });
+      await writeFile(standalone, "edited\n");
+      await installWith(world, {
+        agents: ["cursor"],
+        items: [RULE],
+        mode: "native-plugin",
+        scope: "user",
+      });
+      // The installed-hash check still keeps an edited entry.
+      expect(await readOrNull(standalone)).toBe("edited\n");
+    });
+  });
+
+  test("rollback keeps a UTF-8 byte-order mark around an edited AGENTS.md", async () => {
+    await withWorld({}, async (world) => {
+      const agents = join(world.repo, "AGENTS.md");
+      await writeFile(agents, "\uFEFFintro\n");
+      await installWith(world, { agents: ["codex"], items: [RULE] });
+      await writeFile(agents, Buffer.concat([await readFile(agents), Buffer.from("footer\n")]));
+      const result = await rollbackGeneration({
+        env: env(world),
+        report: () => {},
+        scope: "project",
+      });
+      expect(result.kept).toEqual([]);
+      const bytes = await readFile(agents);
+      expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+      expect(bytes.subarray(3).toString("utf8")).toBe("intro\nfooter\n");
+    });
+  });
+
+  test("the legacy manifest check uses the platform's separators", () => {
+    expect(isLegacyManifest("C:\\u\\p\\.claude-plugin\\plugin.json", path.win32)).toBe(true);
+    expect(isLegacyManifest("/u/p/.claude-plugin/plugin.json", path.posix)).toBe(true);
+    expect(isLegacyManifest("C:\\u\\p\\.cursor-plugin\\plugin.json", path.win32)).toBe(false);
+    expect(isLegacyManifest("/u/p/.cursor-plugin/plugin.json", path.posix)).toBe(false);
+  });
+
+  test("only an absent role file reads as absent; other probe errors propagate", async () => {
+    await withWorld({}, async (world) => {
+      await installWith(world, { agents: ["cursor"], items: [RULE], skills: [] });
+      const receipt = (await readReceipt("project", env(world)))!;
+      const entry = receipt.plugins.plugin!;
+      const failing = (code: string) => async () => {
+        throw Object.assign(new Error(`${code}: probe`), { code });
+      };
+      for (const code of ["EACCES", "EIO"]) {
+        await expect(
+          liveRoleHosts("plugin", entry, receipt, "project", env(world), failing(code)),
+        ).rejects.toThrow(code);
+      }
+      for (const code of ["ENOENT", "ENOTDIR"]) {
+        expect(
+          await liveRoleHosts("plugin", entry, receipt, "project", env(world), failing(code)),
+        ).toEqual(new Set());
+      }
+      expect(await liveRoleHosts("plugin", entry, receipt, "project", env(world))).toEqual(
+        new Set(["cursor"]),
+      );
+    });
+  });
+
+  test("an unreadable rules directory stops the update instead of pruning", async () => {
+    if (process.getuid?.() === 0) {
+      return; // root reads through any mode bits
+    }
+    await withWorld({}, async (world) => {
+      await installWith(world, { agents: ["cursor"], items: [RULE], skills: [] });
+      const rules = join(world.repo, ".cursor/rules");
+      await chmod(rules, 0o000);
+      try {
+        await expect(updateIn(world)).rejects.toThrow("EACCES");
+      } finally {
+        await chmod(rules, 0o755);
+      }
+      expect(await removeFrom(world)).toEqual(["plugin"]);
+      expect(await readOrNull(join(rules, "conventions.mdc"))).toBeNull();
+    });
+  });
+
+  test("another spelling collides even when this package owns the exact one", async () => {
+    await withWorld({}, async (world) => {
+      const rules = join(world.home, ".cursor/rules");
+      const adapter = ADAPTERS.forHost("cursor", "user-explode")!;
+      const input = (fs: ReadOnlyFs, owned: Record<string, string>) => ({
+        env: { cwd: world.repo, home: world.home },
+        fs,
+        host: "cursor",
+        kept: {
+          description: "",
+          items: [{ ...RULE, name: "guide" }],
+          pluginId: PLUGIN,
+          skills: [],
+          version: "1",
+        },
+        mode: "user-explode" as const,
+        options: {
+          ownedHashes: owned,
+          ownerOf: Object.fromEntries(Object.keys(owned).map((key) => [key, PLUGIN])),
+        },
+        owned: [],
+        role: "instruction" as const,
+        scope: "user" as const,
+      });
+      const first = await adapter.plan(input(nodeReadOnlyFs, {}));
+      const write = first.ops.find((op) => op.kind === "write-file")!;
+      if (write.kind !== "write-file") {
+        throw new Error("expected a write");
+      }
+      await mkdir(rules, { recursive: true });
+      await writeFile(join(rules, "guide.mdc"), write.content);
+      await writeFile(join(rules, "someone-else.txt"), "someone else's rule\n");
+      // A case-sensitive volume holding both `guide.mdc` (ours) and `Guide.mdc`.
+      const other = join(rules, "someone-else.txt");
+      const alias = (target: string) => (basename(target) === "Guide.mdc" ? other : target);
+      const view: ReadOnlyFs = {
+        ...nodeReadOnlyFs,
+        lstat: (target) => nodeReadOnlyFs.lstat(alias(target)),
+        readFile: (target) => nodeReadOnlyFs.readFile(alias(target)),
+        readdir: async (target) =>
+          (await nodeReadOnlyFs.readdir(target)).map((item) =>
+            item.name === "someone-else.txt" ? Object.assign(item, { name: "Guide.mdc" }) : item,
+          ),
+        stat: (target) => nodeReadOnlyFs.stat(alias(target)),
+      };
+      await expect(
+        adapter.plan(input(view, { [join(rules, "guide.mdc")]: write.hash })),
+      ).rejects.toThrow(join(rules, "Guide.mdc"));
     });
   });
 });

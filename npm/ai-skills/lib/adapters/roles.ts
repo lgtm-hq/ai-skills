@@ -25,7 +25,7 @@ import type {
   SupportReport,
   SupportRequest,
 } from "./types.ts";
-import { CollisionError } from "../modes/files.ts";
+import { CollisionError, distinctFiles, foldedVariants } from "../modes/files.ts";
 import type { RoleProjection } from "../modes/files.ts";
 import { markerConfigKey } from "../modes/marker-block.ts";
 import { aliasKey } from "../modes/plan.ts";
@@ -260,7 +260,27 @@ export async function envelopeRoleOps(
     records.push(rendered.record);
     aliases[aliasKey(input.kept.pluginId, input.host, item.role, item.id)] = item.name;
     const hash = sha256(rendered.content);
-    if (await existsNoFollow(input.fs, dest)) {
+    // This package's entry under another spelling (`Guide.mdc` for
+    // `guide.mdc`): the very same file on a case-insensitive volume is
+    // replaced in place, so cleanup never sees it as stale; a distinct one
+    // (a case-sensitive volume) retires through the stale cleanup.
+    let replaced = false;
+    for (const variant of await foldedVariants(input.fs, dir, `${item.name}${rendered.suffix}`)) {
+      const installed = ownRecordedHash(input, variant);
+      if (installed === undefined) {
+        unowned.push(variant);
+        continue;
+      }
+      if (!(await distinctFiles(input.fs, variant, dest))) {
+        if ((await ownedPathHash(input.fs, variant)) !== installed) {
+          throw new Error(`Refusing to replace ${variant}: it changed since it was installed`);
+        }
+        ops.push({ expectHash: installed, kind: "remove-owned", path: variant });
+        written.add(variant);
+        replaced = true;
+      }
+    }
+    if (!replaced && (await existsNoFollow(input.fs, dest))) {
       const current = await ownedPathHash(input.fs, dest);
       const recorded = ownRecordedHash(input, dest);
       if (recorded === undefined) {

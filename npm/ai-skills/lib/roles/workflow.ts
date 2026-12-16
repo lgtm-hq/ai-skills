@@ -27,10 +27,13 @@ export interface ParsedWorkflow {
 }
 
 /**
- * Read a workflow in its source dialect. A Claude Code command is
- * model-invocable unless it sets `disable-model-invocation: true`.
+ * Read a workflow in its source dialect. A Claude Code command is invocable
+ * by both the model and the user unless it sets
+ * `disable-model-invocation: true` (user-only) or `user-invocable: false`
+ * (model-only).
  *
- * @throws {Error} For an unknown dialect or missing description.
+ * @throws {Error} For an unknown dialect, a missing description, or a
+ *   command that would be invocable by no one.
  */
 export function parseWorkflow(text: string, dialect: string, label: string): ParsedWorkflow {
   if (!(WORKFLOW_DIALECTS as readonly string[]).includes(dialect)) {
@@ -44,11 +47,20 @@ export function parseWorkflow(text: string, dialect: string, label: string): Par
   if (flag !== undefined && typeof flag !== "boolean") {
     throw new Error(`${label}: disable-model-invocation must be true or false`);
   }
+  const userInvocable = data["user-invocable"];
+  if (userInvocable !== undefined && typeof userInvocable !== "boolean") {
+    throw new Error(`${label}: user-invocable must be true or false`);
+  }
+  if (flag === true && userInvocable === false) {
+    throw new Error(
+      `${label}: disable-model-invocation: true with user-invocable: false leaves no invoker`,
+    );
+  }
   const tools = stringList(data["allowed-tools"], `${label}: allowed-tools`);
   return {
     body,
     description: data.description.trim(),
-    invocation: flag === true ? "user-only" : "model",
+    invocation: flag === true ? "user-only" : userInvocable === false ? "model-only" : "model",
     permissions: tools === null ? null : [`allowed-tools: ${tools.join(", ")}`],
   };
 }
@@ -57,8 +69,8 @@ export function parseWorkflow(text: string, dialect: string, label: string): Par
  * Write a workflow in a host format.
  *
  * @returns The file entry and its losses: a model-invocable workflow
- *   delivered as a user-only command is narrowed, a dropped tool
- *   restriction is widening.
+ *   delivered as a user-only command is narrowed; a model-only workflow
+ *   becoming user-invocable, or a dropped tool restriction, is widening.
  */
 export function projectWorkflow(
   workflow: ParsedWorkflow,

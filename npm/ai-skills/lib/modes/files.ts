@@ -216,13 +216,17 @@ export async function planProjectedFiles(
       owned.has(name) || (rendered !== null && ownRecordedHash(input, dest) !== undefined);
     // Existing entries under another spelling of this name (`Guide.mdc` for
     // `guide.mdc`) are the same destination, on any volume.
+    // Every other spelling is checked, even when the exact one exists too.
     let target = dest;
     let replacesVariant = false;
-    const variant = await foldedVariant(input.fs, root, entry);
-    if (variant !== null && !(exists && ownsDest)) {
+    const unownedVariants: string[] = [];
+    for (const variant of await foldedVariants(input.fs, root, entry)) {
       const installed = ownRecordedHash(input, variant);
-      const sameFile = !(await distinctFiles(input.fs, variant, dest));
-      if (installed !== undefined && sameFile) {
+      if (installed === undefined) {
+        unownedVariants.push(variant);
+        continue;
+      }
+      if (!(await distinctFiles(input.fs, variant, dest))) {
         // This package's own entry, the very file under its old spelling
         // (a case-insensitive volume): it is replaced in place while intact.
         if ((await ownedPathHash(input.fs, variant)) !== installed) {
@@ -231,15 +235,22 @@ export async function planProjectedFiles(
         ops.push({ expectHash: installed, kind: "remove-owned", path: variant });
         replacesVariant = true;
         exists = false;
-      } else if (installed === undefined) {
-        // Someone else's entry under another spelling: the collision rules
-        // apply to it exactly as to the destination itself.
-        target = variant;
-        exists = true;
-        ownsDest = false;
       }
       // This package's entry as a distinct file (a case-sensitive volume) is
       // a rename: the new spelling is written and the old one retires below.
+    }
+    if (unownedVariants.length > 1) {
+      // Several other spellings: nothing here can say which one is meant.
+      unresolved.push(...unownedVariants);
+      continue;
+    }
+    if (unownedVariants.length === 1) {
+      // Someone else's entry under another spelling: the collision rules
+      // apply to it exactly as to the destination itself, whether or not
+      // this package also owns the exact spelling.
+      target = unownedVariants[0]!;
+      exists = true;
+      ownsDest = false;
     }
     if (!exists && !replacesVariant) {
       // A destination the receipt records but that is gone was deleted by the
@@ -379,24 +390,28 @@ async function retiredEntryOps(
 }
 
 /**
- * An existing entry of `root` whose name folds to `entry` but is spelled
- * differently, or null. A missing directory has none.
+ * Every existing entry of `root` whose name folds to `entry` but is spelled
+ * differently (whether or not `entry` itself exists), sorted. A missing
+ * directory has none.
  */
-async function foldedVariant(fs: ReadOnlyFs, root: string, entry: string): Promise<string | null> {
+export async function foldedVariants(
+  fs: ReadOnlyFs,
+  root: string,
+  entry: string,
+): Promise<string[]> {
   let names: string[];
   try {
     names = (await fs.readdir(root)).map((item) => item.name);
   } catch (error) {
     if (nullIfAbsent(error) === null) {
-      return null;
+      return [];
     }
     throw error;
   }
-  if (names.includes(entry)) {
-    return null;
-  }
-  const match = names.sort().find((name) => foldName(name) === foldName(entry));
-  return match === undefined ? null : join(root, match);
+  return names
+    .filter((name) => name !== entry && foldName(name) === foldName(entry))
+    .sort()
+    .map((name) => join(root, name));
 }
 
 /**
@@ -405,7 +420,11 @@ async function foldedVariant(fs: ReadOnlyFs, root: string, entry: string): Promi
  * exist with a different device or inode. Without physical identity the
  * answer is no, so nothing is ever deleted on a guess.
  */
-async function distinctFiles(fs: ReadOnlyFs, path: string, replacement: string): Promise<boolean> {
+export async function distinctFiles(
+  fs: ReadOnlyFs,
+  path: string,
+  replacement: string,
+): Promise<boolean> {
   const other = await fs.lstat(replacement).catch(nullIfAbsent);
   if (other === null) {
     return true;

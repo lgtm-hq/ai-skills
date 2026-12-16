@@ -352,7 +352,9 @@ async function undoMarkerBlocks(
   label: string,
   keep: (path: string, why: string) => void,
 ): Promise<JournalOp | null> {
-  const decode = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  // As `readShared` reads them: a byte-order mark stays part of the text.
+  const decode = (bytes: Uint8Array) =>
+    new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   let written: string;
   let before: string;
   let text: string;

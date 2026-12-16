@@ -180,6 +180,16 @@ export async function composeInstallPlans(
         replace: lockedNative(composition.existing, agent),
       }),
     );
+    // A cutover from file delivery: the standalone role entries this package
+    // installed for the host retire (hash-checked), since the plugin tree now
+    // carries its roles. Only with a complete inventory.
+    if (composition.items !== undefined) {
+      // Role entries only: the skills travel in the native plan.
+      const retiring = { ...composition, items: [], skills: [] };
+      for (const role of laneRoles(retiring, agent)) {
+        plans.push(await planLane(retiring, agent, PROJECTOR_EXPLODE, fs, {}, role));
+      }
+    }
   }
   assertDistinctRoleDestinations(plans);
   // One exclude edit and one edit per shared file for the whole transaction;

@@ -1,4 +1,4 @@
-import { dirname, join, relative, sep } from "node:path";
+import nodePath, { dirname, join, relative, sep } from "node:path";
 
 import { assertRealDirectories } from "../../journal/journal.ts";
 import { verifyPlanOps } from "../execute.ts";
@@ -39,6 +39,9 @@ import {
   PLUGIN_MANIFESTS,
 } from "./drop.ts";
 import { CURSOR_HOST } from "./host.ts";
+
+/** A `node:path` implementation (`path.win32` or `path.posix`). */
+type PlatformPath = typeof nodePath.posix;
 
 const DROP_HOSTS = [CURSOR_HOST.id];
 
@@ -231,9 +234,18 @@ async function replaceableManifest(input: PlanInput, path: string): Promise<bool
   if (input.options?.ownedHashes === undefined) {
     // A legacy lock only ever owned the Claude-compatible manifest; matching
     // bytes never make a Cursor manifest the gateway's.
-    return path.endsWith(`${sep}${PLUGIN_MANIFEST}`);
+    return isLegacyManifest(path);
   }
   return ownRecordedHash(input, path) === current;
+}
+
+/**
+ * Whether `path` is the Claude-compatible manifest a legacy lock always
+ * owned. `PLUGIN_MANIFEST` is POSIX; the comparison uses the platform's own
+ * separators (`.claude-plugin\\plugin.json` on Windows).
+ */
+export function isLegacyManifest(path: string, api: PlatformPath = nodePath): boolean {
+  return api.normalize(path).endsWith(`${api.sep}${api.join(...PLUGIN_MANIFEST.split("/"))}`);
 }
 
 /**

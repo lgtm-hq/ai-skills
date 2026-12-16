@@ -23,8 +23,18 @@ import type {
   SemanticLoss,
 } from "../adapters/types.ts";
 
-/** Who may invoke a capability. */
-export type Invocation = "model" | "user-only";
+/**
+ * Who may invoke a capability: both the model and the user (`model`), the
+ * user only, or the model only (`user-invocable: false`).
+ */
+export type Invocation = "model" | "user-only" | "model-only";
+
+/** The invokers each invocation state allows. */
+const INVOKERS: Record<Invocation, ReadonlySet<"model" | "user">> = {
+  model: new Set(["model", "user"]),
+  "model-only": new Set(["model"]),
+  "user-only": new Set(["user"]),
+};
 
 /** When an instruction is in effect. */
 export type Activation =
@@ -188,7 +198,14 @@ function splitTopLevel(text: string): string[] {
  * Display form of each field's value, for loss messages and receipts.
  */
 export function describeInvocation(invocation: Invocation): string {
-  return invocation === "user-only" ? "user-only" : "model-invocable";
+  switch (invocation) {
+    case "user-only":
+      return "user-only";
+    case "model-only":
+      return "model-only";
+    case "model":
+      return "model-invocable";
+  }
 }
 
 function describeActivation(activation: Activation): string {
@@ -214,8 +231,12 @@ export function diffSemantics(source: Semantics, delivered: Semantics): Semantic
   const lost: SemanticLoss[] = [];
   if (source.invocation !== null && delivered.invocation !== source.invocation) {
     const to = delivered.invocation ?? "model";
+    // Narrowing only when every delivered invoker was already allowed; a
+    // new invoker (the user for a model-only workflow) is widening.
+    const allowed = INVOKERS[source.invocation];
+    const narrowing = [...INVOKERS[to]].every((invoker) => allowed.has(invoker));
     lost.push({
-      effect: source.invocation === "user-only" ? "widening" : "narrowing",
+      effect: narrowing ? "narrowing" : "widening",
       field: "invocation",
       from: describeInvocation(source.invocation),
       to: describeInvocation(to),
