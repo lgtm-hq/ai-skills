@@ -426,6 +426,17 @@ export interface PlanInput {
     storeSkills?: string[];
     /** Destination aliases from the receipt, keyed by `aliasKey()`. */
     aliases?: Record<string, string>;
+    /**
+     * Project scope: the root the caller's state session validated, with the
+     * identity it pinned. Host commands run only there (#584).
+     */
+    projectRoot?: { cwd: string; identity: string };
+    /**
+     * Argv of the host registrations the scope's receipt records, so an
+     * "already exists" answer can be matched to a registration the gateway
+     * made itself.
+     */
+    registrations?: string[][];
     /** Shared single files may receive a managed marker block. */
     allowMarkerBlock?: boolean;
     /**

@@ -267,7 +267,15 @@ describe("plan() purity", () => {
   test("Claude Code project plans use the project's own envelope, scope and root", async () => {
     const project = { [`${CWD}/.keep`]: "" };
     const plan = await claudeCliAdapter.plan(
-      input("claude-code", { mode: "native-plugin", scope: "project" }, project),
+      input(
+        "claude-code",
+        {
+          mode: "native-plugin",
+          options: { projectRoot: { cwd: CWD, identity: "7:7" } },
+          scope: "project",
+        },
+        project,
+      ),
     );
     const { marketplace, root } = envelopeTarget("claude-code", "project", { home: HOME }, CWD);
     // Never the user's envelope or its shared name.

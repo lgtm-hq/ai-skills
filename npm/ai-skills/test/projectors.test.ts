@@ -535,7 +535,13 @@ describe("native CLI projector", () => {
         realHome: await realpath(home),
       });
       expect(calls).toEqual([
-        ["copilot", "plugin", "marketplace", "add", join(home, ".ai-skills/native/copilot")],
+        [
+          "copilot",
+          "plugin",
+          "marketplace",
+          "add",
+          await realpath(join(home, ".ai-skills/native/copilot")),
+        ],
         ["copilot", "plugin", "install", `review@${marketplace}`],
       ]);
     } finally {
@@ -543,30 +549,24 @@ describe("native CLI projector", () => {
     }
   });
 
-  test("treats already-present marketplace add as success", async () => {
+  test("refuses an unverified already-present Copilot marketplace", async () => {
+    // No receipt records this registration and there is no host listing to
+    // check it against: an existing name may serve another directory (#584).
     const calls: string[][] = [];
-    const { home } = await installThroughPort("copilot", async (command, args) => {
-      calls.splice(calls.length, 0, [command, ...args]);
-      if (args.includes("add")) {
-        return { status: 1, stderr: "already exists", stdout: "" };
-      }
-      return { status: 0, stderr: "", stdout: "ok" };
-    });
-    try {
-      // Copilot's marketplace name is derived from its directory (#584).
-      const { marketplace } = envelopeTarget("copilot", "user", {
-        home,
-        realHome: await realpath(home),
-      });
-      expect(calls).toEqual([
-        ["copilot", "plugin", "marketplace", "add", join(home, ".ai-skills/native/copilot")],
-        ["copilot", "plugin", "install", `review@${marketplace}`],
-      ]);
-      // The local marketplace is the only source: no owner/repo slug reaches the CLI.
-      expect(calls.flat().some((argument) => /^[\w-]+\/[\w.-]+(@.+)?$/.test(argument))).toBe(false);
-    } finally {
-      await rm(home, { force: true, recursive: true });
-    }
+    await expect(
+      installThroughPort("copilot", async (command, args) => {
+        calls.splice(calls.length, 0, [command, ...args]);
+        if (args.includes("add")) {
+          return { status: 1, stderr: "already exists", stdout: "" };
+        }
+        return { status: 0, stderr: "", stdout: "ok" };
+      }),
+    ).rejects.toThrow("refused: the host already has a marketplace of this name");
+    expect(calls.map((call) => call.slice(0, 4))).toEqual([
+      ["copilot", "plugin", "marketplace", "add"],
+    ]);
+    // The local marketplace is the only source: no owner/repo slug reaches the CLI.
+    expect(calls.flat().some((argument) => /^[\w-]+\/[\w.-]+(@.+)?$/.test(argument))).toBe(false);
   });
 
   test("treats status-zero already-installed as already present", async () => {

@@ -2,7 +2,8 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { readDoctorCache } from "./doctor.ts";
 import { ADAPTERS, adapterFor, assertBuiltinPlan } from "./adapters/index.ts";
-import { nativeRecordRefusal } from "./adapters/shared/cli-registrations.ts";
+import { recordedMarketplace } from "./adapters/hosts.ts";
+import { migrationSteps, nativeRecordRefusal } from "./adapters/shared/cli-registrations.ts";
 import { nodeReadOnlyFs, sha256 } from "./adapters/fs.ts";
 import { ENVELOPE_ROLE_DIRS, recordedFileRoles } from "./adapters/roles.ts";
 import { isProjectedRole } from "./roles/cells.ts";
@@ -64,7 +65,15 @@ export interface InstallComposition {
    * The scope's receipt (read without the write lock for dry runs), so a dry
    * run and the install plan against the same ownership, aliases and blocks.
    */
-  receipt?: Pick<Receipt, "aliases" | "configKeys" | "paths" | "projections"> | null;
+  receipt?: Pick<
+    Receipt,
+    "aliases" | "configKeys" | "paths" | "projections" | "registrations"
+  > | null;
+  /**
+   * Project scope: the root the state session validated and pinned. Native
+   * host commands run only there (#584).
+   */
+  projectRoot?: { cwd: string; identity: string };
   /** `--allow-marker-block`. */
   allowMarkerBlock?: boolean;
   /** Publisher of the plugin, for qualified capability IDs. */
@@ -108,6 +117,8 @@ function receiptOptions(composition: InstallComposition): PlanInput["options"] {
         }
       : {}),
     markerBlocks,
+    ...(composition.projectRoot ? { projectRoot: composition.projectRoot } : {}),
+    registrations: (receipt?.registrations ?? []).map((registration) => registration.argv),
     createdShared: Object.entries(receipt?.configKeys ?? {}).flatMap(([key, owned]) =>
       key.startsWith(MARKER_KEY_PREFIX) && owned.created ? [key] : [],
     ),
@@ -511,7 +522,12 @@ async function planLane(
   // this scope (legacy user-wide project record, unpinned shared
   // marketplace) is refused, never widened (#584).
   if (mode === "native-plugin" && composition.existing) {
-    const refusal = nativeRecordRefusal(composition.pluginId, agent, composition.existing, scope);
+    const refusal = await nativeRecordRefusal(
+      composition.pluginId,
+      agent,
+      composition.existing,
+      scope,
+    );
     if (refusal) {
       throw new Error(refusal);
     }
@@ -532,6 +548,22 @@ async function planLane(
     scope,
   });
   assertBuiltinPlan(plan);
+  // A registration recorded under one marketplace is never silently moved to
+  // another (the envelope directory, or a linked ancestor, now resolves
+  // elsewhere): the old one would stay installed, untracked (#584).
+  const locked = composition.existing?.agents?.[agent];
+  if (
+    plan.registration &&
+    locked?.root.startsWith("cli:") &&
+    recordedMarketplace(locked) !== plan.registration.marketplace
+  ) {
+    throw new Error(
+      `${composition.pluginId} on ${agent} is registered from the marketplace ` +
+        `"${recordedMarketplace(locked)}", but its envelope now resolves to ` +
+        `"${plan.registration.marketplace}" (its directory or a linked ancestor moved). ` +
+        (await migrationSteps(composition.pluginId, composition.existing!, scope)),
+    );
+  }
   return plan;
 }
 

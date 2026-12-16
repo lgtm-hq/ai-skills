@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { lstat, realpath } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { dirname, extname, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { HOST_DEFINITIONS, nativeRoute } from "../hosts.ts";
 import type { HostExecOp, Scope } from "../types.ts";
@@ -25,7 +26,19 @@ export const FIRST_PARTY_MARKETPLACE = "ai-skills";
 export interface ExecOptions {
   /** Working directory: the recorded project root of a project-scoped registration. */
   cwd?: string;
+  /**
+   * `dev:ino` the working directory must have. With it, the command runs
+   * through the `exec-in-root` trampoline, which checks the directory it
+   * actually got (not a path) before starting the command there.
+   */
+  identity?: string;
 }
+
+/** The trampoline next to this module, in the same form (`.ts` source or built `.js`). */
+const EXEC_IN_ROOT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  `exec-in-root${extname(fileURLToPath(import.meta.url))}`,
+);
 
 /** Host CLI runner. */
 export type ExecFn = (
@@ -35,17 +48,25 @@ export type ExecFn = (
 ) => Promise<ExecResult>;
 
 /**
- * Run a CLI plugin command, in `options.cwd` when given.
+ * Run a CLI plugin command, in `options.cwd` when given. With an identity,
+ * the command is bound to that very directory through the trampoline: the
+ * path is resolved once, by the kernel, for the trampoline's own working
+ * directory, which is then checked and inherited by the command.
  */
 export function spawnExec(
   command: string,
   args: string[],
   options: ExecOptions = {},
 ): Promise<ExecResult> {
+  const bound = options.cwd !== undefined && options.identity !== undefined;
+  const [file, argv] = bound
+    ? [process.execPath, [EXEC_IN_ROOT, command, ...args]]
+    : [command, args];
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
+    const child = spawn(file, argv, {
       stdio: ["ignore", "pipe", "pipe"],
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+      ...(bound ? { env: { ...process.env, AI_SKILLS_EXEC_ROOT_IDENTITY: options.identity } } : {}),
     });
     let stdout = "";
     let stderr = "";
@@ -133,8 +154,15 @@ export async function runHostCommand(
   if (root === undefined) {
     return exec(command!, args);
   }
+  // A project command needs the identity pinned when its root was validated:
+  // without it nothing ties the run to that directory (#584).
+  if (typeof root.identity !== "string" || root.identity === "") {
+    throw new Error(
+      `Refusing to run ${argv.slice(0, 3).join(" ")} in ${root.cwd}: no pinned identity`,
+    );
+  }
   await assertExecRoot(argv, root.cwd, root.identity);
-  return exec(command!, args, { cwd: root.cwd });
+  return exec(command!, args, { cwd: root.cwd, identity: root.identity });
 }
 
 /**

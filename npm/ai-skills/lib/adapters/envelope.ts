@@ -98,15 +98,37 @@ export function marketplaceFor(host: string, scope: Scope, canonicalRoot: string
 export async function canonicalPath(fs: ReadOnlyFs, path: string): Promise<string> {
   const rest: string[] = [];
   for (let current = path; ; current = dirname(current)) {
-    const real = await fs.realpath(current).catch(() => null);
-    if (real !== null) {
-      return join(real, ...rest.reverse());
+    try {
+      return join(await fs.realpath(current), ...rest.reverse());
+    } catch (error) {
+      // Only a component that is genuinely missing lets the walk climb: a
+      // dangling link, an unreadable ancestor or an I/O error is refused
+      // rather than replaced by a lexical guess.
+      if (!isCode(error, "ENOENT")) {
+        throw error;
+      }
+      const exists = await fs.lstat(current).then(
+        () => true,
+        (missing: unknown) => {
+          if (isCode(missing, "ENOENT")) {
+            return false;
+          }
+          throw missing;
+        },
+      );
+      if (exists) {
+        throw new Error(`Cannot resolve ${current}: it is a dangling link`, { cause: error });
+      }
     }
     if (dirname(current) === current) {
-      return path;
+      throw new Error(`Cannot resolve any ancestor of ${path}`);
     }
     rest.push(basename(current));
   }
+}
+
+function isCode(error: unknown, code: string): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && error.code === code);
 }
 
 /** Name bound to one canonical absolute envelope directory. */
@@ -279,6 +301,21 @@ async function mergedPluginEntries(
  * @throws {Error} When an index a plan wrote is not valid JSON.
  */
 export function mergeSharedIndexes(plans: readonly AdapterPlan[]): void {
+  // The first add of a marketplace in this transaction is checked; a later
+  // identical add in the same transaction is that same registration.
+  const added = new Set<string>();
+  for (const plan of plans) {
+    plan.ops.forEach((op, index) => {
+      if (op.kind !== "host-exec" || op.step !== "marketplace-add") {
+        return;
+      }
+      const key = JSON.stringify(op.argv);
+      if (added.has(key)) {
+        plan.ops[index] = { ...op, tolerateAlreadyPresent: true };
+      }
+      added.add(key);
+    });
+  }
   const writes = new Map<string, Array<{ plan: AdapterPlan; index: number }>>();
   for (const plan of plans) {
     if (!plan.registration) {

@@ -4,7 +4,11 @@ import { dirname, join, sep } from "node:path";
 
 import { envelopeRoot } from "../adapters/envelope.ts";
 import { jsonBytes, nodeReadOnlyFs, sha256 } from "../adapters/fs.ts";
-import { otherScopeHoldsCliRegistration } from "../adapters/shared/cli-registrations.ts";
+import { recordedMarketplace } from "../adapters/hosts.ts";
+import {
+  otherScopeHoldsCliRegistration,
+  registeredHostScope,
+} from "../adapters/shared/cli-registrations.ts";
 import { parseCliRegistration } from "../adapters/shared/native-cli.ts";
 import type { StateScope as Scope } from "../adapters/types.ts";
 import type { LockEnvironment } from "../lockfile.ts";
@@ -50,6 +54,41 @@ export interface RollbackResult {
   remaining: string[];
   /** Deterministic report (the dry-run output). */
   text: string;
+  /**
+   * What the restored receipt keeps as installed because another scope still
+   * records it: the held plugins' records, owned paths (with the hashes left
+   * on disk) and the registrations that serve them (#584).
+   */
+  retained: Retained;
+}
+
+/** Receipt state a rollback keeps for held plugins. */
+interface Retained {
+  paths: Receipt["paths"];
+  records: Array<{ pluginId: string; agent: string; entry: Receipt["plugins"][string] }>;
+  registrations: Receipt["registrations"];
+}
+
+/**
+ * The restored receipt, reconciled with what the rollback keeps: a held
+ * plugin's record, owned paths and registrations stay exactly as they are,
+ * so the receipt describes the files and host state left in place.
+ */
+function reconcileRestore(restore: Receipt, retained: Retained): Receipt {
+  const plugins = { ...restore.plugins };
+  for (const { agent, entry, pluginId } of retained.records) {
+    const base = plugins[pluginId];
+    plugins[pluginId] = base
+      ? { ...base, agents: { ...base.agents, [agent]: entry.agents[agent]! } }
+      : { ...entry, agents: { [agent]: entry.agents[agent]! } };
+  }
+  const registrations = [...restore.registrations];
+  for (const registration of retained.registrations) {
+    if (!registrations.some((known) => sameArgv(known.argv, registration.argv))) {
+      registrations.push(registration);
+    }
+  }
+  return { ...restore, paths: { ...restore.paths, ...retained.paths }, plugins, registrations };
 }
 
 /**
@@ -87,10 +126,13 @@ export async function rollbackGeneration(options: RollbackOptions): Promise<Roll
       const result = await planRollback(options.scope, env, session.receipt);
       await guardRollbackPaths(options, session.receipt, result.ops);
       const generation = await loadGeneration(session.scopeDir, session.receipt!);
-      const restore = restoreReceipt(await generation.baseState(), {
-        root: session.root,
-        scope: session.scope,
-      });
+      const restore = reconcileRestore(
+        restoreReceipt(await generation.baseState(), {
+          root: session.root,
+          scope: session.scope,
+        }),
+        result.retained,
+      );
       await session.transact({
         hooks: options.journal,
         keepGenerations: options.keepGenerations,
@@ -159,6 +201,22 @@ async function planRollback(
   const held = new Set<number>();
   const heldDirs: string[] = [];
   const heldEntries = new Map<string, Set<string>>();
+  const retained: Retained = { paths: {}, records: [], registrations: [] };
+  // Registrations the restored generation still records stay registered.
+  const base = await txn.baseState();
+  const basePlugins = base.receipt?.plugins ?? base.plugins;
+  const baseHolds = (argv: readonly string[]) => {
+    const registration = parseCliRegistration(argv);
+    const install = registration
+      ? basePlugins[registration.pluginId]?.agents?.[registration.agent]
+      : undefined;
+    return Boolean(
+      registration &&
+      install?.root === `cli:${registration.agent}` &&
+      recordedMarketplace(install) === registration.marketplace &&
+      registeredHostScope(registration.agent, install) === registration.hostScope,
+    );
+  };
   for (const index of txn.begunIndices()) {
     const { item, progress } = txn.opAt(index);
     const op = item.op;
@@ -175,7 +233,30 @@ async function planRollback(
     }
     held.add(index);
     const envelope = envelopeRoot(registration.agent, { home: env.home ?? homedir() });
-    heldDirs.push(join(envelope, registration.pluginId));
+    const pluginDir = join(envelope, registration.pluginId);
+    heldDirs.push(pluginDir);
+    // The receipt keeps the held plugin as it is now: its record, the paths
+    // it owns in its directory and the registration this generation made.
+    const current = receipt.plugins[registration.pluginId];
+    if (current?.agents?.[registration.agent]) {
+      retained.records.push({
+        agent: registration.agent,
+        entry: current,
+        pluginId: registration.pluginId,
+      });
+      kept.push(
+        `${registration.pluginId} on ${registration.agent} stays installed (another scope ` +
+          "still records its registration)",
+      );
+    }
+    for (const [path, owned] of Object.entries(receipt.paths)) {
+      if (path === pluginDir || path.startsWith(`${pluginDir}${sep}`)) {
+        retained.paths[path] = owned;
+      }
+    }
+    retained.registrations.push(
+      ...receipt.registrations.filter((known) => sameArgv(known.argv, op.argv)),
+    );
     const indexPath = join(envelope, ".claude-plugin", "marketplace.json");
     heldEntries.set(
       indexPath,
@@ -243,6 +324,13 @@ async function planRollback(
       });
       simulated.set(op.path, hash);
       occupy(op.path);
+      // The restored receipt owns the merged index it now holds.
+      const owned = receipt.paths[op.path];
+      retained.paths[op.path] = {
+        hash,
+        owner: owned?.owner ?? item.origin.owner,
+        previousHash: owned?.previousHash ?? null,
+      };
       continue;
     }
     /** Ops that put a preimage back at `path` (a tree around kept content). */
@@ -411,6 +499,14 @@ async function planRollback(
           });
           break;
         }
+        if (baseHolds(op.argv)) {
+          // The restored receipt still lists this registration: undoing it
+          // would leave that record pointing at nothing.
+          remaining.push(
+            `${op.compensate.join(" ")} (kept: the restored generation still records it)`,
+          );
+          break;
+        }
         const created = receipt.registrations.some((registration) =>
           sameArgv(registration.argv, op.argv),
         );
@@ -445,6 +541,7 @@ async function planRollback(
     kept,
     ops,
     remaining,
+    retained,
     text: formatRollback(scope, receipt.generation, to, ops, kept, remaining, env),
     to,
   };

@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import bundleCatalog from "../../../data/bundles.json" with { type: "json" };
+import { loadBakedPlugin, loadVendors, retiredPluginMessage } from "../../catalog.ts";
 import { readInstallState, readProjectReceipts, receiptView } from "../../journal/receipts.ts";
 import { agentProjector, PROJECTOR_NATIVE } from "../../lockfile.ts";
 import type {
@@ -115,12 +116,12 @@ export async function otherScopeHoldsCliRegistration(args: {
  *   whose envelope names are now derived from their directory (Copilot): the
  *   old registration may still track an unpinned remote source.
  */
-export function nativeRecordRefusal(
+export async function nativeRecordRefusal(
   pluginId: string,
   agent: string,
   entry: PluginLockEntry,
   scope: Scope,
-): string | null {
+): Promise<string | null> {
   const install = entry.agents[agent];
   if (!install || agentProjector(entry, agent) !== PROJECTOR_NATIVE) {
     return null;
@@ -133,7 +134,7 @@ export function nativeRecordRefusal(
   if (route?.kind !== "cli" || !install.root.startsWith("cli:")) {
     return null;
   }
-  const steps = migrationSteps(pluginId, entry, scope);
+  const steps = await migrationSteps(pluginId, entry, scope);
   if (scope === "project" && recordedHostScope(install) !== "project") {
     return (
       `${pluginId} on ${agent} is recorded for this project, but an earlier gateway ` +
@@ -160,9 +161,15 @@ export function nativeRecordRefusal(
  * affected host and reinstall all of them. The reinstall is checked against
  * the catalog first: a legacy record keyed by a single skill (such as
  * `lint`) cannot be reinstalled by that ID, so the steps name the catalog
- * bundle that ships it, or say plainly that nothing restores it.
+ * bundle that ships it, or say plainly that nothing restores it. A vendor
+ * plugin is offered a reinstall only while its vendor still ships it in the
+ * current baked catalog: a retired or vanished ID gets a warning instead.
  */
-export function migrationSteps(pluginId: string, entry: PluginLockEntry, scope: Scope): string {
+export async function migrationSteps(
+  pluginId: string,
+  entry: PluginLockEntry,
+  scope: Scope,
+): Promise<string> {
   const hosts = Object.keys(entry.agents).sort();
   const agents = hosts.map((host) => `-a ${host}`).join(" ");
   const others =
@@ -170,9 +177,24 @@ export function migrationSteps(pluginId: string, entry: PluginLockEntry, scope: 
   const remove = `\`sk remove --bundle ${pluginId} --scope ${scope} ${agents} -y\`${others}`;
   const install = (bundle: string) =>
     `\`sk install --bundle ${bundle} --scope ${scope} ${agents} -y\``;
-  // Baked vendor plugins install by their recorded ID; first-party ones only
-  // as catalog bundles.
-  if (entry.vendor !== "lgtm-hq" || Object.hasOwn(CATALOG_BUNDLES, pluginId)) {
+  const irreversible = (why: string) =>
+    `${why}, so nothing reinstalls it after a removal. Remove it only if it is no longer ` +
+    `needed: ${remove}.`;
+  if (entry.vendor !== "lgtm-hq") {
+    // A vendor plugin reinstalls by its ID only while the vendor still ships it.
+    const retired = retiredPluginMessage((await loadVendors()).vendors, pluginId, entry.vendor);
+    if (retired) {
+      return irreversible(retired);
+    }
+    const baked = await loadBakedPlugin(pluginId).catch(() => null);
+    if (baked?.vendor !== entry.vendor) {
+      return irreversible(
+        `\`${pluginId}\` (vendor ${entry.vendor}) is not in the current baked catalog`,
+      );
+    }
+    return `Run ${remove}, then restore it with ${install(pluginId)}.`;
+  }
+  if (Object.hasOwn(CATALOG_BUNDLES, pluginId)) {
     return `Run ${remove}, then restore it with ${install(pluginId)}.`;
   }
   const shipping = Object.entries(CATALOG_BUNDLES)
@@ -180,10 +202,7 @@ export function migrationSteps(pluginId: string, entry: PluginLockEntry, scope: 
     .map(([id]) => id)
     .sort();
   if (shipping.length === 0) {
-    return (
-      `\`${pluginId}\` is not in any catalog bundle, so nothing reinstalls it after a ` +
-      `removal. Remove it only if it is no longer needed: ${remove}.`
-    );
+    return irreversible(`\`${pluginId}\` is not in any catalog bundle`);
   }
   return (
     `\`${pluginId}\` is not a catalog bundle of its own, so it cannot be reinstalled by that ` +
@@ -202,19 +221,19 @@ const CATALOG_BUNDLES: Readonly<Record<string, { skills: readonly string[] }>> =
  *
  * @throws {Error} With the refusal and its migration steps.
  */
-export function assertDeliverableRecords(
+export async function assertDeliverableRecords(
   plugins: Record<string, PluginLockEntry>,
   pluginIds: readonly string[],
   agents: readonly string[] | null,
   scope: Scope,
-): void {
+): Promise<void> {
   for (const pluginId of pluginIds) {
     const entry = plugins[pluginId];
     if (!entry) {
       continue;
     }
     for (const agent of agents ?? Object.keys(entry.agents)) {
-      const refusal = nativeRecordRefusal(pluginId, agent, entry, scope);
+      const refusal = await nativeRecordRefusal(pluginId, agent, entry, scope);
       if (refusal) {
         throw new Error(refusal);
       }

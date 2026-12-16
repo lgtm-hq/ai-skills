@@ -41,6 +41,35 @@ const MARKETPLACE_REUSED: Deviation = {
 };
 
 /**
+ * The project root a project registration runs in: the one the caller's
+ * state session validated and pinned, or (for a dry run or a direct caller)
+ * the project's real path with the identity read through `input.fs`. A root
+ * whose identity cannot be read is refused.
+ *
+ * @throws {Error} When no identity can be established.
+ */
+async function pinnedProjectRoot(input: PlanInput): Promise<{ cwd: string; identity: string }> {
+  const given = input.options?.projectRoot;
+  if (given) {
+    if (typeof given.identity !== "string" || given.identity === "") {
+      throw new Error(`${input.host}: the pinned project root ${given.cwd} has no identity`);
+    }
+    return given;
+  }
+  const real = await input.fs.realpath(input.env.cwd);
+  const info = await input.fs.lstat(real);
+  if (
+    info.isSymbolicLink() ||
+    !info.isDirectory() ||
+    info.dev === undefined ||
+    info.ino === undefined
+  ) {
+    throw new Error(`${input.host}: cannot pin the identity of the project root ${real}`);
+  }
+  return { cwd: real, identity: `${info.dev}:${info.ino}` };
+}
+
+/**
  * Native plugin delivery through a host's plugin CLI.
  *
  * The plan renders the kept set as a local marketplace envelope and
@@ -120,32 +149,38 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
       // The host registers where the request asks: a project registration
       // runs in the project's real root and serves its own marketplace.
       const hostScope = input.scope;
-      const projectRoot =
-        hostScope === "project" ? await input.fs.realpath(input.env.cwd) : undefined;
+      // A project registration runs in the root the caller's state session
+      // validated and pinned; it is never resolved again here.
+      const pinned = hostScope === "project" ? await pinnedProjectRoot(input) : undefined;
+      const projectRoot = pinned?.cwd;
       const { root } = envelopeTarget(input.host, hostScope, input.env, projectRoot);
       // A derived name is bound to the fully resolved directory, every linked
-      // ancestor included: a repointed `~/.ai-skills/native` gets another name,
-      // so an "already exists" answer can only be this very directory.
-      const marketplace = marketplaceFor(
-        input.host,
-        hostScope,
-        await canonicalPath(input.fs, root),
-      );
+      // ancestor included, and that canonical directory is what is registered:
+      // a repointed `~/.ai-skills/native` gets another name and path.
+      const canonicalRoot = await canonicalPath(input.fs, root);
+      const marketplace = marketplaceFor(input.host, hostScope, canonicalRoot);
+      const derived = !(hostScope === "user" && route.userMarketplace !== undefined);
       const plugin = `${input.kept.pluginId}@${marketplace}`;
       const scope = cliScopeArgs(input.host, hostScope);
-      // The root's identity is pinned at plan time and checked again before
-      // every project command, so a directory swapped in later is refused.
-      const rootInfo =
-        projectRoot === undefined ? null : await input.fs.lstat(projectRoot).catch(() => null);
-      const cwd =
-        projectRoot === undefined
-          ? {}
-          : {
-              cwd: projectRoot,
-              ...(rootInfo?.dev === undefined || rootInfo.ino === undefined
-                ? {}
-                : { cwdIdentity: `${rootInfo.dev}:${rootInfo.ino}` }),
-            };
+      const addArgv = [
+        route.binary,
+        "plugin",
+        "marketplace",
+        "add",
+        derived ? canonicalRoot : root,
+        ...scope,
+      ];
+      // There is no host listing to check a mapping against, so "already
+      // exists" for a derived name is accepted only when this scope's receipt
+      // records this very registration; otherwise the add refuses it. The
+      // fixed user name is the recorded `existing-marketplace-kept` deviation.
+      const verified =
+        !derived ||
+        (input.options?.registrations ?? []).some(
+          (argv) =>
+            argv.length === addArgv.length && argv.every((word, at) => word === addArgv[at]),
+        );
+      const cwd = pinned ? { cwd: pinned.cwd, cwdIdentity: pinned.identity } : {};
       // Role entries and skill restrictions are judged before any op exists,
       // against the scope the host registration really reaches.
       const effective = { effectiveScope: hostScope };
@@ -189,12 +224,10 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
             {
               kind: "host-exec",
               step: "marketplace-add",
-              argv: [route.binary, "plugin", "marketplace", "add", root, ...scope],
+              argv: addArgv,
               compensate: null,
               ...cwd,
-              // A derived name can only be this directory; the fixed user
-              // name is the recorded `existing-marketplace-kept` deviation.
-              tolerateAlreadyPresent: true,
+              tolerateAlreadyPresent: verified,
             },
             {
               kind: "host-exec",

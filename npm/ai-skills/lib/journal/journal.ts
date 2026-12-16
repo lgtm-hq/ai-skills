@@ -26,6 +26,7 @@ import {
   execRootOf,
   isAlreadyPresent,
   isProjectScoped,
+  pinnedExecRoot,
   runHostCommand,
   spawnExec,
 } from "../adapters/shared/native-cli.ts";
@@ -661,16 +662,27 @@ export class JournalTxn {
    * project root this transaction recorded, or is refused when there is
    * none: it never falls back to the process directory (#584).
    */
-  private execRoot(
+  private async execRoot(
     op: Extract<StoredOp, { kind: "host-exec" }>,
     argv: readonly string[],
-  ): ExecRoot | undefined {
+  ): Promise<ExecRoot | undefined> {
     const recorded = execRootOf(op);
-    if (recorded || !isProjectScoped(argv)) {
+    if (recorded) {
+      if (recorded.identity === undefined) {
+        throw new Error(
+          `Refusing to run ${argv.slice(0, 3).join(" ")}: its recorded project root ` +
+            `${recorded.cwd} has no pinned identity`,
+        );
+      }
       return recorded;
     }
+    if (!isProjectScoped(argv)) {
+      return undefined;
+    }
     if (this.intent.scope === "project" && isAbsolute(this.intent.root)) {
-      return { cwd: this.intent.root };
+      // An op journaled before roots were recorded: the transaction's own
+      // recorded root, validated and pinned now.
+      return pinnedExecRoot(this.intent.root);
     }
     throw new Error(
       `Refusing to run ${argv.slice(0, 3).join(" ")}: it is project-scoped but no project ` +
@@ -806,7 +818,21 @@ export class JournalTxn {
           await begin({});
           // A project-scoped command runs in its recorded project root, never
           // in whatever directory this process (or a recovery) started in.
-          const result = await runHostCommand(exec, op.argv, this.execRoot(op, op.argv));
+          const result = await runHostCommand(exec, op.argv, await this.execRoot(op, op.argv));
+          if (
+            op.step === "marketplace-add" &&
+            !op.tolerateAlreadyPresent &&
+            !resume &&
+            isAlreadyPresent(result)
+          ) {
+            // Nothing recorded shows which directory the host's existing
+            // registration of this name serves: refuse rather than install
+            // from it (#584).
+            throw new Error(
+              `${commandLabel(op.argv)} refused: the host already has a marketplace of this ` +
+                `name, and no recorded registration shows it serves ${op.argv[4]}`,
+            );
+          }
           const tolerated =
             (op.tolerateAlreadyPresent === true && isAlreadyPresent(result)) ||
             (op.tolerateAlreadyAbsent === true && isAlreadyAbsent(result));
@@ -928,7 +954,11 @@ export class JournalTxn {
           report.remaining.push(`${op.argv.join(" ")} (${op.step})`);
           return;
         }
-        const undone = await runHostCommand(exec, op.compensate, this.execRoot(op, op.compensate));
+        const undone = await runHostCommand(
+          exec,
+          op.compensate,
+          await this.execRoot(op, op.compensate),
+        );
         const settled = op.tolerateAlreadyAbsent
           ? isAlreadyPresent(undone)
           : isAlreadyAbsent(undone);
@@ -1270,7 +1300,13 @@ async function inFlightResumable(
       return current === op.expectHash && !(await lstatOrNull(temp.trash));
     }
     case "host-exec":
-      return op.tolerateAlreadyPresent === true || op.tolerateAlreadyAbsent === true;
+      // An interrupted marketplace add is this transaction's own (its begin
+      // record says so): re-running it accepts "already exists" (#584).
+      return (
+        op.tolerateAlreadyPresent === true ||
+        op.tolerateAlreadyAbsent === true ||
+        op.step === "marketplace-add"
+      );
     case "mkdir":
     case "rmdir":
       return true;

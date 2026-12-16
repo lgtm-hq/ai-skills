@@ -888,6 +888,13 @@ export async function removeLockedAgentProjection(
     );
   }
   const root = hostScope === "project" ? dependencies.projectRoot : undefined;
+  if (root && (typeof root.identity !== "string" || root.identity === "")) {
+    // A runtime caller passing only `{ cwd }` gets no unpinned fallback.
+    throw new Error(
+      `Refusing to uninstall ${pluginId} from ${agent}: its project root ${root.cwd} has no ` +
+        "pinned identity",
+    );
+  }
   await uninstallCliPlugin({
     agent,
     ...(root ? { cwd: root.cwd, cwdIdentity: root.identity } : {}),

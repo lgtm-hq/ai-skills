@@ -13,7 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { envelopeTarget } from "../lib/adapters/envelope.ts";
 import { loadVendorIndex } from "../lib/catalog.ts";
@@ -1288,7 +1288,15 @@ describe("native projectors", () => {
       // The project's own envelope, under its own marketplace name (#584).
       const envelope = await projectEnvelope(cwd);
       expect(calls).toEqual([
-        ["claude", "plugin", "marketplace", "add", envelope.root, "--scope", "project"],
+        [
+          "claude",
+          "plugin",
+          "marketplace",
+          "add",
+          join(await realpath(cwd), relative(cwd, envelope.root)),
+          "--scope",
+          "project",
+        ],
         ["claude", "plugin", "install", `review@${envelope.marketplace}`, "--scope", "project"],
       ]);
       const lock = await readState("project", { cwd, home: cwd });
@@ -1398,7 +1406,15 @@ describe("native projectors", () => {
       // The project's own envelope, under its own marketplace name (#584).
       const envelope = await projectEnvelope(cwd);
       expect(calls).toEqual([
-        ["claude", "plugin", "marketplace", "add", envelope.root, "--scope", "project"],
+        [
+          "claude",
+          "plugin",
+          "marketplace",
+          "add",
+          join(await realpath(cwd), relative(cwd, envelope.root)),
+          "--scope",
+          "project",
+        ],
         ["claude", "plugin", "install", `review@${envelope.marketplace}`, "--scope", "project"],
       ]);
       expect(calls.some((argv) => argv.includes("uninstall"))).toBe(false);
@@ -1866,7 +1882,15 @@ describe("native projectors", () => {
       // The project's own envelope, under its own marketplace name (#584).
       const envelope = await projectEnvelope(cwd);
       expect(calls).toEqual([
-        ["claude", "plugin", "marketplace", "add", envelope.root, "--scope", "project"],
+        [
+          "claude",
+          "plugin",
+          "marketplace",
+          "add",
+          join(await realpath(cwd), relative(cwd, envelope.root)),
+          "--scope",
+          "project",
+        ],
         ["claude", "plugin", "install", `review@${envelope.marketplace}`, "--scope", "project"],
         ["claude", "plugin", "uninstall", `review@${envelope.marketplace}`, "--scope", "project"],
       ]);

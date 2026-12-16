@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -64,7 +64,8 @@ describe("install --dry-run", () => {
           await writeFile(join(catalog, "skills", name, "SKILL.md"), `# ${name}\n`);
         }
         const before = [await listTree(home), await listTree(cwd)];
-        outputs.push(await composed(home, cwd, catalog));
+        // A derived marketplace registers its canonical directory: show it as `~` too.
+        outputs.push((await composed(home, cwd, catalog)).replaceAll(await realpath(home), "~"));
         expect([await listTree(home), await listTree(cwd)]).toEqual(before);
       } finally {
         await rm(home, { force: true, recursive: true });

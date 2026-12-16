@@ -1054,7 +1054,7 @@ export async function install(
     const projectRepo = scope === "project" ? await readRepoContext(env.cwd, extras.git) : null;
     if (existing && scopedOptions.projector !== PROJECTOR_EXPLODE) {
       // Recheck under the lock: the state may have changed since the read-only pass.
-      assertDeliverableRecords(lock.plugins, [pluginId], scopedOptions.agents, deliveryScope);
+      await assertDeliverableRecords(lock.plugins, [pluginId], scopedOptions.agents, deliveryScope);
     }
     for (const agent of scopedOptions.agents) {
       if (!scopedOptions.projector && existing?.agents[agent]) {
@@ -1230,6 +1230,7 @@ export async function install(
       sources: { explode: explodeSources, native: nativeSources },
       storeRoot: extras.storeRoot ?? defaultStoreRoot(scope, environment),
       version: bakedPlugin?.version ?? vendor?.sha ?? getPackageVersion(),
+      ...(pinnedRoot ? { projectRoot: pinnedRoot } : {}),
     };
     const plans = await composeInstallPlans(composition);
     if (extras.dryRun || !session) {
@@ -1379,7 +1380,7 @@ export async function preflightInstall(
     if (!states.has(scope)) {
       states.set(scope, readInstallState(scope, lockEnvironment ?? {}));
     }
-    assertDeliverableRecords(
+    await assertDeliverableRecords(
       (await states.get(scope)!).plugins,
       [batch.bundle ?? batch.vendor ?? batch.skills[0] ?? "plugin"],
       batch.agents,

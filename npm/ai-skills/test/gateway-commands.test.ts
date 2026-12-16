@@ -24,7 +24,7 @@ import { hashFile } from "../lib/lockfile.ts";
 import { getPackageVersion } from "../lib/package-version.ts";
 import bundleCatalog from "../data/bundles.json" with { type: "json" };
 import vendorCatalog from "../data/vendors.json" with { type: "json" };
-import { readState, skillSources, writeLegacyLock } from "./fixtures/state.ts";
+import { editState, readState, skillSources, writeLegacyLock } from "./fixtures/state.ts";
 
 // These integration tests project the current catalog, not historical vendor pins.
 const anthropics = vendorCatalog.vendors.find((vendor) => vendor.id === "anthropics");
@@ -126,6 +126,22 @@ async function withProject(
   } finally {
     await rm(base, { force: true, recursive: true });
   }
+}
+
+/**
+ * Give the project's Claude record the marketplace its envelope derives, as an
+ * install records it (a record without one is the shared `ai-skills` name).
+ */
+async function recordProjectMarketplace(project: Project): Promise<void> {
+  const { marketplace } = envelopeTarget(
+    "claude-code",
+    "project",
+    { home: project.home, realHome: await realpath(project.home) },
+    await realpath(project.cwd),
+  );
+  await editState("project", project.env, (plugins) => {
+    plugins.review!.agents["claude-code"]!.marketplace = marketplace;
+  });
 }
 
 /** The legacy lock file stays byte-identical and no receipt is committed. */
@@ -1042,6 +1058,7 @@ describe("gateway maintenance commands", () => {
     await withProject(
       stale,
       async (project) => {
+        await recordProjectMarketplace(project);
         const calls: string[][] = [];
         await updateSkills(options, {
           exec: async (command, args) => {
@@ -1165,6 +1182,7 @@ describe("gateway maintenance commands", () => {
       },
     };
     await withProject(nativeLock, async (project) => {
+      await recordProjectMarketplace(project);
       const execCalls: string[][] = [];
       const cwds: Array<string | undefined> = [];
       await updateSkills(options, {
@@ -1189,7 +1207,8 @@ describe("gateway maintenance commands", () => {
         real,
       );
       expect(execCalls).toEqual([
-        ["claude", "plugin", "marketplace", "add", envelope, "--scope", "project"],
+        // A derived marketplace registers its canonical directory.
+        ["claude", "plugin", "marketplace", "add", await realpath(envelope), "--scope", "project"],
         ["claude", "plugin", "install", `review@${name}`, "--scope", "project"],
       ]);
       expect(cwds).toEqual([real, real]);

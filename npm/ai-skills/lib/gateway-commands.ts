@@ -177,7 +177,7 @@ export async function updateSkills(
       null,
       scopeFromState(scope),
     );
-  deliverable((await readInstallState(scope, environment)).plugins);
+  await deliverable((await readInstallState(scope, environment)).plugins);
   return withStateSession(
     {
       env: environment,
@@ -202,7 +202,9 @@ export async function updateSkills(
             ? dependencies.isInstalled(pluginId, entry, lockScope)
             : isPluginInstalled(pluginId, entry, lockScope)),
       );
-      deliverable(session.view.plugins);
+      await deliverable(session.view.plugins);
+      // The project root this session validated, pinned for host commands.
+      const updateRoot = scope === "project" ? await pinnedExecRoot(session.root) : undefined;
       const selected = await selectPlugins(prunedLock.plugins, options.skills, "update");
       const { vendors } = await loadVendors();
       const updated = [];
@@ -291,6 +293,7 @@ export async function updateSkills(
             publisher: entry.vendor,
             receipt: session.receipt,
             repo,
+            ...(updateRoot ? { projectRoot: updateRoot } : {}),
           },
           undefined,
           { finalize: false },
