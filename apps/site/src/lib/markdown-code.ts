@@ -2,21 +2,32 @@
  * Markdown structure shared by the mirror link rewriter and the artifact gate,
  * so both see the same links and the same literal code.
  *
- * Fenced code blocks and inline code spans are replaced with placeholders;
- * `unmask` puts the original text back. Fences follow CommonMark: a closing
- * fence uses the opening character, is at least as long and has only
- * whitespace after it, and a backtick fence's info string may not contain a
- * backtick. Inline spans follow CommonMark too: a span opened by a run of N
- * backticks ends at the next run of exactly N backticks in the same paragraph,
- * so a span may cross line breaks but not a blank line, and a run with no
- * closing partner is literal text.
+ * Code blocks (fenced and indented, including inside lists and blockquotes)
+ * and inline code spans are identified with the same CommonMark + GFM parser
+ * Astro uses (`unified` + `remark-parse` + `remark-gfm`) and replaced with
+ * placeholders; `unmask` puts the original source slices back verbatim.
  */
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 
 const OPEN = "";
 const CLOSE = "";
 const PLACEHOLDER = /(\d+)/g;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
+
+const MARKDOWN_PARSER = unified().use(remarkParse).use(remarkGfm);
+
+interface MdastNode {
+  type?: string;
+  position?: {
+    start?: { offset?: number };
+    end?: { offset?: number };
+  };
+  children?: MdastNode[];
+}
 
 export interface MaskedMarkdown {
   /** The text with code replaced by placeholders. */
@@ -48,309 +59,55 @@ export function closesFence(line: string, fence: string): boolean {
   return Boolean(closing && closing[0] === fence[0] && closing.length >= fence.length);
 }
 
-/** Mask inline code spans in one paragraph (no blank lines inside). */
-function maskInline(paragraph: string, store: (code: string) => string): string {
-  let out = "";
-  let index = 0;
-  while (index < paragraph.length) {
-    const open = paragraph.indexOf("`", index);
-    if (open === -1) {
-      out += paragraph.slice(index);
-      break;
+/** Collect exact source ranges of all `code` and `inlineCode` nodes from an mdast tree. */
+function collectCodeRanges(
+  node: MdastNode,
+  offset: number,
+  ranges: { start: number; end: number }[],
+): void {
+  if (node.type === "code" || node.type === "inlineCode") {
+    const start = node.position?.start?.offset;
+    const end = node.position?.end?.offset;
+    if (start !== undefined && end !== undefined && end > start) {
+      ranges.push({ start: start + offset, end: end + offset });
     }
-    let openEnd = open;
-    while (paragraph[openEnd] === "`") openEnd += 1;
-    const width = openEnd - open;
-    let close = -1;
-    let search = openEnd;
-    while (search < paragraph.length) {
-      const start = paragraph.indexOf("`", search);
-      if (start === -1) break;
-      let end = start;
-      while (paragraph[end] === "`") end += 1;
-      if (end - start === width) {
-        close = end;
-        break;
-      }
-      search = end;
-    }
-    if (close === -1) {
-      out += paragraph.slice(index, openEnd);
-      index = openEnd;
-      continue;
-    }
-    out += paragraph.slice(index, open) + store(paragraph.slice(open, close));
-    index = close;
+    return;
   }
-  return out;
+  if (!node.children) return;
+  for (const child of node.children) {
+    collectCodeRanges(child, offset, ranges);
+  }
 }
 
-const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$/;
-const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
-const LIST_MARKER = /^( {0,3})([-*+]|(\d{1,9})[.)])([ \t]*)(.*)$/;
-
-/** Strip up to `maxDepth` leading CommonMark blockquote markers (`>` with optional single space). */
-function stripBlockquotes(
-  line: string,
-  maxDepth = Number.POSITIVE_INFINITY,
-): { depth: number; rest: string } {
-  let depth = 0;
-  let rest = line;
-  while (depth < maxDepth) {
-    const match = /^ {0,3}> ?/.exec(rest);
-    if (!match) break;
-    depth += 1;
-    rest = rest.slice(match[0].length);
-  }
-  return { depth, rest };
-}
-
-/** Measure leading indentation in CommonMark columns (tab stops every 4). */
-function leadingColumns(line: string, startCol = 0): number {
-  let col = startCol;
-  for (const char of line) {
-    if (char === " ") col += 1;
-    else if (char === "\t") col += 4 - (col % 4);
-    else break;
-  }
-  return col - startCol;
-}
-
-/** Strip up to `target` columns of leading whitespace, expanding any split tab into spaces. */
-function stripColumns(line: string, target: number): string {
-  let col = 0;
-  let index = 0;
-  while (index < line.length && col < target) {
-    const char = line[index];
-    if (char === " ") {
-      col += 1;
-      index += 1;
-    } else if (char === "\t") {
-      const next = col + (4 - (col % 4));
-      index += 1;
-      if (next > target) return " ".repeat(next - target) + line.slice(index);
-      col = next;
-    } else {
-      break;
-    }
-  }
-  return line.slice(index);
-}
-
-/** Parse a CommonMark list marker at the start of `rest` (already stripped to `baseCol`). */
-function parseListMarker(
-  rest: string,
-  baseCol: number,
-  inParagraph: boolean,
-): { contentCol: number; isIndentedCode: boolean; rest: string } | undefined {
-  if (THEMATIC_BREAK.test(rest)) return undefined;
-  const match = LIST_MARKER.exec(rest);
-  if (!match) return undefined;
-  const spacesBefore = match[1] ?? "";
-  const marker = match[2] ?? "";
-  const digits = match[3];
-  const afterWs = match[4] ?? "";
-  const content = match[5] ?? "";
-  if (afterWs.length === 0 && content.length > 0) return undefined;
-  if (inParagraph && (content.trim() === "" || (digits !== undefined && digits !== "1"))) {
-    return undefined;
-  }
-  const markerEndCol = baseCol + spacesBefore.length + marker.length;
-  const wsCols = leadingColumns(afterWs, markerEndCol);
-  if (content.trim() === "" || wsCols === 0) {
-    return { contentCol: markerEndCol + 1, isIndentedCode: false, rest: "" };
-  }
-  if (wsCols > 4) {
-    return { contentCol: markerEndCol + 1, isIndentedCode: true, rest: content };
-  }
-  return { contentCol: markerEndCol + wsCols, isIndentedCode: false, rest: content };
-}
-
-/** Mask fenced code blocks, indented code blocks, and inline code spans in a Markdown document. */
+/**
+ * Mask fenced code blocks, indented code blocks, and inline code spans in a
+ * Markdown document using CommonMark + GFM parsing (matching Astro).
+ */
 export function maskMarkdownCode(markdown: string): MaskedMarkdown {
-  const pieces: string[] = [];
-  const store = (code: string): string => {
-    pieces.push(code);
-    return `${OPEN}${pieces.length - 1}${CLOSE}`;
-  };
-  const lines = markdown.split("\n");
-  const out: string[] = [];
-  let paragraph: string[] = [];
-  let listCols: number[] = [];
-  let quoteDepth = 0;
-  const flush = (): void => {
-    if (paragraph.length > 0) out.push(maskInline(paragraph.join("\n"), store));
-    paragraph = [];
-  };
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index] ?? "";
-    const { depth, rest: afterQuote } = stripBlockquotes(line);
-    if (depth !== quoteDepth) {
-      flush();
-      listCols = [];
-      quoteDepth = depth;
-    }
-    if (afterQuote.trim() === "") {
-      flush();
-      out.push(line);
-      continue;
-    }
-    const indent = leadingColumns(afterQuote);
-    const poppedCols = [...listCols];
-    while (poppedCols.length > 0 && indent < (poppedCols[poppedCols.length - 1] ?? 0)) {
-      poppedCols.pop();
-    }
-    const poppedBase = poppedCols[poppedCols.length - 1] ?? 0;
-    const poppedInner = stripColumns(afterQuote, poppedBase);
-    const poppedThematic = THEMATIC_BREAK.test(poppedInner);
-    const poppedHeading = ATX_HEADING.test(poppedInner);
-    const poppedFence = openingFence(poppedInner);
-    const poppedList = parseListMarker(poppedInner, poppedBase, paragraph.length > 0);
-    if (
-      paragraph.length === 0 ||
-      poppedThematic ||
-      poppedHeading ||
-      poppedFence !== undefined ||
-      poppedList !== undefined
-    ) {
-      listCols = poppedCols;
-    }
-    const containerCol = listCols[listCols.length - 1] ?? 0;
-    const inner = stripColumns(afterQuote, containerCol);
-
-    if (poppedThematic && listCols === poppedCols) {
-      flush();
-      out.push(line);
-      continue;
-    }
-    if (poppedHeading && listCols === poppedCols) {
-      flush();
-      out.push(maskInline(line, store));
-      continue;
-    }
-    if (poppedList && listCols === poppedCols) {
-      flush();
-      listCols = [...listCols, poppedList.contentCol];
-      if (poppedList.isIndentedCode) {
-        out.push(store(line));
-        continue;
-      }
-      let nextCol = poppedList.contentCol;
-      let restAfterMarker = poppedList.rest;
-      let maskedMarkerLine = false;
-      for (;;) {
-        const nested = parseListMarker(restAfterMarker, nextCol, false);
-        if (!nested) break;
-        listCols.push(nested.contentCol);
-        nextCol = nested.contentCol;
-        if (nested.isIndentedCode) {
-          out.push(store(line));
-          maskedMarkerLine = true;
-          break;
-        }
-        restAfterMarker = nested.rest;
-      }
-      if (maskedMarkerLine) {
-        continue;
-      }
-      if (THEMATIC_BREAK.test(restAfterMarker)) {
-        out.push(line);
-        continue;
-      }
-      if (ATX_HEADING.test(restAfterMarker)) {
-        out.push(maskInline(line, store));
-        continue;
-      }
-      const listFence = openingFence(restAfterMarker);
-      if (listFence) {
-        const block = [line];
-        let end = index + 1;
-        for (; end < lines.length; end += 1) {
-          const candidate = lines[end] ?? "";
-          const candQuote = stripBlockquotes(candidate, depth);
-          if (candQuote.depth < depth) {
-            end -= 1;
-            break;
-          }
-          if (candQuote.rest.trim() === "") {
-            block.push(candidate);
-            continue;
-          }
-          if (leadingColumns(candQuote.rest) < nextCol) {
-            end -= 1;
-            break;
-          }
-          block.push(candidate);
-          if (closesFence(stripColumns(candQuote.rest, nextCol), listFence)) break;
-        }
-        out.push(store(block.join("\n")));
-        index = end;
-        continue;
-      }
-      if (restAfterMarker.trim() === "") {
-        out.push(line);
-      } else {
-        paragraph.push(line);
-      }
-      continue;
-    }
-    const fence = openingFence(inner);
-    if (fence) {
-      flush();
-      const block = [line];
-      let end = index + 1;
-      for (; end < lines.length; end += 1) {
-        const candidate = lines[end] ?? "";
-        const candQuote = stripBlockquotes(candidate, depth);
-        if (candQuote.depth < depth) {
-          end -= 1;
-          break;
-        }
-        if (candQuote.rest.trim() === "") {
-          block.push(candidate);
-          continue;
-        }
-        if (containerCol > 0 && leadingColumns(candQuote.rest) < containerCol) {
-          end -= 1;
-          break;
-        }
-        block.push(candidate);
-        if (closesFence(stripColumns(candQuote.rest, containerCol), fence)) break;
-      }
-      out.push(store(block.join("\n")));
-      index = end;
-      continue;
-    }
-    if (paragraph.length === 0 && indent >= containerCol + 4) {
-      const block = [line];
-      let end = index;
-      while (end + 1 < lines.length) {
-        const next = lines[end + 1] ?? "";
-        const nextQuote = stripBlockquotes(next, depth);
-        if (nextQuote.depth < depth) break;
-        if (nextQuote.rest.trim() === "" || leadingColumns(nextQuote.rest) >= containerCol + 4) {
-          block.push(next);
-          end += 1;
-        } else {
-          break;
-        }
-      }
-      while (
-        block.length > 1 &&
-        stripBlockquotes(block[block.length - 1] ?? "", depth).rest.trim() === ""
-      ) {
-        block.pop();
-        end -= 1;
-      }
-      out.push(store(block.join("\n")));
-      index = end;
-      continue;
-    }
-    paragraph.push(line);
+  const ranges: { start: number; end: number }[] = [];
+  const frontmatter = FRONTMATTER.exec(markdown)?.[0] ?? "";
+  const bodyOffset = frontmatter.length;
+  if (bodyOffset > 0) {
+    ranges.push({ start: 0, end: bodyOffset });
   }
-  flush();
+  const tree = MARKDOWN_PARSER.parse(markdown.slice(bodyOffset)) as MdastNode;
+  collectCodeRanges(tree, bodyOffset, ranges);
+  ranges.sort((a, b) => a.start - b.start);
+
+  const pieces: string[] = [];
+  let masked = "";
+  let cursor = 0;
+  for (const { start, end } of ranges) {
+    if (start < cursor) continue;
+    masked += markdown.slice(cursor, start);
+    pieces.push(markdown.slice(start, end));
+    masked += `${OPEN}${pieces.length - 1}${CLOSE}`;
+    cursor = end;
+  }
+  masked += markdown.slice(cursor);
+
   return {
-    masked: out.join("\n"),
+    masked,
     unmask: (text) => text.replace(PLACEHOLDER, (_, index: string) => pieces[Number(index)] ?? ""),
   };
 }

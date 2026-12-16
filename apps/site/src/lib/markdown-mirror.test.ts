@@ -366,4 +366,28 @@ describe("fences and link destinations", () => {
     );
     expect(artifactHrefs(proseAndPrefixed)).toEqual(["artifacts.md"]);
   });
+
+  it("handles ordered list siblings, lazy blockquote continuations, and escaped backticks like Astro", () => {
+    const orderedSiblings = ["9. First", "10. Second", "", "       [live](glossary.md)"].join("\n");
+    expect(rewriteMirrorLinks(orderedSiblings, source, options)).toBe(
+      ["9. First", "10. Second", "", "       [live](/ai-skills/docs/glossary.md)"].join("\n"),
+    );
+    expect(artifactHrefs(orderedSiblings)).toEqual(["glossary.md"]);
+
+    const lazyCode = ["> example `a", "[inside](glossary.md)`"].join("\n");
+    expect(rewriteMirrorLinks(lazyCode, source, options)).toBe(lazyCode);
+    expect(artifactHrefs(lazyCode)).toEqual([]);
+
+    const lazyLink = ["> Quote", "    [continued](glossary.md)"].join("\n");
+    expect(rewriteMirrorLinks(lazyLink, source, options)).toBe(
+      ["> Quote", "    [continued](/ai-skills/docs/glossary.md)"].join("\n"),
+    );
+    expect(artifactHrefs(lazyLink)).toEqual(["glossary.md"]);
+
+    const escapedBacktick = "\\` [guide](glossary.md) `";
+    expect(rewriteMirrorLinks(escapedBacktick, source, options)).toBe(
+      "\\` [guide](/ai-skills/docs/glossary.md) `",
+    );
+    expect(artifactHrefs(escapedBacktick)).toEqual(["glossary.md"]);
+  });
 });
