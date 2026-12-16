@@ -10,22 +10,23 @@
 Give your coding agent instructions for reviewing a change, writing tests or
 opening a pull request. Pick a package from the catalog or read a skill first.
 
+> [!TIP]
 > **Using an AI agent?**
 > After the site launches, start at `https://lgtm-hq.github.io/ai-skills/llms.txt`.
 
 ## Install
 
-To install the review skills for Cursor, open the matching [release][releases]
-source directory in a terminal. You need Bun, its global bin directory on
-`PATH` and Node.js 20 or later for the v0.33.0 gateway.
+To install the review skills for Cursor, start in an empty directory.
+You need Git, Bun with its global bin directory on `PATH`, and Node.js 20 or
+later. Keep the checkout and CLI pinned to the same release.
 
 ```bash
+git clone --depth 1 --branch v0.33.0 https://github.com/lgtm-hq/ai-skills.git .
 bun add --global --ignore-scripts @lgtm-hq/ai-skills@0.33.0
 sk install -y --global -a cursor --bundle review --projector explode
-sk list --global
 ```
 
-Look for `review` in the output. Pin the source and CLI to the same release.
+Expect `1 installed` on a fresh install. Run `sk list --global` to see `review`.
 The [v0.33.0 gateway](docs/legacy-v1.md) needs the checkout for first-party
 skills. It has no platform runtime packages or `catalog.tgz`.
 
@@ -117,7 +118,9 @@ Upgrade the pinned launcher before `sk update --global` to change the default
 release. Use `sk rollback --global` to restore the previous generation.
 The engine checks file hashes before replacing owned files.
 
-Review executable capabilities with `sk plan` and approvals with `sk trust list`.
+The v0.34.0 launcher adds `sk plan` to review executable capabilities and
+`sk trust list` to inspect approvals.
+
 [Trust grants](docs/artifacts.md#approving-executable-capabilities) bind the
 origin, digest and execution details. Approval does not install hooks or
 integration servers into host configuration.

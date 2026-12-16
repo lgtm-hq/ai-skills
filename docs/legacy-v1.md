@@ -8,10 +8,10 @@ on main has a different command set.
 
 ## Install from a matching checkout
 
-Run the [README quickstart](../README.md#install) from the root of the
-matching release source tree. The gateway needs `skills/` and
-`.claude-plugin/marketplace.json` for managed first-party installs.
-An empty directory produces a "No local artifact" error.
+The [README quickstart](../README.md#install) clones the release into an
+empty directory. If you already have that checkout, skip the clone and run
+the remaining commands at its root. Without `skills/` and
+`.claude-plugin/marketplace.json`, managed installs report "No local artifact".
 
 Use `--global` for the user or `--project` for a repository. With `-y`, name
 the scope, agent and plugin explicitly. In v0.33.0, use `--projector explode`

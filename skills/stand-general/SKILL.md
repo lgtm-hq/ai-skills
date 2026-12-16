@@ -1,6 +1,6 @@
 ---
 name: stand-general
-description: Global coding standards for all projects and languages. Use when writing any code. Covers linting with lintro, testing with coverage, semantic commits, PR creation, and pre-push AI review with coderabbit, greptile, and lintro review CLIs.
+description: Global coding standards for all projects and languages. Use when writing any code or public documentation. Covers linting with lintro, testing with coverage, semantic commits, PR creation, and pre-push AI review with coderabbit, greptile, and lintro review CLIs.
 ---
 
 # Coding Standards
