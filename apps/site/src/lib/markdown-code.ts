@@ -16,7 +16,7 @@ const CLOSE = "";
 const PLACEHOLDER = /(\d+)/g;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
+const FRONTMATTER = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)??---[ \t]*(?=\r?\n|$)/;
 
 const MARKDOWN_PARSER = unified().use(remarkParse).use(remarkGfm);
 
@@ -122,7 +122,9 @@ export interface InlineDestination {
   raw: string;
 }
 
-const TITLE_AND_CLOSE = /^(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*\)/;
+const LEADING_LINK_WS = /^[ \t]*(?:\r?\n[ \t]*)?/;
+const TITLE_AND_CLOSE =
+  /^(?:(?:[ \t]+(?:\r?\n[ \t]*)?|\r?\n[ \t]*)(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*(?:\r?\n[ \t]*)?\)/;
 
 /** End of an unbracketed destination: whitespace or an unbalanced `)`. */
 function plainDestinationEnd(text: string, start: number): number | undefined {
@@ -159,8 +161,8 @@ export function inlineDestinations(text: string): InlineDestination[] {
     const marker = text.indexOf("](", from);
     if (marker === -1) break;
     from = marker + 2;
-    let start = from;
-    while (text[start] === " " || text[start] === "\t") start += 1;
+    const ws = LEADING_LINK_WS.exec(text.slice(from))?.[0] ?? "";
+    const start = from + ws.length;
     let end: number | undefined;
     if (text[start] === "<") {
       const close = text.indexOf(">", start);

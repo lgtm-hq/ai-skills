@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.34.1] - 2026-12-16
+
+### Fixed
+
+- **distribution**: keep Windows drive paths out of tar arguments (#716) (18e97a9)
+
 ## [0.34.0] - 2026-12-16
 
 ### Added
@@ -1273,7 +1279,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI with py-lintro image, `scripts/validate.sh`, and pytest coverage ([#3])
 - Pin `lgtm-hq/lgtm-ci` reusable release workflows to commits present on GitHub ([#7])
 
-[Unreleased]: https://github.com/lgtm-hq/ai-skills/compare/v0.34.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/ai-skills/compare/v0.34.1...HEAD
+[0.34.1]: https://github.com/lgtm-hq/ai-skills/compare/v0.34.0...v0.34.1
 [0.34.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.31.0...v0.32.0

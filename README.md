@@ -27,7 +27,7 @@ optional platform package. It selects the matching signed catalog from the
 same registry. You can run these commands from an empty directory.
 
 ```bash
-bun add --global --ignore-scripts @lgtm-hq/ai-skills@0.34.0
+bun add --global --ignore-scripts @lgtm-hq/ai-skills@0.34.1
 sk list
 sk install --global
 sk install -y --scope user -a cursor --bundle review
@@ -51,12 +51,12 @@ marketplace in each host still requires verification.
 
 Pin the gateway to a release. Native `marketplace add` tracks the default
 branch unless you append a git tag. The npm version matches the git tag
-(`@0.34.0` ↔ `v0.34.0`).
+(`@0.34.1` ↔ `v0.34.1`).
 
 ### Claude Code
 
 ```bash
-claude plugin marketplace add lgtm-hq/ai-skills@v0.34.0
+claude plugin marketplace add lgtm-hq/ai-skills@v0.34.1
 claude plugin install git-pr@ai-skills
 ```
 
@@ -337,7 +337,7 @@ Every release ships a `skills-manifest.json` asset mapping each skill name to
 the sha256 of its `SKILL.md`, attested with GitHub build provenance:
 
 ```bash
-gh release download v0.34.0 -R lgtm-hq/ai-skills -p skills-manifest.json
+gh release download v0.34.1 -R lgtm-hq/ai-skills -p skills-manifest.json
 gh attestation verify skills-manifest.json -R lgtm-hq/ai-skills
 shasum -a 256 <install-dir>/<name>/SKILL.md  # compare against the manifest
 ```

@@ -390,4 +390,61 @@ describe("fences and link destinations", () => {
     );
     expect(artifactHrefs(escapedBacktick)).toEqual(["glossary.md"]);
   });
+
+  it("preserves first-line definitions after frontmatter, handles empty frontmatter, and recognizes multiline destinations", () => {
+    for (const eol of ["\n", "\r\n"]) {
+      const firstLineRef = [
+        "---",
+        "title: Documentation",
+        "---",
+        "[ref]: glossary.md",
+        "",
+        "# Documentation",
+        "",
+        "See [first reference][ref].",
+      ].join(eol);
+      expect(rewriteMirrorLinks(firstLineRef, source, options)).toBe(
+        [
+          "---",
+          "title: Documentation",
+          "---",
+          "[ref]: /ai-skills/docs/glossary.md",
+          "",
+          "# Documentation",
+          "",
+          "See [first reference][ref].",
+        ].join(eol),
+      );
+      expect(artifactHrefs(firstLineRef)).toEqual(["glossary.md"]);
+    }
+
+    const emptyFrontmatter = [
+      "---",
+      "---",
+      "[empty-frontmatter](glossary.md)",
+      "",
+      "---",
+      "",
+      "# Documentation",
+    ].join("\n");
+    expect(rewriteMirrorLinks(emptyFrontmatter, source, options)).toBe(
+      [
+        "---",
+        "---",
+        "[empty-frontmatter](/ai-skills/docs/glossary.md)",
+        "",
+        "---",
+        "",
+        "# Documentation",
+      ].join("\n"),
+    );
+    expect(artifactHrefs(emptyFrontmatter)).toEqual(["glossary.md"]);
+
+    const multilineDest = "[guide](\n./glossary.md\n)";
+    expect(rewriteMirrorLinks(multilineDest, source, options)).toBe(
+      "[guide](\n/ai-skills/docs/glossary.md\n)",
+    );
+    expect(artifactHrefs(multilineDest)).toEqual(["./glossary.md"]);
+    expect(inlineDestinations("[broken](\n\n./glossary.md\n)")).toEqual([]);
+  });
 });
