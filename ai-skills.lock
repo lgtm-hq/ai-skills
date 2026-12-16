@@ -1,17 +1,17 @@
 {
   "builder": {
     "artifactFormat": 1,
-    "engineVersion": "0.34.0"
+    "engineVersion": "0.34.1"
   },
   "lockVersion": 1,
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
     "digest": "sha256:c5e3550d1ace0674f54fe38c93f625c025e357175b02f804bca2d703106dade5",
-    "inputsDigest": "sha256:cf828fd35b32c3b3c7b326eed4ec0357ed04d43329e843bfc0b064ca3e96d7b1"
+    "inputsDigest": "sha256:6ccdd48895d0c55f44bd2ddb29777a9fe8e9d1c5a81643237f2d299da5142044"
   },
   "packages": [
     {
-      "artifactDigest": "sha256:87ee5589fd69631269942303669770769e0be58b2811096e5b80e41e81564805",
+      "artifactDigest": "sha256:5b6edd27c6225b1e3baa30c5e3529d89b305e9e8590c40f3ed3ab27b40c56039",
       "capabilities": [
         {
           "closure": [
@@ -58,7 +58,7 @@
       "version": "60e6c44"
     },
     {
-      "artifactDigest": "sha256:9364b17a4be5bc87d642ade6707d600a5db1444fa43b125c7d769bca84e8d1e0",
+      "artifactDigest": "sha256:d645f1c1e5c023935c560419ce3343f08dd26d4c2e8c5ae152ead76844cb86f1",
       "capabilities": [
         {
           "closure": [
@@ -101,7 +101,7 @@
       "version": "60e6c44"
     },
     {
-      "artifactDigest": "sha256:6afa3b077a95ededbd2d6e0e269b5bd69d41f2fb3070cd081306dd0e9f0bea2b",
+      "artifactDigest": "sha256:1da14914f8e8b27d9438799dc7e173c8a76311b76cc7a903b3a5a044423cc1b3",
       "capabilities": [
         {
           "closure": [
@@ -348,7 +348,7 @@
       "version": "60e6c44"
     },
     {
-      "artifactDigest": "sha256:b8fe8fcc9b4d15f791291d0af59e0639b8a2cf131efec9be51daec8fd7ee2572",
+      "artifactDigest": "sha256:29a9f73bb9e557dba2f747653d20da01bfd2f09b14f149c77a903f552858fbce",
       "capabilities": [
         {
           "closure": [
@@ -391,7 +391,7 @@
       "version": "c82f95b"
     },
     {
-      "artifactDigest": "sha256:9a08aaeb91d2f9921c62d8c7d5e5a07823ce8a8d84041a8cdefae69da68f4c70",
+      "artifactDigest": "sha256:95c2cfcc0c19fab9dee144602be0f26690c73cffa8760e40764ceda9fe257f5d",
       "capabilities": [
         {
           "closure": [
@@ -536,7 +536,7 @@
       "version": "c82f95b"
     },
     {
-      "artifactDigest": "sha256:d85f4113b05a9d8650358f7320e4d1b49b6e7a8b0b6472397cf0eae7a65abb97",
+      "artifactDigest": "sha256:2d1590f5d9f4d35f7040ef875015d6dadde835953e14b76f5f2238173cbc51e1",
       "capabilities": [
         {
           "closure": [
@@ -953,7 +953,7 @@
       "version": "c82f95b"
     },
     {
-      "artifactDigest": "sha256:570a221d6eaba2f5c9ec03832be49cf9d04323bc7452efed8f09a0cd0c838791",
+      "artifactDigest": "sha256:5518f1d3c8bea33dd9c651ae465f0e279e1f426a2129e10ff1dbfd7a88a7808d",
       "capabilities": [
         {
           "closure": [
@@ -2515,7 +2515,7 @@
       "version": "15581d1"
     },
     {
-      "artifactDigest": "sha256:134253f085aef0848163aa77b373c1d7465c7b9b087f754d7dd9f6b948e9a969",
+      "artifactDigest": "sha256:4dd71f9b31f317c382c4b67b7b391bf93a2242d83cdf3da4f55f4626274a8af0",
       "capabilities": [
         {
           "closure": [
@@ -4431,7 +4431,7 @@
       "version": "0977a37"
     },
     {
-      "artifactDigest": "sha256:28f435c3b21049531257bd34cf62f20ddff070785ce5d293bf33e8dee307ac80",
+      "artifactDigest": "sha256:aadf40fa0319b6788aab12cb02f4f40d8c104d57c641fb2fefe706fcbb2cfda2",
       "capabilities": [
         {
           "closure": [
@@ -4557,10 +4557,10 @@
       "id": "lgtm-hq/analysis",
       "resources": [],
       "treeDigest": "sha256:4c2e26a067e3f2339f850bd6b0c249c0f71e09c99d9ebb5df563dcfba21907b4",
-      "version": "0.34.0"
+      "version": "0.34.1"
     },
     {
-      "artifactDigest": "sha256:d7adc43a5c00b27f4fd733b0d11b042a4d50821fd41ce821dbe633871a0127ed",
+      "artifactDigest": "sha256:96bdee9dbfd0804736df5d03d1d45c4222dddd42f60071491e92f542a08a6c72",
       "capabilities": [
         {
           "closure": [
@@ -4710,10 +4710,10 @@
       "id": "lgtm-hq/git-pr",
       "resources": [],
       "treeDigest": "sha256:eb77631b6f497932794d6c260a79b4fec1e0041bf68275e6ec20842c018b6c2f",
-      "version": "0.34.0"
+      "version": "0.34.1"
     },
     {
-      "artifactDigest": "sha256:1965710652f8d67bf0b23181d1c9eb64f56ef90e00286025fb31a13f72a42960",
+      "artifactDigest": "sha256:50a3c48fd3b61eae68a6a21beff19fa276bbb5d4f424d52a78b5247e4f730dd9",
       "capabilities": [
         {
           "closure": [
@@ -4911,10 +4911,10 @@
       "id": "lgtm-hq/other",
       "resources": [],
       "treeDigest": "sha256:3afdba2a8200f30b25a5bc9c27cf5c66e9563b8ecc93105b3df5223055aaf42a",
-      "version": "0.34.0"
+      "version": "0.34.1"
     },
     {
-      "artifactDigest": "sha256:d3e8dcdf816ce78e75fa82e10b173eb78cf942b6a2bb11d5d18c436c551e9ec2",
+      "artifactDigest": "sha256:1af75ed8b53a97345a59083696219900e330eac1ed2611f8dc320b054409f2c0",
       "capabilities": [
         {
           "closure": [
@@ -4968,10 +4968,10 @@
       "id": "lgtm-hq/raycast",
       "resources": [],
       "treeDigest": "sha256:31b9a1657b16a56a9139c52c53db30ed29c5c3d636cf5d48e34126a60f5719de",
-      "version": "0.34.0"
+      "version": "0.34.1"
     },
     {
-      "artifactDigest": "sha256:6e4b552ec66418d0384d6aded8b3fab92fddc1ab0ec8870a2d99886678425891",
+      "artifactDigest": "sha256:4c50bfdf36812511e300dfc99ecd7fc050dc44420548c40b87109bcd1c4e366e",
       "capabilities": [
         {
           "closure": [
@@ -5097,10 +5097,10 @@
       "id": "lgtm-hq/review",
       "resources": [],
       "treeDigest": "sha256:957c28ce4d716f711163220cf39602ab346488df4b03836df9c0945fb9955602",
-      "version": "0.34.0"
+      "version": "0.34.1"
     },
     {
-      "artifactDigest": "sha256:58ebf06ebed59e6e0237c7491bb3eaa68f2e4ecb762deba4d536433fd60190a4",
+      "artifactDigest": "sha256:39058f25971c12cba0644f5f2803d7a038ea4d9c8165610ca161ac7ed41e5061",
       "capabilities": [
         {
           "closure": [
@@ -5250,10 +5250,10 @@
       "id": "lgtm-hq/standards",
       "resources": [],
       "treeDigest": "sha256:6be2f9e1b2cbc18f5c9999c839f127e88edab0446a43fb8e1320f78931894234",
-      "version": "0.34.0"
+      "version": "0.34.1"
     },
     {
-      "artifactDigest": "sha256:c67a018c461c3cc6bfab0b709c441e8050ad2e29ccff09c9f0462b956cce704b",
+      "artifactDigest": "sha256:2b422b153701b3ffc6347dbc34c33ba8cd94c69c4a42b0d5718b51a8b9692f13",
       "capabilities": [
         {
           "closure": [
@@ -5355,10 +5355,10 @@
       "id": "lgtm-hq/subagents",
       "resources": [],
       "treeDigest": "sha256:e464e1866af86b9341e4d7fd24567f08ae163044f331e67976b8a66aabe0753e",
-      "version": "0.34.0"
+      "version": "0.34.1"
     },
     {
-      "artifactDigest": "sha256:a028576d7bf0071a7b1a6adeff4d2dd70f08d1567ecb233d09192b48f336ee76",
+      "artifactDigest": "sha256:5a96ffa4ff924b2a556f71975f26b2c32d0a5a580ba771d77e22d88625c465b7",
       "capabilities": [
         {
           "closure": [
@@ -5460,10 +5460,10 @@
       "id": "lgtm-hq/testing",
       "resources": [],
       "treeDigest": "sha256:e09c1f237cd80a45779539a46127f49da5b434c909d5e3cda96c2f7c18012621",
-      "version": "0.34.0"
+      "version": "0.34.1"
     },
     {
-      "artifactDigest": "sha256:7c04dd298aa5aab1d268c748d9b5af8c0604b17a34c0ba6bec82673855e0b68f",
+      "artifactDigest": "sha256:e71f97575ba652879605ab387f39ab25afd232df5c409c2ebdc2c0cdca7b1674",
       "capabilities": [
         {
           "closure": [
