@@ -143,10 +143,8 @@ def _pinned(command: str, args: list[str]) -> bool:
     if any(arg.partition("=")[0] in _UNSAFE for arg in args):
         return False
     if tool in _ALIASES:
-        aliases = _ALIASES[tool]
-        if args and args[0] in aliases:
-            return _npm_pin(args[1:])
-        return aliases.isdisjoint(args)
+        # Other subcommands can run scripts or fetch additional packages.
+        return bool(args) and args[0] in _ALIASES[tool] and _npm_pin(args[1:])
     if tool in {"npx", "bunx"}:
         return _npm_pin(args)
     if tool == "uvx":

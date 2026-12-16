@@ -122,8 +122,8 @@ function pinned(command: string, args: string[]): boolean {
   if (args.some((arg) => unsafe.has(arg.split("=", 1)[0]!))) return false;
   const subcommands = aliases.get(tool);
   if (subcommands) {
-    if (args[0] && subcommands.includes(args[0])) return pinnedNpm(args.slice(1));
-    return !args.some((arg) => subcommands.includes(arg));
+    // Other subcommands can run scripts or fetch additional packages.
+    return args[0] !== undefined && subcommands.includes(args[0]) && pinnedNpm(args.slice(1));
   }
   if (tool === "npx" || tool === "bunx") return pinnedNpm(args);
   if (tool === "uvx") return pinnedPython(args, false);
