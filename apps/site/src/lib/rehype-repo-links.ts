@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Element, Root, RootContent } from "hast";
 import type { VFile } from "vfile";
-import { githubUrl, joinBase, siteRouteForRepoPath } from "./routes";
+import { githubUrl, joinBase, markdownRoute, siteRouteForRepoPath } from "./routes";
 
 /** apps/site/src/lib -> repository root. */
 const DEFAULT_REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -15,32 +15,64 @@ export interface RepoLinkOptions {
   repoRoot?: string;
 }
 
+/** Where an authored repository link points. `suffix` keeps its query and fragment. */
+export type RepoTarget =
+  | { kind: "site"; route: string; suffix: string }
+  | { kind: "github"; url: string; suffix: string };
+
 /**
  * Resolve one authored href from a repository Markdown file. Published docs
- * and skills become site routes; every other repository path becomes a GitHub
- * URL. External, fragment-only and unresolvable hrefs return null.
+ * and skills resolve to their site route; every other repository path
+ * resolves to GitHub. External, fragment-only and unresolvable hrefs return
+ * null and stay as written.
  */
+export function resolveRepoTarget(
+  href: string,
+  sourceFile: string | undefined,
+  repoRoot: string,
+): RepoTarget | null {
+  if (!href || !sourceFile || href.startsWith("#") || href.startsWith("//")) return null;
+  if (/^[a-z][a-z\d+.-]*:/i.test(href)) return null;
+  const suffixAt = href.search(/[?#]/);
+  const target = suffixAt === -1 ? href : href.slice(0, suffixAt);
+  const suffix = suffixAt === -1 ? "" : href.slice(suffixAt);
+  if (!target) return null;
+  const absolute = target.startsWith("/")
+    ? path.join(repoRoot, target)
+    : path.resolve(path.dirname(sourceFile), target);
+  const repoPath = path.relative(repoRoot, absolute).split(path.sep).join("/");
+  if (!repoPath || repoPath.startsWith("..") || path.isAbsolute(repoPath)) return null;
+  const route = siteRouteForRepoPath(repoPath);
+  if (route !== null) return { kind: "site", route, suffix };
+  const isDirectory =
+    target.endsWith("/") || (existsSync(absolute) && statSync(absolute).isDirectory());
+  return { kind: "github", url: githubUrl(repoPath, isDirectory), suffix };
+}
+
+/** Rewritten href for rendered HTML: site routes or GitHub URLs. */
 export function resolveRepoHref(
   href: string,
   sourceFile: string | undefined,
   options: Required<RepoLinkOptions>,
 ): string | null {
-  if (!href || !sourceFile || href.startsWith("#") || href.startsWith("//")) return null;
-  if (/^[a-z][a-z\d+.-]*:/i.test(href)) return null;
-  const hashAt = href.indexOf("#");
-  const target = (hashAt === -1 ? href : href.slice(0, hashAt)).split("?")[0] ?? "";
-  const fragment = hashAt === -1 ? "" : href.slice(hashAt);
+  const target = resolveRepoTarget(href, sourceFile, options.repoRoot);
   if (!target) return null;
-  const absolute = target.startsWith("/")
-    ? path.join(options.repoRoot, target)
-    : path.resolve(path.dirname(sourceFile), target);
-  const repoPath = path.relative(options.repoRoot, absolute).split(path.sep).join("/");
-  if (!repoPath || repoPath.startsWith("..") || path.isAbsolute(repoPath)) return null;
-  const route = siteRouteForRepoPath(repoPath);
-  if (route !== null) return `${joinBase(options.base, route)}${fragment}`;
-  const isDirectory =
-    target.endsWith("/") || (existsSync(absolute) && statSync(absolute).isDirectory());
-  return `${githubUrl(repoPath, isDirectory)}${fragment}`;
+  return target.kind === "site"
+    ? `${joinBase(options.base, target.route)}${target.suffix}`
+    : `${target.url}${target.suffix}`;
+}
+
+/** Rewritten href for a Markdown mirror: other mirrors or GitHub URLs. */
+export function resolveMirrorHref(
+  href: string,
+  sourceFile: string | undefined,
+  options: Required<RepoLinkOptions>,
+): string | null {
+  const target = resolveRepoTarget(href, sourceFile, options.repoRoot);
+  if (!target) return null;
+  return target.kind === "site"
+    ? `${joinBase(options.base, markdownRoute(target.route))}${target.suffix}`
+    : `${target.url}${target.suffix}`;
 }
 
 function visitElements(node: Root | RootContent, visit: (element: Element) => void): void {

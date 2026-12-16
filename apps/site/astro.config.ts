@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { unified } from "@astrojs/markdown-remark";
 import sitemap from "@astrojs/sitemap";
 import { defineConfig } from "astro/config";
+import { rehypeAccessibleMarkdown } from "./src/lib/rehype-accessible-markdown";
 import { rehypeRepoLinks } from "./src/lib/rehype-repo-links";
 import { PRODUCTION_BASE, SITE_ORIGIN } from "./src/lib/routes";
 
@@ -16,7 +17,9 @@ export default defineConfig({
   output: "static",
   integrations: [sitemap()],
   markdown: {
-    processor: unified({ rehypePlugins: [[rehypeRepoLinks, { base, repoRoot }]] }),
+    processor: unified({
+      rehypePlugins: [[rehypeRepoLinks, { base, repoRoot }], rehypeAccessibleMarkdown],
+    }),
     shikiConfig: { theme: "css-variables", wrap: true },
   },
   build: { format: "directory" },

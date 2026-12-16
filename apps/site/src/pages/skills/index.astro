@@ -21,7 +21,8 @@ const sections = data.packages.map((entry) => ({
   <h1>Skills catalog</h1>
   <p class="lede">
     {total} first-party skills in {named} installable packages. Install a whole package with
-    <code>sk install --bundle &lt;id&gt;</code> or a host marketplace.
+    <code>sk install -y --scope user -a &lt;host&gt; --bundle &lt;id&gt;</code>, then check it with
+    <code>sk doctor -a &lt;host&gt;</code>. Host marketplaces install packages too, bypassing sk.
   </p>
 
   <form class="filters js-only" id="skill-filters" role="search" aria-label="Filter skills" hidden>

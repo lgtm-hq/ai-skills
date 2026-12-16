@@ -1,6 +1,6 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
-import { installRecipes, verifyCommand } from '../lib/install';
+import { installRecipes, LAUNCHER_PREREQUISITES } from '../lib/install';
 import { loadSiteData } from '../lib/load-site-data';
 import { joinBase } from '../lib/routes';
 import { namedPackages } from '../lib/site-data';
@@ -9,8 +9,8 @@ const data = await loadSiteData();
 const base = import.meta.env.BASE_URL;
 const packages = namedPackages(data);
 const { version } = data.provenance;
-const recipes = installRecipes(version, packages[0]?.id ?? 'git-pr');
-const verify = verifyCommand(version);
+const recipes = installRecipes(version);
+const plain = (text: string): string => text.replace(/`/g, '');
 
 const sections = [
   {
@@ -64,9 +64,15 @@ const sections = [
   <section aria-labelledby="install">
     <h2 id="install">Install</h2>
     <p>
-      Pick your host. Commands pin release <code>{version}</code>; the npm version matches the git
-      tag <code>v{version}</code>.
+      Commands pin release <code>{version}</code>; the launcher and git pins match (<code
+        >@{version}</code
+      > and <code>v{version}</code>). The sk launcher manages and verifies installs; host
+      marketplace commands bypass sk.
     </p>
+    <p>For the sk launcher you need:</p>
+    <ul>
+      {LAUNCHER_PREREQUISITES.map((item) => <li>{item}</li>)}
+    </ul>
     <div class="tabs" data-tabs>
       <div role="tablist" aria-label="Install for" class="js-only" hidden>
         {
@@ -92,19 +98,24 @@ const sections = [
             aria-labelledby={`heading-${recipe.id}`}
           >
             <h3 id={`heading-${recipe.id}`}>{recipe.label}</h3>
-            <p>{recipe.summary}</p>
+            <p>
+              <span class="tag">{recipe.path === 'managed' ? 'Managed by sk' : 'Native, bypasses sk'}</span>{' '}
+              {plain(recipe.summary)}
+            </p>
             <pre class="command"><code>{recipe.commands.join('\n')}</code></pre>
-            {recipe.note && <p class="muted">{recipe.note.replace(/`/g, '')}</p>}
+            <p><strong>Verify:</strong> {plain(recipe.verify)}</p>
+            {recipe.note && <p class="muted">{plain(recipe.note)}</p>}
           </section>
         ))
       }
     </div>
     <p>
-      Check the launcher with <code>{verify.command}</code>; it prints <code>{verify.expected}</code>.
-      For npm, private mirrors, git and offline installs, read
+      If your registry lacks <code>@lgtm-hq/ai-skills@{version}</code> or its platform packages
+      (npm publication can lag the release commit), install from a release asset or a git source:
+      read
       <a href={joinBase(base, 'docs/artifacts/#installing-a-pinned-distribution')}
         >installing a pinned distribution</a
-      >.
+      >. It also covers npm, private mirrors and offline installs.
     </p>
   </section>
 

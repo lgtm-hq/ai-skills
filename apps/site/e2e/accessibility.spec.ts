@@ -5,6 +5,10 @@ const ROUTES = [
   "",
   "skills/",
   "skills/commit/",
+  // GFM task lists (named checkboxes) and wide Markdown tables (scroll regions).
+  "skills/test-ui/",
+  "skills/lintro-verify/",
+  "docs/parity/",
   "parity/",
   "security/",
   "docs/",

@@ -82,10 +82,12 @@ jobs:
       allowed-endpoints: >
         registry.npmjs.org:443
         bun.sh:443
-      # The test job also installs Chromium and its system libraries.
+      # The test job also installs Chromium and its system libraries. Playwright
+      # 1.66 downloads Chrome for Testing from storage.googleapis.com.
       test-allowed-endpoints: >
         registry.npmjs.org:443
         bun.sh:443
+        storage.googleapis.com:443
         cdn.playwright.dev:443
         playwright.download.prss.microsoft.com:443
         playwright.azureedge.net:443

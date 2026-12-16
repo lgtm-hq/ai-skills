@@ -1,13 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
+import type { Provenance } from "../src/lib/provenance";
 import {
+  artifactHrefs,
+  artifactLinkProblems,
+  expectedMirror,
+  htmlTitle,
   internalLinkProblems,
   markdownParityProblems,
+  mirrorTitle,
   provenanceProblems,
+  readStamp,
+  resolveSiteLink,
   sourceCounts,
 } from "./verify-agent-artifacts";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+const SHA = "a".repeat(40);
+const build: Provenance = {
+  schema_version: 1,
+  version: "0.34.0",
+  commit_sha: SHA,
+  channel: "main-unreleased",
+};
 
 describe("source counts", () => {
   it("counts the repository catalogs directly", () => {
@@ -19,81 +34,216 @@ describe("source counts", () => {
 });
 
 describe("provenance check", () => {
-  it("accepts a full stamp and names each bad field", () => {
-    const good = `schema_version: 1\nversion: 1.0.0\ncommit_sha: ${"a".repeat(40)}\nchannel: released\n`;
-    expect(provenanceProblems(good)).toEqual([]);
-    expect(provenanceProblems("version: 1\ncommit_sha: unknown\nchannel: beta")).toEqual([
-      "schema_version",
-      "commit_sha",
-      "channel",
+  const stamp = (sha: string, version = "0.34.0") =>
+    readStamp(
+      `schema_version: 1\nversion: ${version}\ncommit_sha: ${sha}\nchannel: main-unreleased\n`,
+    );
+
+  it("accepts the stamp of this build", () => {
+    expect(provenanceProblems(stamp(SHA), build)).toEqual([]);
+  });
+
+  it("rejects a stale commit or version from an older build", () => {
+    const stale = "4563e81551ebc4686f1a40d2a4eaf67b01bbf3cb";
+    expect(provenanceProblems(stamp(stale, "0.33.0"), build)).toEqual([
+      "version is 0.33.0; this build is 0.34.0",
+      `commit_sha is ${stale}; this build is ${SHA}`,
+    ]);
+  });
+
+  it("names each missing or malformed field", () => {
+    expect(provenanceProblems(readStamp("version: 1\ncommit_sha: unknown\nchannel: beta"))).toEqual(
+      [
+        "schema_version missing or invalid",
+        "commit_sha missing or invalid",
+        "channel missing or invalid",
+      ],
+    );
+  });
+
+  it("checks JSON stamps the same way", () => {
+    expect(provenanceProblems({ ...build, commit_sha: "b".repeat(40) }, build)).toEqual([
+      `commit_sha is ${"b".repeat(40)}; this build is ${SHA}`,
     ]);
   });
 });
 
 describe("Markdown parity check", () => {
-  const page = (path: string, mirror?: string) => ({
+  const page = (path: string, mirror: string | undefined, title: string) => ({
     path,
-    html: mirror
-      ? `<link rel="alternate" type="text/markdown" href="/ai-skills/${mirror}">`
-      : "<p></p>",
+    html: `${mirror ? `<link rel="alternate" type="text/markdown" href="/ai-skills/${mirror}">` : ""}<h1>${title}</h1>`,
   });
 
-  it("passes when every sourced page and mirror pair up", () => {
+  it("maps each page to its own mirror", () => {
+    expect(expectedMirror("docs/index.html")).toBe("docs.md");
+    expect(expectedMirror("docs/adr/0001-x/index.html")).toBe("docs/adr/0001-x.md");
+    expect(expectedMirror("skills/commit/index.html")).toBe("skills/commit.md");
+  });
+
+  it("passes when every sourced page and mirror pair up with matching titles", () => {
     expect(
       markdownParityProblems(
         [
-          page("docs/index.html", "docs.md"),
-          page("docs/glossary/index.html", "docs/glossary.md"),
-          page("skills/commit/index.html", "skills/commit.md"),
-          page("skills/index.html"),
-          page("index.html"),
+          page("docs/index.html", "docs.md", "Documentation"),
+          page("docs/glossary/index.html", "docs/glossary.md", "Engine &amp; glossary"),
+          page("skills/commit/index.html", "skills/commit.md", "Commit"),
+          page("skills/index.html", undefined, "Skills catalog"),
+          page("index.html", undefined, "Home"),
         ],
-        ["docs.md", "docs/glossary.md", "skills/commit.md"],
+        new Map([
+          ["docs.md", "# Documentation\n"],
+          ["docs/glossary.md", "# Engine & `glossary`\n"],
+          ["skills/commit.md", "---\nname: commit\n---\n\n# Commit\n"],
+        ]),
         "/ai-skills/",
       ),
     ).toEqual([]);
   });
 
-  it("reports missing alternates, missing mirrors and orphan mirrors", () => {
+  it("catches swapped alternates, empty mirrors, wrong titles and orphans", () => {
     expect(
       markdownParityProblems(
-        [page("docs/glossary/index.html"), page("docs/adr/index.html", "docs/adr.md")],
-        ["docs/orphan.md"],
+        [
+          page("docs/glossary/index.html", "docs/artifacts.md", "Glossary"),
+          page("docs/artifacts/index.html", "docs/glossary.md", "Artifacts"),
+          page("docs/adr/index.html", "docs/adr.md", "Decisions"),
+          page("docs/smoke-test/index.html", undefined, "Smoke"),
+        ],
+        new Map([
+          ["docs/glossary.md", "# Glossary\n"],
+          ["docs/artifacts.md", "# Artifacts\n"],
+          ["docs/adr.md", "   \n"],
+          ["docs/orphan.md", "# Orphan\n"],
+        ]),
         "/ai-skills/",
       ),
     ).toEqual([
-      "docs/glossary/index.html has no Markdown alternate",
-      "docs/adr/index.html points to missing docs/adr.md",
+      "docs/glossary/index.html names /ai-skills/docs/artifacts.md as its alternate; expected /ai-skills/docs/glossary.md",
+      'docs/artifacts.md title "Artifacts" differs from docs/glossary/index.html title "Glossary"',
+      "docs/artifacts/index.html names /ai-skills/docs/glossary.md as its alternate; expected /ai-skills/docs/artifacts.md",
+      'docs/glossary.md title "Glossary" differs from docs/artifacts/index.html title "Artifacts"',
+      "docs/adr.md is empty",
+      "docs/smoke-test/index.html has no Markdown alternate",
       "docs/orphan.md has no HTML page",
     ]);
   });
+
+  it("reads titles from HTML and Markdown", () => {
+    expect(htmlTitle('<h1 id="x">The <code>sk</code> &amp; more</h1>')).toBe("The sk & more");
+    expect(mirrorTitle("---\nname: x\n---\n\n# The `sk` & more\n")).toBe("The sk & more");
+  });
 });
 
-describe("internal link check", () => {
-  const files = ["index.html", "docs/index.html", "docs/glossary/index.html", "docs.md"];
-  const page = (path: string, html: string) => ({ path, html });
+describe("same-site link resolution", () => {
+  const files = new Set([
+    "index.html",
+    "docs/index.html",
+    "docs/glossary/index.html",
+    "docs.md",
+    "docs/glossary.md",
+    "docs/my guide/index.html",
+    "docs/über/index.html",
+    "catalog.json",
+  ]);
+  const resolveFrom = (href: string, from = "docs/index.html") =>
+    resolveSiteLink(href, from, files, "/ai-skills/");
 
-  it("accepts directory, file and fragment links that resolve", () => {
-    const pages = [
-      page("index.html", '<a href="/ai-skills/docs/">x</a><a href="#top">x</a><p id="top"></p>'),
-      page("docs/index.html", '<a href="glossary/#term">x</a><a href="/ai-skills/docs.md">x</a>'),
-      page("docs/glossary/index.html", '<h2 id="term"></h2><a href="https://e.x/#nope">x</a>'),
-    ];
+  it("resolves relative, absolute and production links inside the base", () => {
+    expect(resolveFrom("glossary/#term")).toEqual({
+      kind: "file",
+      file: "docs/glossary/index.html",
+      fragment: "term",
+    });
+    expect(resolveFrom("/ai-skills/docs/glossary.md", "docs.md")).toMatchObject({
+      file: "docs/glossary.md",
+    });
+    expect(resolveFrom("https://lgtm-hq.github.io/ai-skills/catalog.json")).toMatchObject({
+      file: "catalog.json",
+    });
+    expect(resolveFrom("https://example.com/x")).toEqual({ kind: "external" });
+  });
+
+  it("rejects relative links that escape the deployment base", () => {
+    expect(resolveFrom("../../catalog.json")).toEqual({
+      kind: "problem",
+      problem: "../../catalog.json resolves outside the base /ai-skills/",
+    });
+    expect(resolveFrom("/catalog.json")).toMatchObject({ kind: "problem" });
+  });
+
+  it("decodes percent-encoded paths and reports malformed escapes", () => {
+    expect(resolveFrom("/ai-skills/docs/my%20guide/")).toMatchObject({
+      file: "docs/my guide/index.html",
+    });
+    expect(resolveFrom("%C3%BCber/")).toMatchObject({ file: "docs/über/index.html" });
+    expect(resolveFrom("/ai-skills/docs/%E0%A4%A/")).toEqual({
+      kind: "problem",
+      problem: "/ai-skills/docs/%E0%A4%A/ has a malformed percent escape",
+    });
+  });
+
+  it("reports relative mirror links that miss from the mirror's URL", () => {
+    expect(resolveFrom("glossary.md", "docs.md")).toMatchObject({ kind: "problem" });
+  });
+});
+
+describe("internal and artifact link checks", () => {
+  const files = ["index.html", "docs/index.html", "docs/glossary/index.html", "docs.md"];
+  const pages = [
+    {
+      path: "index.html",
+      html: '<a href="/ai-skills/docs/">x</a><a href="#top">x</a><p id="top"></p>',
+    },
+    {
+      path: "docs/index.html",
+      html: '<a href="glossary/#term">x</a><a href="/ai-skills/docs.md">x</a>',
+    },
+    { path: "docs/glossary/index.html", html: '<h2 id="term"></h2><a href="https://e.x/#n">x</a>' },
+  ];
+
+  it("accepts HTML links that resolve", () => {
     expect(internalLinkProblems(pages, files, "/ai-skills/")).toEqual([]);
   });
 
-  it("reports missing files, missing fragments and links outside the base", () => {
-    const pages = [
-      page(
-        "index.html",
-        '<a href="/ai-skills/nope/">x</a><a href="/ai-skills/docs/glossary/#gone">x</a><a href="/other/">x</a>',
-      ),
-      page("docs/glossary/index.html", ""),
+  it("reports missing files, fragments and base escapes in HTML", () => {
+    const broken = [
+      {
+        path: "index.html",
+        html: '<a href="/ai-skills/nope/">x</a><a href="/ai-skills/docs/glossary/#gone">x</a><a href="/other/">x</a>',
+      },
+      { path: "docs/glossary/index.html", html: "" },
     ];
-    expect(internalLinkProblems(pages, files, "/ai-skills/")).toEqual([
+    expect(internalLinkProblems(broken, files, "/ai-skills/")).toEqual([
       "index.html: /ai-skills/nope/ does not resolve to a built file",
       "index.html: /ai-skills/docs/glossary/#gone names a missing fragment",
-      "index.html: /other/ is outside the base /ai-skills/",
+      "index.html: /other/ resolves outside the base /ai-skills/",
+    ]);
+  });
+
+  it("extracts links from Markdown and text, skipping code and in-page fragments", () => {
+    const text = [
+      "See [a](/ai-skills/docs/) and [b](#local).",
+      "[ref]: https://lgtm-hq.github.io/ai-skills/docs.md",
+      "Bare https://lgtm-hq.github.io/ai-skills/llms.txt.",
+      "```",
+      "[c](/ai-skills/in-code/)",
+      "```",
+    ].join("\n");
+    expect(artifactHrefs(text)).toEqual([
+      "/ai-skills/docs/",
+      "https://lgtm-hq.github.io/ai-skills/docs.md",
+      "https://lgtm-hq.github.io/ai-skills/llms.txt",
+    ]);
+  });
+
+  it("reports broken absolute same-site links in agent artifacts", () => {
+    const artifacts = new Map([
+      ["llms.txt", "- [x](https://lgtm-hq.github.io/ai-skills/docs/missing.md)"],
+      ["docs.md", "[g](/ai-skills/docs/glossary/#gone) [ok](/ai-skills/docs/glossary/#term)"],
+    ]);
+    expect(artifactLinkProblems(artifacts, pages, files, "/ai-skills/")).toEqual([
+      "llms.txt: https://lgtm-hq.github.io/ai-skills/docs/missing.md does not resolve to a built file",
+      "docs.md: /ai-skills/docs/glossary/#gone names a missing fragment",
     ]);
   });
 });

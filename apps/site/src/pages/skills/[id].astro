@@ -58,7 +58,7 @@ const hasTitle = /^#\s/m.test(skill.body ?? '');
         info.grouped && (
           <>
             <h2>Install with sk</h2>
-            <pre class="command"><code>sk install -y --scope user -a cursor --bundle {info.packageId}</code></pre>
+            <pre class="command"><code>{`sk install -y --scope user -a cursor --bundle ${info.packageId}\nsk doctor -a cursor`}</code></pre>
             <p class="muted">
               Swap <code>-a cursor</code> for your agent. See{' '}
               <a href={joinBase(base, '#install')}>all install paths</a>.

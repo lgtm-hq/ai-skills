@@ -17,6 +17,7 @@ PORT="${SITE_PREVIEW_PORT:-${SITE_PREVIEW_PORT_DEFAULT}}"
 BASE="${ASTRO_BASE:-/}"
 URL="http://127.0.0.1:${PORT}${BASE}"
 LOG="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/site-preview.log"
+export ASTRO_TELEMETRY_DISABLED=1
 
 cd "${ROOT}/apps/site"
 ASTRO_BASE="${BASE}" nohup bunx astro preview --host 127.0.0.1 --port "${PORT}" >"${LOG}" 2>&1 &

@@ -42,11 +42,11 @@ export function skillRoute(id: string): string {
 }
 
 /**
- * Raw Markdown mirror for an HTML route: `docs/glossary/` -> `docs/glossary.md`.
- * Mirrors are the source bytes, unchanged. Relative links between sibling docs
- * resolve to other mirrors; links written relative to a directory README (now
- * `docs/adr.md` or `docs/parity.md`) do not, so agents should prefer the
- * absolute URLs in llms.txt and catalog.json.
+ * Markdown mirror for an HTML route: `docs/glossary/` -> `docs/glossary.md`.
+ * Mirrors keep the source text; src/lib/markdown-mirror.ts rewrites their
+ * relative links to absolute mirror paths, so links resolve from any mirror,
+ * including directory READMEs mirrored as `docs.md`, `docs/adr.md` and
+ * `docs/parity.md`.
  */
 export function markdownRoute(route: string): string {
   const trimmed = route.replace(/^\/+|\/+$/g, "");

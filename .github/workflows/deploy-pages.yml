@@ -3,6 +3,9 @@ name: Deploy - GitHub Pages
 # Publishes apps/site to https://lgtm-hq.github.io/ai-skills/ after
 # Quality - Documentation Site passes on a push to main, or on demand from
 # main. Requires Settings -> Pages -> Source: GitHub Actions.
+# Runs are serialized by the pages concurrency group, and the build job
+# publishes only the current tip of main (scripts/ci/site/deploy-guard.sh), so
+# a late quality run for an older commit cannot roll the site back.
 
 'on':
   workflow_run:
@@ -34,6 +37,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      deploy: ${{ steps.guard.outputs.deploy }}
     steps:
       - name: Harden runner
         # yamllint disable-line rule:line-length
@@ -61,22 +66,34 @@ jobs:
           # Tags let the provenance stamp report channel: released on a tag.
           fetch-depth: 0
           persist-credentials: false
+      - name: Skip superseded revisions
+        id: guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: bash scripts/ci/site/deploy-guard.sh
       - name: Read canonical Bun version
+        if: steps.guard.outputs.deploy == 'true'
         id: bun-version
         run: bash scripts/ci/npm/read_bun_version.sh
       - name: Set up Bun
+        if: steps.guard.outputs.deploy == 'true'
         # yamllint disable-line rule:line-length
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ steps.bun-version.outputs.bun-version }}
       - name: Set up Node.js
+        if: steps.guard.outputs.deploy == 'true'
         # yamllint disable-line rule:line-length
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
       - name: Build site
+        if: steps.guard.outputs.deploy == 'true'
         run: bash scripts/ci/site/build.sh
       - name: Upload Pages artifact
+        if: steps.guard.outputs.deploy == 'true'
         # yamllint disable-line rule:line-length
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
@@ -84,6 +101,7 @@ jobs:
 
   deploy:
     needs: build
+    if: needs.build.outputs.deploy == 'true'
     permissions:
       contents: read
       pages: write

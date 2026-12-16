@@ -10,7 +10,7 @@
   "scripts": {
     "theme": "bun scripts/build-theme.ts",
     "dev": "bun run theme && astro dev",
-    "build": "bun run theme && astro build && pagefind --site dist && bun scripts/verify-agent-artifacts.ts",
+    "build": "bun run theme && astro build --force && pagefind --site dist && bun scripts/verify-agent-artifacts.ts",
     "preview": "astro preview",
     "check": "bun run theme && astro check",
     "test": "vitest run",

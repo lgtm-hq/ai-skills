@@ -36,7 +36,7 @@ const themeIds = SITE_THEMES.map((theme) => theme.id);
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
     {noindex && <meta name="robots" content="noindex" />}
-    <link rel="canonical" href={canonical} />
+    {!noindex && <link rel="canonical" href={canonical} />}
     <link rel="icon" type="image/svg+xml" href={joinBase(base, 'favicon.svg')} />
     <link rel="sitemap" href={joinBase(base, 'sitemap-index.xml')} />
     {
@@ -49,7 +49,7 @@ const themeIds = SITE_THEMES.map((theme) => theme.id);
     <meta property="og:site_name" content="ai-skills" />
     <meta property="og:title" content={fullTitle} />
     <meta property="og:description" content={description} />
-    <meta property="og:url" content={canonical} />
+    {!noindex && <meta property="og:url" content={canonical} />}
     <script is:inline>
       (function () {
         var root = document.documentElement;

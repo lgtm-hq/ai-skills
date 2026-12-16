@@ -3,7 +3,12 @@
  * task packet. Both are generated from the same repository data as the HTML
  * pages, so they cannot drift from the catalog.
  */
-import { installRecipes, verifyCommand } from "./install";
+import {
+  EXAMPLE_PACKAGE,
+  installRecipes,
+  LAUNCHER_PREREQUISITES,
+  registryFallback,
+} from "./install";
 import { provenanceLines } from "./provenance";
 import { markdownRoute, siteUrl } from "./routes";
 import { namedPackages, ungroupedSkills, type SiteData } from "./site-data";
@@ -19,9 +24,10 @@ export function countSentence(data: SiteData): string {
 }
 
 function examplePackage(data: SiteData): string {
-  const first = namedPackages(data)[0];
-  if (!first) throw new Error("bundles.yaml has no named package");
-  return first.id;
+  const named = namedPackages(data);
+  const preferred = named.find((entry) => entry.id === EXAMPLE_PACKAGE) ?? named[0];
+  if (!preferred) throw new Error("bundles.yaml has no named package");
+  return preferred.id;
 }
 
 function alwaysTrue(data: SiteData): string[] {
@@ -30,11 +36,11 @@ function alwaysTrue(data: SiteData): string[] {
     countSentence(data),
     `The npm launcher version matches the git tag: \`@lgtm-hq/ai-skills@${version}\` is \`v${version}\`.`,
     "`--skill <id>` is an alias for `--bundle <id>`.",
-    "Native `marketplace add` tracks the default branch unless you append a git tag.",
+    "Managed delivery (`sk install`) requires `--scope user` or `--global` and refuses project scope.",
+    "Host marketplace commands bypass `sk`; Claude Code accepts a release tag, Copilot's shorthand tracks the default branch.",
     `Each of the ${data.vendors.length} vendor catalogs is pinned to a full commit SHA in vendors.yaml.`,
     "A delivery mode that does not fit the scope is rejected; the scope never changes silently.",
     "bundles.yaml and vendors.yaml are generated from ai-skills.yaml.",
-    "Cursor CLI results do not certify Cursor IDE behavior.",
   ];
 }
 
@@ -46,6 +52,8 @@ function doNot(data: SiteData): string[] {
     "Do not install the launcher without `--ignore-scripts`; it needs no install lifecycle scripts.",
     "Do not hand-edit bundles.yaml or vendors.yaml; edit ai-skills.yaml and regenerate.",
     "Do not edit files a managed install wrote; missing or edited files stop the whole operation.",
+    "Do not treat `sk list` as proof of installation; it lists packages even when installed=none. Use `sk doctor -a <host>`.",
+    "Do not verify a native marketplace install with `sk`; use the host's own plugin list.",
     "Do not invent package or skill ids; take them from catalog.json.",
   ];
 }
@@ -54,7 +62,7 @@ const bullets = (lines: string[]): string => lines.map((line) => `- ${line}`).jo
 
 /** The /llms.txt router (llmstxt.org format). */
 export function llmsTxt(data: SiteData): string {
-  const verify = verifyCommand(data.provenance.version);
+  const pkg = examplePackage(data);
   const named = namedPackages(data).length;
   return `# ai-skills
 
@@ -82,20 +90,20 @@ ${bullets(doNot(data))}
 
 ## Verify
 
-Command: \`${verify.command}\`
-Expected output: \`${verify.expected}\`
+Managed install: \`sk doctor -a cursor\` (use your host argument). Expected: the receipt lists \`lgtm-hq/${pkg}\` with \`attestation=verified\`.
+Native marketplace install (bypasses sk): \`claude plugin list\` or \`copilot plugin list\` lists the plugin.
 `;
 }
 
 /** The /llms/adopt.txt single-fetch adoption packet. */
 export function adoptTxt(data: SiteData): string {
   const { version } = data.provenance;
-  const verify = verifyCommand(version);
-  const recipes = installRecipes(version, examplePackage(data));
+  const pkg = examplePackage(data);
+  const recipes = installRecipes(version, pkg);
   const commands = recipes
     .map(
       (recipe) =>
-        `### ${recipe.label}\n\n${recipe.summary}\n\n\`\`\`sh\n${recipe.commands.join("\n")}\n\`\`\`${
+        `### ${recipe.label} (${recipe.path === "managed" ? "managed by sk" : "native, bypasses sk"})\n\n${recipe.summary}\n\n\`\`\`sh\n${recipe.commands.join("\n")}\n\`\`\`\n\nVerify: ${recipe.verify}${
           recipe.note ? `\n\n${recipe.note}` : ""
         }`,
     )
@@ -128,20 +136,22 @@ Single-fetch adoption packet for ai-skills ${version}. It covers preconditions, 
 
 ## Preconditions
 
-- Bun on PATH for the \`sk\` launcher (npm also works; see the artifacts guide).
-- Network access to the npm registry and github.com.
-- git, for the Cursor local install.
-- One supported host: Claude Code, Cursor, GitHub Copilot or Codex.
+For the managed sk launcher:
+
+${bullets(LAUNCHER_PREREQUISITES)}
+
+${registryFallback(version)}
+
+For native installs: the host's CLI (\`claude\` or \`copilot\`), or git for the Cursor local plugin. One supported host: Claude Code, Cursor, GitHub Copilot or Codex.
 
 ## Decision tree
 
-1. Several hosts, or you want managed updates and rollback: use the sk launcher.
-2. Claude Code only: use the Claude Code marketplace commands.
-3. GitHub Copilot only: use the Copilot marketplace commands.
-4. Cursor: link a local clone, or import the repository from Dashboard → Plugins on Teams and Enterprise.
-5. Codex: use the sk launcher with \`-a codex\`.
-6. Choose packages from the list below by the work the user does. If unsure, start with \`${examplePackage(data)}\`.
-7. Use user scope unless the user asks for files in the repository.
+1. Default, and for Codex: the managed sk launcher with your host argument (\`-a cursor\`, \`-a claude-code\`, \`-a codex\` or \`-a copilot\`). It gives updates, rollback and a verifiable receipt.
+2. Claude Code users who want the host marketplace: the Claude Code commands, pinned to the release tag. They bypass sk.
+3. GitHub Copilot users who want the host marketplace: the Copilot commands. They bypass sk and track the default branch.
+4. Cursor without sk: the pinned local plugin link, or a Dashboard import by an administrator. Both bypass sk.
+5. Choose packages from the list below by the work the user does. If unsure, start with \`${pkg}\`.
+6. Managed delivery uses user scope (\`--scope user\` or \`--global\`); project scope is refused.
 
 ## Commands
 
@@ -159,8 +169,10 @@ ${vendors}
 
 ## Verify
 
-Run \`${verify.command}\`. Expected output: \`${verify.expected}\`.
-Then run \`sk list\` and confirm the packages you installed are listed.
+Verify the path you used; each recipe above names its check.
+
+- Managed: \`sk doctor -a <host>\`. The receipt lists \`lgtm-hq/${pkg}\` with \`attestation=verified\`. \`sk list\` is not proof: it lists packages even when installed=none.
+- Native: the host's plugin list (\`claude plugin list\`, \`copilot plugin list\`) or the Cursor local plugin directory. These installs leave no sk receipt.
 
 ## Do not
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { adoptTxt, countSentence, llmsTxt } from "./agent-docs";
 import { buildCatalog, catalogJsonSchema } from "./catalog-json";
-import { installRecipes } from "./install";
+import { installRecipes, managedCommands, registryFallback } from "./install";
 import { resolveProvenance, type Provenance } from "./provenance";
 import { skillTriggers, type SiteData } from "./site-data";
 import { estimateTokens, TOKEN_BUDGETS } from "./tokens";
@@ -103,8 +103,9 @@ describe("llms.txt", () => {
       "channel: released",
       "## Always true",
       "## Do not",
-      "Command: `sk --version`",
-      "Expected output: `1.2.3`",
+      "Managed install: `sk doctor -a cursor`",
+      "`lgtm-hq/git-pr` with `attestation=verified`",
+      "Native marketplace install (bypasses sk)",
     ]) {
       expect(text).toContain(line);
     }
@@ -136,6 +137,7 @@ describe("adopt.txt", () => {
     }
     for (const recipe of installRecipes("1.2.3", "git-pr")) {
       expect(text).toContain(`### ${recipe.label}`);
+      expect(text).toContain(`Verify: ${recipe.verify}`);
       for (const command of recipe.commands) expect(text).toContain(command);
     }
     expect(text).toContain("- `commit`: Commit guidelines.");
@@ -188,5 +190,52 @@ describe("token estimate", () => {
   it("rounds characters / 4 up", () => {
     expect(estimateTokens("")).toBe(0);
     expect(estimateTokens("abcde")).toBe(2);
+  });
+});
+
+describe("install recipes", () => {
+  const recipes = installRecipes("1.2.3");
+
+  it("scopes managed installs and verifies them with sk doctor", () => {
+    expect(managedCommands("1.2.3", "cursor", "review")).toEqual([
+      "bun add --global --ignore-scripts @lgtm-hq/ai-skills@1.2.3",
+      "sk install -y --scope user -a cursor --bundle review",
+      "sk doctor -a cursor",
+    ]);
+    for (const recipe of recipes.filter((entry) => entry.path === "managed")) {
+      const install = recipe.commands.find((command) => command.startsWith("sk install"));
+      expect(install).toMatch(/--scope user/);
+      expect(recipe.commands).toContain(
+        install?.replace(/^sk install.* -a (\S+).*$/, "sk doctor -a $1"),
+      );
+      expect(recipe.verify).toContain("attestation=verified");
+      expect(recipe.verify).toContain("Do not rely on `sk list`");
+    }
+  });
+
+  it("marks native recipes as bypassing sk and verifies them without it", () => {
+    const native = recipes.filter((entry) => entry.path === "native");
+    expect(native.map((entry) => entry.id)).toEqual(["claude-code", "cursor", "copilot"]);
+    for (const recipe of native) {
+      expect(recipe.summary).toMatch(/bypasses sk/);
+      expect(recipe.verify).not.toMatch(/\bsk\b/);
+      expect(recipe.commands.join("\n")).not.toMatch(/^sk /m);
+    }
+  });
+
+  it("pins the Cursor clone and Claude Code to the release tag, and says Copilot tracks main", () => {
+    const byId = new Map(recipes.map((recipe) => [recipe.id, recipe]));
+    expect(byId.get("cursor")?.commands[0]).toBe(
+      "git clone --depth 1 --branch v1.2.3 https://github.com/lgtm-hq/ai-skills.git",
+    );
+    expect(byId.get("claude-code")?.commands[0]).toContain("@v1.2.3");
+    expect(byId.get("copilot")?.note).toContain("tracks main");
+  });
+
+  it("names a fallback when the registry lacks the pinned version", () => {
+    expect(registryFallback("1.2.3")).toContain("@lgtm-hq/ai-skills@1.2.3");
+    expect(registryFallback("1.2.3")).toContain(
+      "https://lgtm-hq.github.io/ai-skills/docs/artifacts/#installing-a-pinned-distribution",
+    );
   });
 });
