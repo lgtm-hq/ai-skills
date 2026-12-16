@@ -1,0 +1,96 @@
+---
+import { getEntry } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { loadSiteData } from '../../lib/load-site-data';
+import { markdownSummary, markdownTitle } from '../../lib/markdown-text';
+import { docRoute, githubUrl, joinBase } from '../../lib/routes';
+
+const data = await loadSiteData();
+const base = import.meta.env.BASE_URL;
+const guides = await Promise.all(
+  ['artifacts', 'provenance'].map(async (id) => {
+    const doc = await getEntry('docs', id);
+    if (!doc) throw new Error(`docs/${id}.md is missing`);
+    const body = doc.body ?? '';
+    return { id, title: markdownTitle(body, id), summary: markdownSummary(body, 240) };
+  })
+);
+---
+
+<BaseLayout
+  title="Security and provenance"
+  description={`How ai-skills pins, attests and traces what it installs, with the exact commit each of the ${data.vendors.length} vendor catalogs is pinned to.`}
+>
+  <h1>Security and provenance</h1>
+  <p class="lede">
+    ai-skills installs pinned content. These guides explain how artifacts are built, attested and
+    traced, and the table shows the commit every vendor catalog is pinned to today.
+  </p>
+  <ul class="grid">
+    {
+      guides.map((guide) => (
+        <li class="card">
+          <h2 class="h3-size">
+            <a href={joinBase(base, docRoute(guide.id))}>{guide.title}</a>
+          </h2>
+          <p>{guide.summary}</p>
+        </li>
+      ))
+    }
+  </ul>
+
+  <h2 id="vendor-pins">Vendor pins</h2>
+  <p>
+    Read from <a href={githubUrl('vendors.yaml')}><code>vendors.yaml</code></a>, which is generated
+    from <code>ai-skills.yaml</code>. Each catalog ships at exactly this commit.
+  </p>
+  <div class="table-scroll" role="region" aria-labelledby="vendor-caption" tabindex="0">
+    <table>
+      <caption id="vendor-caption" class="sr-only">Vendor catalogs and their pinned commits</caption>
+      <thead>
+        <tr>
+          <th scope="col">Vendor</th>
+          <th scope="col">Repository</th>
+          <th scope="col">Pinned commit</th>
+          <th scope="col">License</th>
+          <th scope="col">Plugins</th>
+        </tr>
+      </thead>
+      <tbody>
+        {
+          data.vendors.map(({ id, data: vendor }) => (
+            <tr>
+              <th scope="row">
+                <code>{id}</code>
+              </th>
+              <td>
+                <a href={vendor.homepage}>{vendor.repo}</a>
+              </td>
+              <td>
+                <a href={`https://github.com/${vendor.repo}/tree/${vendor.sha}`}>
+                  <code>{vendor.sha.slice(0, 12)}</code>
+                </a>
+              </td>
+              <td>{vendor.license}</td>
+              <td>
+                {vendor.plugins.map((plugin, index) => (
+                  <>
+                    {index > 0 && ', '}
+                    <code>{plugin.id}</code>
+                  </>
+                ))}
+              </td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+</BaseLayout>
+
+<style>
+  .h3-size {
+    font-size: 1.05rem;
+    margin: 0 0 0.4rem;
+  }
+</style>

@@ -1,0 +1,55 @@
+---
+import { SITE_THEMES } from '../lib/theme-tokens';
+
+const [light, dark] = SITE_THEMES;
+---
+
+<button
+  type="button"
+  class="theme-toggle js-only"
+  id="theme-toggle"
+  data-light={light.id}
+  data-dark={dark.id}
+  aria-pressed="false"
+>
+  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <path
+      d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linejoin="round"></path>
+  </svg>
+  <span>Dark theme</span>
+</button>
+
+<script>
+  const STORAGE_KEY = 'ai-skills-theme';
+
+  function initThemeToggle(): void {
+    const button = document.getElementById('theme-toggle');
+    if (!(button instanceof HTMLButtonElement)) return;
+    const { light, dark } = button.dataset;
+    if (!light || !dark) return;
+    const root = document.documentElement;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const effective = (): string => root.dataset.theme ?? (media.matches ? dark : light);
+    const sync = (): void => {
+      button.setAttribute('aria-pressed', effective() === dark ? 'true' : 'false');
+    };
+    button.addEventListener('click', () => {
+      const next = effective() === dark ? light : dark;
+      root.dataset.theme = next;
+      try {
+        localStorage.setItem(STORAGE_KEY, next);
+      } catch {
+        // Storage can be unavailable; the choice still applies to this page.
+      }
+      sync();
+    });
+    media.addEventListener('change', sync);
+    sync();
+  }
+
+  initThemeToggle();
+</script>

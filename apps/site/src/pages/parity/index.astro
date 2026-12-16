@@ -1,0 +1,107 @@
+---
+import { getCollection } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { buildParityMatrix, PARITY_STATES } from '../../lib/parity';
+import { docRoute, joinBase } from '../../lib/routes';
+
+const evidence = await getCollection('parity');
+const matrix = buildParityMatrix(evidence.map(({ id, data }) => ({ id, data })));
+const base = import.meta.env.BASE_URL;
+const cellCount = evidence.length;
+const usedStates = PARITY_STATES.filter((state) =>
+  (matrix.totals[state] ?? []).some((count) => count > 0)
+);
+const label = (value: string): string => value.replace(/-/g, ' ');
+---
+
+<BaseLayout
+  title="Host parity matrix"
+  description="Which capability roles load in Claude Code, Codex and Cursor for each scope and delivery mode, from the recorded probe evidence in docs/parity."
+>
+  <h1>Host parity matrix</h1>
+  <p class="lede">
+    What each host does with each capability role, for every scope and delivery mode. Every cell
+    comes from one evidence record in <code>docs/parity/evidence/</code>; {cellCount} records in all.
+  </p>
+  <p>
+    Read the <a href={joinBase(base, docRoute('parity'))}>evidence summary</a> for probe versions and
+    environments, and the <a href={joinBase(base, docRoute('parity/evidence-format'))}
+      >evidence format</a
+    > for what each state means. A partial cell never authorizes widening activation.
+  </p>
+
+  <h2 id="totals">Totals by host</h2>
+  <div class="table-scroll" role="region" aria-labelledby="totals-caption" tabindex="0">
+    <table>
+      <caption id="totals-caption" class="sr-only">Evidence records per state and host</caption>
+      <thead>
+        <tr>
+          <th scope="col">State</th>
+          {matrix.columns.map((column) => <th scope="col">{column.label}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {
+          usedStates.map((state) => (
+            <tr>
+              <th scope="row">
+                <span class={`state state-${state}`}>{label(state)}</span>
+              </th>
+              {(matrix.totals[state] ?? []).map((count) => (
+                <td>{count}</td>
+              ))}
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+
+  {
+    matrix.roles.map((role) => (
+      <section aria-labelledby={`role-${role.role}`}>
+        <h2 id={`role-${role.role}`}>Role: {role.role}</h2>
+        <div
+          class="table-scroll"
+          role="region"
+          aria-labelledby={`role-${role.role}-caption`}
+          tabindex="0"
+        >
+          <table>
+            <caption id={`role-${role.role}-caption`} class="sr-only">
+              {`Parity states for the ${role.role} role by scope, mode and host`}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Scope</th>
+                <th scope="col">Mode</th>
+                {matrix.columns.map((column) => (
+                  <th scope="col">{column.label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {role.rows.map((row) => (
+                <tr>
+                  <th scope="row">{row.scope}</th>
+                  <td>
+                    <code>{row.mode}</code>
+                  </td>
+                  {row.cells.map((state) => (
+                    <td>
+                      {state ? (
+                        <span class={`state state-${state}`}>{label(state)}</span>
+                      ) : (
+                        <span class="muted">no record</span>
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    ))
+  }
+</BaseLayout>

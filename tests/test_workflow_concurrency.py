@@ -35,7 +35,15 @@ def test_workflow_concurrency(path: Path) -> None:
     if "pull_request" in events and path.name != "ai-review.yml":
         assert_that(group).is_not_none().is_not_empty()
 
-    if (
+    # deploy-pages.yml serializes eligible main runs in the constant 'pages'
+    # group (cancel-in-progress: false) and only compares github.ref ==
+    # 'refs/heads/main' so off-main dispatches get an isolated run_id group.
+    if path.name == "deploy-pages.yml":
+        assert_that(concurrency["cancel-in-progress"]).is_false()
+        assert_that(group).is_instance_of(str)
+        assert_that(str(group)).contains("github.ref == 'refs/heads/main'")
+        assert_that(str(group)).contains("github.run_id")
+    elif (
         group
         and events.intersection({"push", "schedule", "workflow_dispatch"})
         and events - {"workflow_dispatch"} != {"release"}

@@ -1,0 +1,21 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { joinBase } from '../lib/routes';
+
+const base = import.meta.env.BASE_URL;
+---
+
+<BaseLayout
+  title="Page not found"
+  description="This ai-skills page does not exist."
+  noindex
+  searchable={false}
+>
+  <h1>Page not found</h1>
+  <p class="lede">This page does not exist. It may have moved when the documentation changed.</p>
+  <p>
+    Go to the <a href={joinBase(base, '')}>start page</a>, browse the
+    <a href={joinBase(base, 'docs/')}>documentation index</a>, or use the search box at the top of
+    the page.
+  </p>
+</BaseLayout>

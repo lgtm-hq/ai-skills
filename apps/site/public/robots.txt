@@ -1,0 +1,5 @@
+# On GitHub Pages this file is served under /ai-skills/ and is informational only.
+User-agent: *
+Allow: /
+
+Sitemap: https://lgtm-hq.github.io/ai-skills/sitemap-index.xml
