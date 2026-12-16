@@ -52,7 +52,7 @@ import { hostIds, hostPluginsRoot, nativeRoute } from "./adapters/hosts.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
 import { nodeReadOnlyFs } from "./adapters/fs.ts";
-import type { AdapterPlan, Mode } from "./adapters/types.ts";
+import type { AdapterPlan, KeptItem, Mode } from "./adapters/types.ts";
 import { defaultStoreRoot, resolveExplodeSourceSkills } from "./adapters/shared/skill-explode.ts";
 import {
   adapterFingerprints,
@@ -835,6 +835,15 @@ export async function install(
     remove?: typeof rm;
     sourceRoot?: string | null;
     sourceSkills?: Record<string, string>;
+    /**
+     * Kept capabilities of other roles (instruction, specialist, workflow)
+     * with local sources, delivered beside the skills through their role
+     * projections. Artifact delivery (#386) supplies these. Present (even
+     * empty), it is the package's complete role inventory: every requested
+     * host is planned, so new roles land, unsupported ones are rejected and
+     * dropped ones retire. Omitted, installed role entries are left as is.
+     */
+    roleItems?: KeptItem[];
     storeRoot?: string;
     warn?: (message: string) => void;
     /** Reads the project's repository (`repo-materialize`); injectable for tests. */
@@ -973,7 +982,12 @@ export async function install(
       source = `lgtm-hq/ai-skills@v${packageVersion}`;
     }
   }
-  checkCatalogPackage(policy, vendor?.repo ?? "lgtm-hq/ai-skills");
+  // Origin and lineage always apply; roles only for what is requested: the
+  // package's skills (when it has any) and each role item.
+  checkCatalogPackage(policy, vendor?.repo ?? "lgtm-hq/ai-skills", [
+    ...(selectedOptions.skills.length > 0 ? ["skill"] : []),
+    ...(extras.roleItems ?? []).map((item) => item.role),
+  ]);
   const scope = resolveScope(selectedOptions);
   const scopedOptions = {
     ...selectedOptions,
@@ -1060,7 +1074,10 @@ export async function install(
             ...(await agentsWithExcludedOutput(existing, scopedOptions.agents, projectRepo)),
           ]
         : [];
-    const agentsToInstall = [...new Set([...current, ...linked])].filter((agent) =>
+    // A role inventory is judged on every requested host: skill freshness
+    // says nothing about whether its roles are delivered, supported or retired.
+    const roleHosts = extras.roleItems === undefined ? [] : scopedOptions.agents;
+    const agentsToInstall = [...new Set([...current, ...linked, ...roleHosts])].filter((agent) =>
       scopedOptions.agents.includes(agent),
     );
     const alreadyPresent = scopedOptions.agents.length - agentsToInstall.length;
@@ -1176,6 +1193,9 @@ export async function install(
     const repo = lanes.explode.length > 0 ? projectRepo : null;
     const composition: InstallComposition = {
       allowMarkerBlock: Boolean(scopedOptions.allowMarkerBlock),
+      // Accepted semantic losses come from the repository's committed answers.
+      projection: projectRepo?.projection ?? [],
+      ...(extras.roleItems === undefined ? {} : { items: extras.roleItems }),
       publisher: vendor?.id ?? "lgtm-hq",
       receipt,
       repo,
@@ -1212,6 +1232,7 @@ export async function install(
       new Set(lanes.explode),
       ownedByAgent(plans),
       bakedPlugin,
+      roleHostsOf(plans),
     );
     if (Object.keys(entries).length === 0) {
       return { alreadyPresent: 0, installed: 0, repaired: 0 };
@@ -1379,6 +1400,22 @@ async function profileProjectorsFor(
 }
 
 /**
+ * Hosts whose plans deliver or retire role entries: the package keeps a
+ * record there even without skill files, so the receipt keeps the entries'
+ * owner.
+ */
+function roleHostsOf(plans: AdapterPlan[]): Set<string> {
+  return new Set(
+    plans.flatMap((plan) =>
+      plan.role !== "skill" &&
+      (plan.ops.length > 0 || (plan.projections?.length ?? 0) > 0 || plan.notes.length > 0)
+        ? [plan.host]
+        : [],
+    ),
+  );
+}
+
+/**
  * Ownership each lane's plan establishes, keyed by host.
  */
 function ownedByAgent(
@@ -1386,7 +1423,8 @@ function ownedByAgent(
 ): Record<string, { root: string; files: Record<string, string> }> {
   const owned: Record<string, { root: string; files: Record<string, string> }> = {};
   for (const plan of plans) {
-    if (plan.owns) {
+    // Lock records track the skill tree; role entries are owned through the receipt.
+    if (plan.owns && plan.role === "skill") {
       owned[plan.host] = plan.owns;
     }
   }
@@ -1414,6 +1452,7 @@ function createLockEntries(
   explodeLockAgents: Set<string>,
   owned: Record<string, { root: string; files: Record<string, string> }>,
   bakedPlugin: import("./catalog.ts").BakedPlugin | null = null,
+  roleHosts: ReadonlySet<string> = new Set(),
 ): Record<string, import("./lockfile.ts").PluginLockEntry> {
   lockEnvironment = lockEnvironment ?? {};
   const installedAt = now().toISOString();
@@ -1434,7 +1473,12 @@ function createLockEntries(
     if (projector === PROJECTOR_NATIVE && pluginsRoot) {
       // Ownership comes from the plan, before anything is applied.
       agents[agent] = {
-        files: ownedPluginTreeFiles(owned[agent]?.files ?? {}, options.skills),
+        files: ownedPluginTreeFiles(
+          owned[agent]?.files ?? {},
+          options.skills,
+          // The plan's own writes: exactly the manifests this delivery created.
+          Object.keys(owned[agent]?.files ?? {}),
+        ),
         projector,
         root: owned[agent]?.root ?? join(pluginsRoot, pluginId),
       };
@@ -1448,11 +1492,13 @@ function createLockEntries(
       };
       continue;
     }
-    // Explode ownership is exactly what the plan claims (identical dests are not claimed).
+    // Explode ownership is exactly what the plan claims (identical dests are
+    // not claimed). A host that only receives roles still gets a record, so
+    // the receipt keeps the owner of its role entries.
     const claimed = owned[agent]?.files;
-    if (claimed && Object.keys(claimed).length > 0) {
+    if ((claimed && Object.keys(claimed).length > 0) || roleHosts.has(agent)) {
       agents[agent] = {
-        files: claimed,
+        files: claimed ?? {},
         projector,
         root: agentSkillsRoot(scope, agent, lockEnvironment),
       };

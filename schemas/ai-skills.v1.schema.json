@@ -546,6 +546,24 @@
         }
       ]
     },
+    "projectionAcceptance": {
+      "description": "Consumer acceptance that one capability loses one semantic field when projected to a host. Strict projection rejects every widening loss without a matching entry; a warning never authorizes widening. The capability is one exact, fully qualified capability ID; package-only, resource and wildcard IDs are not consent.",
+      "type": "object",
+      "properties": {
+        "capability": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*:(?:skill|instruction|specialist|workflow|lifecycle|integration)/[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "field": {
+          "enum": ["invocation", "activation", "permissions", "scope"]
+        }
+      },
+      "required": ["capability", "field"],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
+    },
     "overrides": {
       "type": "object",
       "properties": {
@@ -565,6 +583,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/collision"
+          }
+        },
+        "projection": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/projectionAcceptance"
           }
         },
         "ingestAllow": {

@@ -93,6 +93,8 @@ export interface NextState {
   aliases?: Receipt["aliases"];
   /** Keys owned by key (marker blocks) after commit; omitted keeps the base receipt's. */
   configKeys?: Receipt["configKeys"];
+  /** Semantic-loss records after commit; omitted keeps the base receipt's. */
+  projections?: Receipt["projections"];
   /** Owned paths whose owner changes at commit (path to new owner), hashes kept. */
   transfer?: Record<string, string>;
   /** Rollback only: the receipt to restore (generation 0 when none existed). */

@@ -24,6 +24,7 @@ import {
   pluginSkillNames,
   PROJECTOR_EXPLODE,
   PROJECTOR_NATIVE,
+  isPluginInstalled,
   pruneMissingLockEntries,
   reconcileLock,
   skillNamesFromFiles,
@@ -32,6 +33,12 @@ import {
 import { resolveScope } from "./options.ts";
 import { getPackageVersion } from "./package-version.ts";
 import { nativeRoute } from "./adapters/hosts.ts";
+import {
+  nativeRoleEntryRoles,
+  recordedFileRoles,
+  roleEntryDirs,
+  roleSharedFiles,
+} from "./adapters/roles.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
 import { cliUninstallOp } from "./adapters/shared/native-cli.ts";
@@ -58,6 +65,8 @@ import type { Receipt } from "./journal/receipts.ts";
 import { withStateSession } from "./journal/recover.ts";
 import type { DynamicOps, JournalHooks } from "./journal/recover.ts";
 import {
+  carryCreated,
+  findMarkerBlock,
   MarkerBlockTamperedError,
   parseMarkerConfigKey,
   removeMarkerBlock,
@@ -71,7 +80,7 @@ import {
 } from "./policy/evaluate.ts";
 import { loadPolicy } from "./policy/load.ts";
 import type { PolicyInputs } from "./policy/load.ts";
-import { aliasKey, modeFromProjector, scopeFromState } from "./modes/plan.ts";
+import { aliasKey, fileModeFor, modeFromProjector, scopeFromState } from "./modes/plan.ts";
 import {
   finalizeRepoPlans,
   guardTrackedRemovals,
@@ -163,9 +172,18 @@ export async function updateSkills(
         : { lockWaitMs: dependencies.journal.lockWaitMs }),
     },
     async (session) => {
+      // A package whose skill files are gone but whose role entries or marker
+      // blocks are still live stays installed: the empty skill directory of a
+      // role-only install is no sign that it was removed.
+      const roleState = (pluginId: string, entry: import("./lockfile.ts").PluginLockEntry) =>
+        liveRoleHosts(pluginId, entry, session.receipt, scope, environment);
       const { lock: prunedLock, pruned } = await pruneMissingLockEntries(
         session.view,
-        dependencies.isInstalled,
+        async (pluginId, entry, lockScope) =>
+          (await roleState(pluginId, entry)).size > 0 ||
+          (dependencies.isInstalled
+            ? dependencies.isInstalled(pluginId, entry, lockScope)
+            : isPluginInstalled(pluginId, entry, lockScope)),
       );
       const selected = await selectPlugins(prunedLock.plugins, options.skills, "update");
       const { vendors } = await loadVendors();
@@ -205,9 +223,18 @@ export async function updateSkills(
       if (updated.length === 0 && pruned.length === 0) {
         return { pruned, updated };
       }
+      const catalogSkills: Record<string, string[]> = {};
       for (const pluginId of updated) {
         const entry = selected[pluginId]!;
-        checkCatalogPackage(policy, sourceRepo(entry, vendors));
+        // The refresh delivers this skill list and keeps the package's
+        // installed role entries: origin and lineage always apply, and every
+        // role the package will still deliver afterwards must be allowed now.
+        const skills = await currentPluginSkills(pluginId, entry);
+        catalogSkills[pluginId] = skills;
+        checkCatalogPackage(policy, sourceRepo(entry, vendors), [
+          ...(skills.length > 0 ? ["skill"] : []),
+          ...retainedRoles(pluginId, entry, session.receipt, scope, environment),
+        ]);
         for (const agent of Object.keys(entry.agents)) {
           const locked = agentProjector(entry, agent);
           const deliveryScope = scopeFromState(scope);
@@ -221,7 +248,6 @@ export async function updateSkills(
           );
         }
       }
-      const catalogSkills: Record<string, string[]> = {};
       const owned: Record<
         string,
         Record<string, { root: string; files: Record<string, string> }>
@@ -233,21 +259,28 @@ export async function updateSkills(
           : null;
       for (const pluginId of updated) {
         const entry = selected[pluginId]!;
-        const skills = await currentPluginSkills(pluginId, entry);
-        catalogSkills[pluginId] = skills;
+        const skills = catalogSkills[pluginId]!;
         const composition = await updateComposition(pluginId, entry, skills, {
           dependencies,
           lock: prunedLock,
           scope: prunedLock.scope,
         });
         const pluginPlans = await composeInstallPlans(
-          { ...composition, publisher: entry.vendor, receipt: session.receipt, repo },
+          {
+            ...composition,
+            projection: repo?.projection ?? [],
+            publisher: entry.vendor,
+            receipt: session.receipt,
+            repo,
+          },
           undefined,
           { finalize: false },
         );
         plans.push(...pluginPlans);
         owned[pluginId] = Object.fromEntries(
-          pluginPlans.flatMap((plan) => (plan.owns ? [[plan.host, plan.owns]] : [])),
+          pluginPlans.flatMap((plan) =>
+            plan.owns && plan.role === "skill" ? [[plan.host, plan.owns]] : [],
+          ),
         );
       }
       // One exclude edit (and one per shared file) for every updated plugin.
@@ -271,6 +304,7 @@ export async function updateSkills(
           catalogSkills[pluginId] ?? pluginSkillNames(entry),
           hash,
           owned[pluginId] ?? {},
+          await roleState(pluginId, entry),
         );
         if (Object.keys(hashed.agents).length === 0) {
           continue;
@@ -521,10 +555,30 @@ export async function removeSkills(
               warn,
             )
           : { deletions: [], root: null, transfer: {} };
+      // Role entries (rules, agents, commands) are owned through the receipt,
+      // not the lock's skill records.
+      const roleBase = resolve(
+        scope === "project" ? (environment.cwd ?? process.cwd()) : (environment.home ?? homedir()),
+      );
+      const roleEntries = ownedRoleEntries(selected, lock.plugins, session.receipt, {
+        base: roleBase,
+        scope: scopeFromState(scope),
+      });
+      // At user scope too, every directory from the home down to a role entry
+      // or a marker block's shared file must be real: a symlinked rules
+      // directory, plugin tree or `~/.codex` would send the change outside
+      // the scope. The same base confines each op and its rollback inverse.
+      for (const path of [
+        ...roleEntries.map(({ path }) => path),
+        ...markerFiles(selected, session.receipt),
+      ]) {
+        await assertRealDirectories(roleBase, dirname(path), "remove");
+      }
       if (base !== null) {
-        for (const path of selected.flatMap((pluginId) =>
-          installedDestinations(lock.plugins[pluginId]!),
-        )) {
+        for (const path of [
+          ...selected.flatMap((pluginId) => installedDestinations(lock.plugins[pluginId]!)),
+          ...roleEntries.map(({ path }) => path),
+        ]) {
           await assertRealDirectories(base, dirname(path), "remove");
         }
       }
@@ -534,6 +588,7 @@ export async function removeSkills(
         await guardTrackedRemovals(
           [
             ...selected.flatMap((pluginId) => installedDestinations(lock.plugins[pluginId]!)),
+            ...roleEntries.map(({ path }) => path),
             ...store.deletions.map(({ path }) => path),
             // A marker block is owned by key (receipt `configKeys`), never as a
             // file, and its removal is hash-checked against the receipt. Under
@@ -550,6 +605,9 @@ export async function removeSkills(
       try {
         await session.transact({
           dynamic: async (ops) => {
+            // Before the plugin trees: a native tree's folder is removed only
+            // once its role entries are gone.
+            await removeRoleEntries(roleEntries, ops, warn, roleBase);
             for (const pluginId of selected) {
               await removePlugin(pluginId, lock.plugins[pluginId]!, ops, {
                 environment,
@@ -561,13 +619,16 @@ export async function removeSkills(
             if (store.root) {
               await releaseStore(store.deletions, store.root, ops, warn);
             }
-            await removeSharedEdits(selected, session.receipt, repo, ops, warn);
+            await removeSharedEdits(selected, session.receipt, repo, ops, warn, roleBase);
           },
           dynamicOrigin: {
             origin: { adapter: "gateway", host: "", owner: "" },
             roots: [
               ...selected.flatMap((pluginId) => installRoots(lock.plugins[pluginId]!)),
+              ...new Set(roleEntries.map(({ path }) => dirname(path))),
               ...(store.root ? [store.root] : []),
+              // Shared files the gateway generated may go once empty.
+              ...createdMarkerFiles(selected, session.receipt),
             ],
             ...(base !== null ? { base } : {}),
           },
@@ -583,6 +644,15 @@ export async function removeSkills(
             },
             plugins,
             transfer: store.transfer,
+            // A generated shared file stays generated for the blocks left in it.
+            configKeys: carryCreated(
+              session.receipt?.configKeys ?? {},
+              Object.fromEntries(
+                Object.entries(session.receipt?.configKeys ?? {}).filter(
+                  ([, owned]) => !selected.includes(owned.owner),
+                ),
+              ),
+            ),
           },
           ops: [],
         });
@@ -762,6 +832,76 @@ function installedDestinations(entry: import("./lockfile.ts").PluginLockEntry): 
 }
 
 /**
+ * Role entries (rules, agents, commands) the removed plugins own: receipt
+ * paths in a role directory of this scope or of a removed native tree.
+ */
+function ownedRoleEntries(
+  removed: string[],
+  plugins: Record<string, import("./lockfile.ts").PluginLockEntry>,
+  receipt: Receipt | null,
+  context: { base: string; scope: "user" | "project" },
+): Array<{ path: string; hash: string }> {
+  const owners = new Set(removed);
+  const dirs = new Set(
+    roleEntryDirs(
+      context.scope,
+      context.base,
+      removed.flatMap((pluginId) => installRoots(plugins[pluginId]!)),
+    ),
+  );
+  return Object.entries(receipt?.paths ?? {})
+    .filter(([path, owned]) => owners.has(owned.owner) && dirs.has(dirname(path)))
+    .map(([path, owned]) => ({ hash: owned.hash, path }))
+    .sort((left, right) => (left.path < right.path ? -1 : 1));
+}
+
+/**
+ * Delete role entries, hash-checked: an edited entry is kept and reported.
+ * Their directories go too once empty.
+ */
+async function removeRoleEntries(
+  entries: Array<{ path: string; hash: string }>,
+  ops: DynamicOps,
+  warn: (message: string) => void,
+  base: string,
+): Promise<void> {
+  for (const { hash, path } of entries) {
+    try {
+      await ops.removeFile(path, hash, base);
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? error.code : null;
+      if (code === "ENOENT") {
+        continue;
+      }
+      if (code !== "ECHANGED") {
+        throw error;
+      }
+      warn(`kept ${path}: it changed since it was installed`);
+    }
+  }
+  for (const dir of new Set(entries.map(({ path }) => dirname(path)))) {
+    try {
+      await ops.removeDir(dir, base);
+    } catch (error) {
+      if (!isAbsentOrOccupied(error)) {
+        throw error;
+      }
+    }
+  }
+}
+
+/**
+ * Shared files the gateway created for marker blocks the removed plugins own.
+ */
+function createdMarkerFiles(removed: string[], receipt: Receipt | null): string[] {
+  const owners = new Set(removed);
+  return Object.entries(receipt?.configKeys ?? {}).flatMap(([configKey, owned]) => {
+    const block = parseMarkerConfigKey(configKey);
+    return block && owners.has(owned.owner) && owned.created ? [block.path] : [];
+  });
+}
+
+/**
  * Shared files holding marker blocks the removed plugins own.
  */
 function markerFiles(removed: string[], receipt: Receipt | null): string[] {
@@ -776,9 +916,10 @@ function markerFiles(removed: string[], receipt: Receipt | null): string[] {
  * Undo the shared-file edits of removed plugins, journaled with preimages.
  *
  * Each removed plugin's marker blocks come out (hash-checked: an edited
- * block is kept and reported, never removed). The exclude block then keeps
- * only patterns that still name something on disk, and goes away entirely
- * once nothing it lists remains.
+ * block is kept and reported, never removed). A shared file the gateway
+ * created that is left empty is deleted rather than left behind. The exclude
+ * block then keeps only patterns that still name something on disk, and goes
+ * away entirely once nothing it lists remains.
  */
 async function removeSharedEdits(
   removed: string[],
@@ -786,29 +927,49 @@ async function removeSharedEdits(
   repo: RepoContext | null,
   ops: DynamicOps,
   warn: (message: string) => void,
+  base: string,
 ): Promise<void> {
   const owners = new Set(removed);
+  // Files are read once per file, so several removed blocks in one file
+  // combine into one edit.
+  const created = new Set<string>();
+  const texts = new Map<string, { text: string; hash: string; original: string }>();
   for (const [configKey, owned] of Object.entries(receipt?.configKeys ?? {})) {
     const block = parseMarkerConfigKey(configKey);
     if (!block || !owners.has(owned.owner)) {
       continue;
     }
-    const read = await readShared(nodeReadOnlyFs, block.path, "utf8");
-    if (read === null) {
-      continue;
+    if (owned.created) {
+      created.add(block.path);
+    }
+    let current = texts.get(block.path);
+    if (current === undefined) {
+      const read = await readShared(nodeReadOnlyFs, block.path, "utf8");
+      if (read === null) {
+        continue;
+      }
+      current = { hash: read.hash, original: read.text, text: read.text };
+      texts.set(block.path, current);
     }
     try {
       // Checked against the receipt's hash as well as the block's own marker.
-      const after = removeMarkerBlock(read.text, block.key, block.path, owned.hash);
-      if (after !== read.text) {
-        await ops.writeShared(block.path, encodeAs(after, "utf8"), read.hash, true);
-      }
+      current.text = removeMarkerBlock(current.text, block.key, block.path, owned.hash);
     } catch (error) {
       if (!(error instanceof MarkerBlockTamperedError)) {
         throw error;
       }
       warn(`kept ${block.path}: ${error.message}`);
     }
+  }
+  for (const [path, { hash, original, text }] of texts) {
+    if (text === original) {
+      continue;
+    }
+    if (text === "" && created.has(path)) {
+      await ops.removeFile(path, hash, base);
+      continue;
+    }
+    await ops.writeShared(path, encodeAs(text, "utf8"), hash, true, base);
   }
   if (repo) {
     const pruned = await pruneExcludeBlock(repo, nodeReadOnlyFs);
@@ -1168,6 +1329,135 @@ async function currentPluginSkills(
 }
 
 /**
+ * File-mode hosts where a package still has live role state: a role entry
+ * the receipt gives it that exists, or a marker block it owns in a shared
+ * file that exists.
+ */
+export async function liveRoleHosts(
+  pluginId: string,
+  entry: import("./lockfile.ts").PluginLockEntry,
+  receipt: Receipt | null,
+  scope: "global" | "project",
+  environment: { cwd?: string; home?: string },
+  probe: (path: string) => Promise<unknown> = lstat,
+): Promise<Set<string>> {
+  const hosts = new Set<string>();
+  if (!receipt) {
+    return hosts;
+  }
+  const mode = fileModeFor(scopeFromState(scope));
+  const base = resolve(
+    scope === "project" ? (environment.cwd ?? process.cwd()) : (environment.home ?? homedir()),
+  );
+  // Absent (ENOENT, ENOTDIR) is no role state; any other error (EACCES,
+  // EIO) stops the update rather than dropping the package's ownership.
+  const live = async (path: string) =>
+    (await probe(path).catch((error: unknown) => {
+      const code = error && typeof error === "object" && "code" in error ? error.code : null;
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        return null;
+      }
+      throw error;
+    })) !== null;
+  for (const host of Object.keys(entry.agents)) {
+    if (agentProjector(entry, host) !== PROJECTOR_EXPLODE) {
+      continue;
+    }
+    const dirs = new Set(roleEntryDirs(scopeFromState(scope), base, [], host));
+    const owned = Object.entries(receipt.paths).filter(
+      ([path, record]) => record.owner === pluginId && dirs.has(dirname(path)),
+    );
+    // Only this host's shared files, and only the block this package owns
+    // in them: a block removed by hand no longer counts, whatever else the
+    // file still holds.
+    const shared = new Set(roleSharedFiles(host, mode, base));
+    const blocks = Object.entries(receipt.configKeys).flatMap(([key, record]) => {
+      const block = parseMarkerConfigKey(key);
+      return block && record.owner === pluginId && shared.has(block.path) ? [block] : [];
+    });
+    const roles = recordedFileRoles(host, mode, base, pluginId, receipt);
+    if (roles.length === 0) {
+      continue;
+    }
+    for (const [path] of owned) {
+      if (await live(path)) {
+        hosts.add(host);
+        break;
+      }
+    }
+    for (const block of hosts.has(host) ? [] : blocks) {
+      if (await hasMarkerBlock(block.path, block.key)) {
+        hosts.add(host);
+        break;
+      }
+    }
+  }
+  return hosts;
+}
+
+/**
+ * Role types a package keeps through a refresh: the projected roles its
+ * receipt records entries or marker blocks for, on its file-mode hosts and
+ * inside its native plugin trees.
+ */
+function retainedRoles(
+  pluginId: string,
+  entry: import("./lockfile.ts").PluginLockEntry,
+  receipt: Receipt | null,
+  scope: "global" | "project",
+  environment: { cwd?: string; home?: string },
+): string[] {
+  if (!receipt) {
+    return [];
+  }
+  const roles = new Set<string>();
+  const mode = fileModeFor(scopeFromState(scope));
+  const base = resolve(
+    scope === "project" ? (environment.cwd ?? process.cwd()) : (environment.home ?? homedir()),
+  );
+  for (const [host, install] of Object.entries(entry.agents)) {
+    if (agentProjector(entry, host) === PROJECTOR_EXPLODE) {
+      for (const role of recordedFileRoles(host, mode, base, pluginId, receipt)) {
+        roles.add(role);
+      }
+      continue;
+    }
+    for (const role of nativeRoleEntryRoles(host, scopeFromState(scope), install.root)) {
+      if (
+        Object.entries(receipt.paths).some(
+          ([path, owned]) => owned.owner === pluginId && dirname(path) === role.dir,
+        )
+      ) {
+        roles.add(role.role);
+      }
+    }
+  }
+  return [...roles].sort();
+}
+
+/**
+ * Whether `path` holds the managed block for `key`. A file with unbalanced
+ * or repeated markers counts as holding it, so a damaged file never makes a
+ * package look removed.
+ *
+ * @throws {Error} When the file exists but cannot be read or is not UTF-8.
+ */
+async function hasMarkerBlock(path: string, key: string): Promise<boolean> {
+  // A missing file reads as null; an unreadable or undecodable one throws
+  // and stops the update before anything commits, rather than reading as
+  // "removed" and dropping the package's ownership of a live block.
+  const read = await readShared(nodeReadOnlyFs, path, "utf8");
+  if (read === null) {
+    return false;
+  }
+  try {
+    return findMarkerBlock(read.text, key) !== null;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Rebuild an entry's tracked files for the current plugin skill list.
  */
 async function rematerializePluginFiles(
@@ -1175,6 +1465,7 @@ async function rematerializePluginFiles(
   skillNames: string[],
   hash: typeof hashFile,
   owned: Record<string, { root: string; files: Record<string, string> }>,
+  roleHosts: ReadonlySet<string> = new Set(),
 ): Promise<import("./lockfile.ts").PluginLockEntry> {
   const current = new Set(skillNames);
   const agents: Record<string, import("./lockfile.ts").AgentInstall> = {};
@@ -1193,7 +1484,8 @@ async function rematerializePluginFiles(
           retained[relative] = digest;
         }
       }
-      if (Object.keys(retained).length > 0) {
+      // A host that still holds this package's role entries keeps its record.
+      if (Object.keys(retained).length > 0 || roleHosts.has(agent)) {
         agents[agent] = { ...install, files: retained };
       }
       continue;
@@ -1201,7 +1493,12 @@ async function rematerializePluginFiles(
     if (projector === PROJECTOR_NATIVE && nativeRoute(agent)?.kind === "tree") {
       agents[agent] = {
         ...install,
-        files: ownedPluginTreeFiles(owned[agent]?.files ?? {}, skillNames),
+        files: ownedPluginTreeFiles(
+          owned[agent]?.files ?? {},
+          skillNames,
+          // The plan's own writes: exactly the manifests this refresh created.
+          Object.keys(owned[agent]?.files ?? {}),
+        ),
         root: owned[agent]?.root ?? install.root,
       };
       continue;
@@ -1265,7 +1562,7 @@ function sourceSha(vendor: string, currentSha: string, vendors: SourceVendor[]):
  */
 function staleSkillDestPath(root: string, relative: string): string | null {
   const parts = relative.split("/");
-  if (parts[0] === ".claude-plugin") {
+  if (parts[0] === ".claude-plugin" || parts[0] === ".cursor-plugin") {
     return null;
   }
   if (parts[0] === "skills" && parts[1]) {

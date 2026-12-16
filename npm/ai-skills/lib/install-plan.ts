@@ -1,18 +1,23 @@
-import { resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { readDoctorCache } from "./doctor.ts";
 import { ADAPTERS, adapterFor, assertBuiltinPlan } from "./adapters/index.ts";
 import { nodeReadOnlyFs, sha256 } from "./adapters/fs.ts";
+import { ENVELOPE_ROLE_DIRS, recordedFileRoles } from "./adapters/roles.ts";
+import { isProjectedRole } from "./roles/cells.ts";
 import { destUsesCopyMaterialization } from "./adapters/shared/skill-explode.ts";
 import type {
   AdapterId,
   AdapterPlan,
+  KeptItem,
   KeptSet,
   Mode,
   Op,
   PlanInput,
+  ProjectionAcceptance,
   ReadOnlyFs,
   RepoContext,
+  Role,
 } from "./adapters/types.ts";
 import {
   agentProjector,
@@ -23,8 +28,14 @@ import {
 } from "./lockfile.ts";
 import type { PluginLockEntry } from "./lockfile.ts";
 import type { Receipt } from "./journal/receipts.ts";
-import { blockHash, MARKER_KEY_PREFIX, markerBody, markerConfigKey } from "./modes/marker-block.ts";
-import { fileModeFor, scopeFromState } from "./modes/plan.ts";
+import {
+  blockHash,
+  carryCreated,
+  MARKER_KEY_PREFIX,
+  markerBody,
+  markerConfigKey,
+} from "./modes/marker-block.ts";
+import { aliasKey, fileModeFor, scopeFromState } from "./modes/plan.ts";
 import type { Projector } from "./modes/plan.ts";
 import { finalizeRepoPlans } from "./modes/repo.ts";
 
@@ -52,11 +63,20 @@ export interface InstallComposition {
    * The scope's receipt (read without the write lock for dry runs), so a dry
    * run and the install plan against the same ownership, aliases and blocks.
    */
-  receipt?: Pick<Receipt, "aliases" | "configKeys" | "paths"> | null;
+  receipt?: Pick<Receipt, "aliases" | "configKeys" | "paths" | "projections"> | null;
   /** `--allow-marker-block`. */
   allowMarkerBlock?: boolean;
   /** Publisher of the plugin, for qualified capability IDs. */
   publisher?: string;
+  /**
+   * Kept capabilities of the projected roles, with local sources. File lanes
+   * plan one extra plan per role; native lanes place them in the envelope.
+   * Omitted, the role inventory is unavailable and installed role entries
+   * (and their records) are left as they are; an empty list retires them.
+   */
+  items?: KeptItem[];
+  /** Accepted semantic losses (`overrides.projection`). */
+  projection?: ProjectionAcceptance[];
 }
 
 /**
@@ -80,9 +100,17 @@ function receiptOptions(composition: InstallComposition): PlanInput["options"] {
           ownedHashes: Object.fromEntries(
             Object.entries(receipt.paths).map(([path, owned]) => [path, owned.hash]),
           ),
+          // Converted role entries are replaced or retired only by their owner.
+          ownerOf: Object.fromEntries(
+            Object.entries(receipt.paths).map(([path, owned]) => [path, owned.owner]),
+          ),
         }
       : {}),
     markerBlocks,
+    createdShared: Object.entries(receipt?.configKeys ?? {}).flatMap(([key, owned]) =>
+      key.startsWith(MARKER_KEY_PREFIX) && owned.created ? [key] : [],
+    ),
+    ...(composition.projection?.length ? { projection: composition.projection } : {}),
     // With a receipt, store ownership is the receipt's owned paths only: a
     // host link to a store directory does not make it ours (an identical
     // store found in place stays unclaimed). Legacy locks have no paths, so
@@ -139,6 +167,12 @@ export async function composeInstallPlans(
       plannedStores.add(store);
     }
     plans.push(plan);
+    // Other roles land through their projections, one plan per role: every
+    // kept role, and with a complete inventory every role this package has
+    // entries for, so dropped capabilities retire.
+    for (const role of laneRoles(composition, agent)) {
+      plans.push(await planLane(composition, agent, PROJECTOR_EXPLODE, fs, {}, role));
+    }
   }
   for (const agent of [...composition.lanes.treeNative, ...composition.lanes.cliNative]) {
     plans.push(
@@ -146,13 +180,74 @@ export async function composeInstallPlans(
         replace: lockedNative(composition.existing, agent),
       }),
     );
+    // A cutover from file delivery: the standalone role entries this package
+    // installed for the host retire (hash-checked), since the plugin tree now
+    // carries its roles. Only with a complete inventory.
+    if (composition.items !== undefined) {
+      // Role entries only: the skills travel in the native plan.
+      const retiring = { ...composition, items: [], skills: [] };
+      for (const role of laneRoles(retiring, agent)) {
+        plans.push(await planLane(retiring, agent, PROJECTOR_EXPLODE, fs, {}, role));
+      }
+    }
   }
+  assertDistinctRoleDestinations(plans);
   // One exclude edit and one edit per shared file for the whole transaction;
   // a caller composing several plugins into one transaction finalizes once.
   if (options.finalize !== false) {
     await finalizeRepoPlans(plans, fs);
   }
   return plans;
+}
+
+/**
+ * Whether `path` is a role entry of a native plan: directly inside a role
+ * directory of the plugin tree (`<plugin>/rules/x.mdc`), not a skill file.
+ */
+function isEnvelopeRoleEntry(plan: AdapterPlan, path: string): boolean {
+  if (plan.mode !== "native-plugin" || plan.roots.length === 0) {
+    return false;
+  }
+  const dir = dirname(path);
+  const pluginDirs = [plan.roots[0]!, join(plan.roots[0]!, plan.pluginId)].map((root) =>
+    resolve(root),
+  );
+  return (
+    (ENVELOPE_ROLE_DIRS as readonly string[]).includes(basename(dir)) &&
+    pluginDirs.includes(resolve(dirname(dir)))
+  );
+}
+
+/**
+ * Refuse two role entries of one transaction that land on the same file,
+ * including names that differ only in case or Unicode normalization (one
+ * file on a case-insensitive volume), before any op applies.
+ *
+ * @throws {Error} Naming both writers of the shared destination.
+ */
+export function assertDistinctRoleDestinations(plans: readonly AdapterPlan[]): void {
+  const writers = new Map<string, string>();
+  for (const plan of plans) {
+    for (const op of plan.ops) {
+      if (op.kind !== "write-file" || op.shared) {
+        continue;
+      }
+      // Skill lanes may relink one shared store; role entries never share.
+      if (plan.role === "skill" && !isEnvelopeRoleEntry(plan, op.path)) {
+        continue;
+      }
+      const key = op.path.normalize("NFC").toLowerCase();
+      const writer = `${plan.pluginId} on ${plan.host} (${op.path})`;
+      const earlier = writers.get(key);
+      if (earlier !== undefined && earlier !== writer) {
+        throw new Error(
+          `Destination collision: ${earlier} and ${writer} write the same file. ` +
+            "Nothing was written.",
+        );
+      }
+      writers.set(key, writer);
+    }
+  }
 }
 
 /**
@@ -163,11 +258,31 @@ export async function composeInstallPlans(
  * (`marker:<file>#<package>`) with the hash of the body it writes.
  */
 export function receiptDelivery(
-  receipt: Pick<Receipt, "aliases" | "configKeys"> | null,
+  receipt: Pick<Receipt, "aliases" | "configKeys" | "projections"> | null,
   plans: AdapterPlan[],
-): { aliases: Receipt["aliases"]; configKeys: Receipt["configKeys"] } {
+): Pick<Receipt, "aliases" | "configKeys" | "projections"> {
   const aliases = { ...receipt?.aliases };
   const configKeys = { ...receipt?.configKeys };
+  const projections = { ...receipt?.projections };
+  // A plan replaces the records of the roles whose complete inventory it
+  // judged for its package and host: a loss that no longer occurs is no
+  // longer recorded. Roles it did not judge (an update without a role
+  // inventory) keep their records, since their entries stay installed.
+  for (const plan of plans) {
+    const judged = new Set<string>(plan.inventory ?? [plan.role]);
+    for (const [key, record] of Object.entries(projections)) {
+      if (record.owner === plan.pluginId && record.host === plan.host && judged.has(record.role)) {
+        delete projections[key];
+      }
+    }
+  }
+  for (const plan of plans) {
+    for (const record of plan.projections ?? []) {
+      if (record.state === "partial") {
+        projections[aliasKey(record.owner, record.host, record.role, record.id)] = record;
+      }
+    }
+  }
   for (const plan of plans) {
     Object.assign(aliases, plan.aliases ?? {});
     for (const block of plan.materialize?.blocks ?? []) {
@@ -175,11 +290,16 @@ export function receiptDelivery(
       if (block.body === null) {
         delete configKeys[key];
       } else {
-        configKeys[key] = { hash: blockHash(markerBody(block.body)), owner: plan.pluginId };
+        const created = Boolean(block.created) || Boolean(configKeys[key]?.created);
+        configKeys[key] = {
+          hash: blockHash(markerBody(block.body)),
+          owner: plan.pluginId,
+          ...(created ? { created: true as const } : {}),
+        };
       }
     }
   }
-  return { aliases, configKeys };
+  return { aliases, configKeys: carryCreated(receipt?.configKeys ?? {}, configKeys), projections };
 }
 
 /**
@@ -279,6 +399,18 @@ export function formatPlans(plans: AdapterPlan[], env: { cwd: string; home: stri
     for (const deviation of support.deviations) {
       lines.push(`deviation\t${deviation.id}\t${deviation.issue}\t${deviation.detail}`);
     }
+    for (const record of plan.projections ?? []) {
+      for (const [kind, losses] of [
+        ["accepted", record.accepted],
+        ["narrowed", record.narrowed],
+      ] as const) {
+        for (const loss of losses) {
+          lines.push(
+            `projection\t${record.capability}\t${kind}\t${loss.field}\t${loss.from} -> ${loss.to}`,
+          );
+        }
+      }
+    }
     for (const note of plan.notes) {
       lines.push(`note\t${note}`);
     }
@@ -328,12 +460,46 @@ function displayPath(path: string, env: { cwd: string; home: string }): string {
   return path;
 }
 
+/**
+ * Roles one explode lane plans besides skills, sorted: every kept role, and
+ * with a complete inventory every role the package has receipt entries for
+ * on that host.
+ */
+function laneRoles(composition: InstallComposition, agent: string): Role[] {
+  if (composition.items === undefined) {
+    return [];
+  }
+  const mode = fileModeFor(scopeFromState(composition.scope));
+  const base = mode === "repo-materialize" ? composition.env.cwd : composition.env.home;
+  const recorded = recordedFileRoles(
+    agent,
+    mode,
+    resolve(base),
+    composition.pluginId,
+    composition.receipt ?? null,
+  );
+  // Roles known only through a loss record (identical content found in place,
+  // never claimed) are judged too, so their obsolete records clear.
+  const audited = Object.values(composition.receipt?.projections ?? {}).flatMap((record) =>
+    record.owner === composition.pluginId &&
+    record.host === agent &&
+    record.mode === mode &&
+    isProjectedRole(record.role)
+      ? [record.role]
+      : [],
+  );
+  return [
+    ...new Set([...composition.items.map((item) => item.role), ...recorded, ...audited]),
+  ].sort();
+}
+
 async function planLane(
   composition: InstallComposition,
   agent: string,
   projector: Projector,
   fs: ReadOnlyFs,
   options: PlanInput["options"],
+  role: Role = "skill",
 ): Promise<AdapterPlan> {
   const scope = scopeFromState(composition.scope);
   // Project-scope file delivery is repo-materialize (excluded unless the repo opts in).
@@ -351,8 +517,8 @@ async function planLane(
       ...receiptOptions(composition),
       ...(mode === "repo-materialize" ? { repo: composition.repo ?? null } : {}),
     },
-    owned: ownedSkills(composition.existing, agent),
-    role: "skill",
+    owned: role === "skill" ? ownedSkills(composition.existing, agent) : [],
+    role,
     scope,
   });
   assertBuiltinPlan(plan);
@@ -362,6 +528,7 @@ async function planLane(
 function keptSet(composition: InstallComposition, sources: Record<string, string>): KeptSet {
   return {
     description: composition.description,
+    ...(composition.items === undefined ? {} : { items: composition.items }),
     pluginId: composition.pluginId,
     ...(composition.publisher === undefined ? {} : { publisher: composition.publisher }),
     skills: composition.skills.map((name) => {

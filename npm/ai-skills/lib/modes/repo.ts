@@ -14,13 +14,17 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse } from "yaml";
 
 import { existsNoFollow, isAbsent, nodeReadOnlyFs, sha256 } from "../adapters/fs.ts";
+import { SEMANTIC_FIELDS } from "../adapters/types.ts";
+import { ACCEPTANCE_CAPABILITY } from "../roles/semantics.ts";
 import type {
   AdapterPlan,
   CollisionRule,
   MarkerBlockEdit,
   Op,
+  ProjectionAcceptance,
   ReadOnlyFs,
   RepoContext,
+  SemanticField,
 } from "../adapters/types.ts";
 import { excludePattern, patternPath, readExcludeBlock, writeExcludeBlock } from "./git-exclude.ts";
 import { removeMarkerBlock, upsertMarkerBlock } from "./marker-block.ts";
@@ -118,6 +122,7 @@ export async function readRepoContext(
     collisions: policy.collisions,
     excludePath,
     output: policy.output,
+    projection: policy.projection,
     top,
     tracked,
     worktrees: worktrees.includes(top) ? worktrees : [top, ...worktrees],
@@ -141,21 +146,33 @@ async function hasGitAncestor(start: string): Promise<boolean> {
 }
 
 /**
- * Read `policy.repoMaterialize` and `overrides.collisions` from the work
- * tree's `ai-skills.yaml`. A missing file means excluded output, no answers.
+ * Read `policy.repoMaterialize`, `overrides.collisions` and
+ * `overrides.projection` from the work tree's `ai-skills.yaml`. A missing
+ * file means excluded output and no answers.
  *
  * @throws {Error} When the file exists but the fields are malformed.
  */
-export async function readRepoPolicy(
-  top: string,
-): Promise<{ output: RepoContext["output"]; collisions: CollisionRule[] }> {
+export async function readRepoPolicy(top: string): Promise<{
+  output: RepoContext["output"];
+  collisions: CollisionRule[];
+  projection: ProjectionAcceptance[];
+}> {
   const path = join(top, REPO_POLICY_FILE);
   let text: string;
   try {
+    // The repository's answers come from the repository: a symlink could
+    // borrow them from anywhere, so only a regular file is read.
+    const info = await lstat(path);
+    if (!info.isFile()) {
+      throw new Error(
+        `${path} must be a regular file in the repository (found a ` +
+          `${info.isSymbolicLink() ? "symlink" : "non-file"}); its policy and answers are not read`,
+      );
+    }
     text = await readFile(path, "utf8");
   } catch (error) {
     if (isAbsent(error)) {
-      return { collisions: [], output: "excluded" };
+      return { collisions: [], output: "excluded", projection: [] };
     }
     throw error;
   }
@@ -189,7 +206,46 @@ export async function readRepoPolicy(
       ...(typeof item.name === "string" ? { name: item.name } : {}),
     };
   });
-  return { collisions, output };
+  return { collisions, output, projection: parseAcceptances(overrides.projection, path) };
+}
+
+/**
+ * Parse `overrides.projection`: each entry names exactly one fully qualified
+ * capability (`<publisher>/<package>:<role>/<id>`) and one semantic field
+ * whose loss the repository accepts. Anything looser (a bare or package-only
+ * ID, a resource, an unknown key) is refused rather than read as consent,
+ * matching the manifest schema and the engine's validator.
+ *
+ * @throws {Error} When the list or an entry is malformed.
+ */
+function parseAcceptances(raw: unknown, path: string): ProjectionAcceptance[] {
+  if (raw === undefined || raw === null) {
+    return [];
+  }
+  if (!Array.isArray(raw)) {
+    throw new Error(`${path}: overrides.projection must be a list`);
+  }
+  return raw.map((item, index): ProjectionAcceptance => {
+    const unexpected = isRecord(item)
+      ? Object.keys(item).filter(
+          (key) => key !== "capability" && key !== "field" && !key.startsWith("x-"),
+        )
+      : [];
+    if (
+      !isRecord(item) ||
+      typeof item.capability !== "string" ||
+      !ACCEPTANCE_CAPABILITY.test(item.capability) ||
+      !(SEMANTIC_FIELDS as readonly unknown[]).includes(item.field) ||
+      unexpected.length > 0
+    ) {
+      throw new Error(
+        `${path}: overrides.projection[${index}] needs exactly a fully qualified capability ` +
+          `(<publisher>/<package>:<role>/<id>) and a field (${SEMANTIC_FIELDS.join(", ")})` +
+          (unexpected.length > 0 ? `; unexpected ${unexpected.sort().join(", ")}` : ""),
+      );
+    }
+    return { capability: item.capability, field: item.field as SemanticField };
+  });
 }
 
 /**
@@ -350,6 +406,8 @@ export async function finalizeRepoPlans(plans: AdapterPlan[], fs: ReadOnlyFs): P
       byExclude.set(materialize.repo.excludePath, group);
     }
   }
+  // Generated shared files a retirement empties are removed (their exclude
+  // pattern then follows the planned final state below).
   for (const [path, group] of blockFiles) {
     const repo = group.plan.materialize?.repo ?? null;
     // Marker-block consent never bypasses the tracked-file guard; committed
@@ -367,8 +425,20 @@ export async function finalizeRepoPlans(plans: AdapterPlan[], fs: ReadOnlyFs): P
         edit.body === null
           ? removeMarkerBlock(after, edit.key, path, edit.expected)
           : upsertMarkerBlock(after, edit.key, edit.body, path, edit.expected);
+      if (before === null && edit.body !== null) {
+        // The receipt remembers the file is generated, for its removal later.
+        edit.created = true;
+      }
     }
     if (after === (before?.text ?? "")) {
+      continue;
+    }
+    if (after === "" && before !== null && group.edits.some((edit) => edit.created)) {
+      // Nothing but the gateway's blocks was ever in it: the file goes too.
+      group.plan.ops.push({ expectHash: before.hash, kind: "remove-owned", path });
+      if (!group.plan.roots.some((root) => resolve(root) === resolve(path))) {
+        group.plan.roots.push(path);
+      }
       continue;
     }
     pushShared(group.plan, path, before?.hash ?? null, encodeAs(after, "utf8"), true);
@@ -379,7 +449,15 @@ export async function finalizeRepoPlans(plans: AdapterPlan[], fs: ReadOnlyFs): P
   }
   for (const [path, group] of byExclude) {
     const before = await readShared(fs, path, "latin1");
-    let kept = await neededEntries(before?.text ?? "", group.repo, fs);
+    // Needed patterns follow this work tree's planned final state (a path
+    // this transaction removes is gone here) and the live paths of every
+    // other work tree sharing the exclude file (which still need hiding).
+    let kept = await neededEntries(
+      before?.text ?? "",
+      group.repo,
+      fs,
+      plannedRemovals(plans, group.repo.top),
+    );
     if (group.repo.output === "committed") {
       // Output an earlier excluded install hid is committed now: its patterns
       // must go, unless another work tree sharing this exclude file still has
@@ -505,18 +583,58 @@ export function hiddenOutputCheck(
  * Patterns of the current block that still name something in any work tree
  * sharing the exclude file.
  */
-async function neededEntries(text: string, repo: RepoContext, fs: ReadOnlyFs): Promise<string[]> {
+async function neededEntries(
+  text: string,
+  repo: RepoContext,
+  fs: ReadOnlyFs,
+  gone: ReadonlySet<string> = new Set(),
+): Promise<string[]> {
   const present: string[] = [];
   for (const entry of blockEntries(text)) {
     const parts = patternPath(entry).split("/");
     for (const tree of repo.worktrees) {
-      if (await existsNoFollow(fs, join(tree, ...parts))) {
+      const target = join(tree, ...parts);
+      if (resolve(tree) === resolve(repo.top) && gone.has(resolve(target))) {
+        continue;
+      }
+      if (await existsNoFollow(fs, target)) {
         present.push(entry);
         break;
       }
     }
   }
   return present;
+}
+
+/**
+ * Paths under `top` the plans remove and do not write again: gone once the
+ * transaction commits.
+ */
+function plannedRemovals(plans: readonly AdapterPlan[], top: string): Set<string> {
+  const removed = new Set<string>();
+  const written: string[] = [];
+  const root = resolve(top);
+  for (const plan of plans) {
+    for (const op of plan.ops) {
+      if (op.kind === "host-exec") {
+        continue;
+      }
+      const path = resolve(op.path);
+      if (path !== root && !path.startsWith(`${root}${sep}`)) {
+        continue;
+      }
+      if (op.kind === "remove-owned") {
+        removed.add(path);
+      } else {
+        written.push(path);
+      }
+    }
+  }
+  return new Set(
+    [...removed].filter(
+      (path) => !written.some((write) => write === path || write.startsWith(`${path}${sep}`)),
+    ),
+  );
 }
 
 function pushShared(

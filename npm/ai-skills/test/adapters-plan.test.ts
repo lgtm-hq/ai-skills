@@ -377,10 +377,16 @@ describe("support reports", () => {
       skillExplodeAdapter.support(request("codex", { mode: "user-explode", scope: "project" }))
         .reason,
     ).toContain("project scope uses repo-materialize");
+    const workflow = skillExplodeAdapter.support(
+      request("codex", { mode: "user-explode", role: "workflow" }),
+    );
+    expect(workflow.route).toBe("unavailable");
+    expect(workflow.state).toBe("unverified");
+    expect(workflow.reason).toContain("not tested");
     expect(
-      skillExplodeAdapter.support(request("codex", { mode: "user-explode", role: "workflow" }))
+      skillExplodeAdapter.support(request("codex", { mode: "user-explode", role: "lifecycle" }))
         .reason,
-    ).toContain("#583");
+    ).toContain("has no projection");
     expect(claudeCliAdapter.support(request("cursor")).route).toBe("unavailable");
     expect(skillExplodeAdapter.support(request("codex", { mode: "user-explode" })).route).toBe(
       "available",

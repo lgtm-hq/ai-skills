@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { lstat, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -92,17 +92,69 @@ describe("repository context", () => {
       {
         "ai-skills.yaml":
           "apiVersion: ai-skills.dev/v1\npolicy:\n  repoMaterialize: committed\n" +
-          "overrides:\n  collisions:\n    - capability: zeta\n      action: rename\n      name: zeta-local\n",
+          "overrides:\n  collisions:\n    - capability: zeta\n      action: rename\n      name: zeta-local\n" +
+          "  projection:\n    - capability: acme/tools:workflow/ship\n      field: invocation\n",
       },
       async (world) => {
         expect(await readRepoPolicy(world.repo)).toEqual({
           collisions: [{ action: "rename", capability: "zeta", name: "zeta-local" }],
           output: "committed",
+          projection: [{ capability: "acme/tools:workflow/ship", field: "invocation" }],
         });
         await writeFile(join(world.repo, "ai-skills.yaml"), "policy:\n  repoMaterialize: shared\n");
         await expect(readRepoPolicy(world.repo)).rejects.toThrow("must be excluded or committed");
+        await writeFile(
+          join(world.repo, "ai-skills.yaml"),
+          "overrides:\n  projection:\n    - capability: ship\n      field: everything\n",
+        );
+        await expect(readRepoPolicy(world.repo)).rejects.toThrow(
+          "needs exactly a fully qualified capability",
+        );
+        await writeFile(join(world.repo, "ai-skills.yaml"), "overrides:\n  projection: ship\n");
+        await expect(readRepoPolicy(world.repo)).rejects.toThrow("must be a list");
       },
     );
+  });
+
+  test("an acceptance is exact: loose IDs and unknown keys are refused, x- keys allowed", async () => {
+    await withWorld({}, async (world) => {
+      const write = (entry: string) =>
+        writeFile(
+          join(world.repo, "ai-skills.yaml"),
+          `overrides:\n  projection:\n    - ${entry}\n`,
+        );
+      for (const entry of [
+        "{capability: ship, field: permissions}",
+        "{capability: 'tools:workflow/ship', field: permissions}",
+        "{capability: acme/tools, field: permissions}",
+        "{capability: 'acme/tools:resource/ship', field: permissions}",
+        "{capability: 'acme/tools:workflow/*', field: permissions}",
+      ]) {
+        await write(entry);
+        await expect(readRepoPolicy(world.repo)).rejects.toThrow(
+          "needs exactly a fully qualified capability",
+        );
+      }
+      await write("{capability: 'acme/tools:workflow/ship', field: permissions, host: codex}");
+      await expect(readRepoPolicy(world.repo)).rejects.toThrow("unexpected host");
+      await write("{capability: 'acme/tools:workflow/ship', field: permissions, x-why: reviewed}");
+      expect((await readRepoPolicy(world.repo)).projection).toEqual([
+        { capability: "acme/tools:workflow/ship", field: "permissions" },
+      ]);
+    });
+  });
+
+  test("a symlinked ai-skills.yaml is never read as the repository's answers", async () => {
+    await withWorld({}, async (world) => {
+      const outside = join(world.root, "elsewhere.yaml");
+      await writeFile(
+        outside,
+        "overrides:\n  projection:\n    - capability: acme/tools:workflow/ship\n      field: permissions\n",
+      );
+      await symlink(outside, join(world.repo, "ai-skills.yaml"));
+      await expect(readRepoPolicy(world.repo)).rejects.toThrow("must be a regular file");
+      await expect(readRepoContext(world.repo)).rejects.toThrow("must be a regular file");
+    });
   });
 });
 

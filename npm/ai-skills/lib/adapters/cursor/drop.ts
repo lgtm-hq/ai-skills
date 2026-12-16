@@ -59,16 +59,25 @@ export function cursorPluginsRoot(environment: {
 /**
  * Keep only gateway-owned plugin-tree paths so untracked dest files stay
  * out of the lock (and therefore out of hash-verified remove).
+ *
+ * A manifest is owned only when the gateway created it: `created` names the
+ * manifests this delivery wrote. By default that is the Claude-compatible
+ * manifest every drop has always written; a Cursor manifest found on disk
+ * (possibly the user's) is never owned because of its path alone.
  */
 export function ownedPluginTreeFiles(
   files: Record<string, string>,
   skillNames: string[],
+  created: Iterable<string> = [PLUGIN_MANIFEST],
 ): Record<string, string> {
   const names = new Set(skillNames);
+  const manifests = new Set(created);
   const owned: Record<string, string> = {};
   for (const [relative, digest] of Object.entries(files)) {
-    if (relative === PLUGIN_MANIFEST) {
-      owned[relative] = digest;
+    if ((PLUGIN_MANIFESTS as readonly string[]).includes(relative)) {
+      if (manifests.has(relative)) {
+        owned[relative] = digest;
+      }
       continue;
     }
     const match = /^skills\/([^/]+)\//.exec(relative);
@@ -79,8 +88,17 @@ export function ownedPluginTreeFiles(
   return owned;
 }
 
-/** Plugin manifest path inside a dropped tree. */
+/** Plugin manifest path inside a dropped tree (the Claude-compatible envelope). */
 export const PLUGIN_MANIFEST = ".claude-plugin/plugin.json";
+
+/**
+ * Cursor's own plugin manifest, the envelope the #563 probe measured loading
+ * rules, agents and commands (`tests/fixtures/host-probe/cursor-macos-probe.sh`).
+ */
+export const CURSOR_PLUGIN_MANIFEST = ".cursor-plugin/plugin.json";
+
+/** Every manifest a dropped tree carries, each with the same content. */
+export const PLUGIN_MANIFESTS = [CURSOR_PLUGIN_MANIFEST, PLUGIN_MANIFEST] as const;
 
 /**
  * Catalog root that contains ``skills/`` and the Claude marketplace adapter.
@@ -126,7 +144,8 @@ export function assertSafeSkillName(name: string): void {
 /**
  * Assemble a Cursor-local plugin tree from sliced marketplace metadata.
  *
- * Copies each listed skill directory and writes `.claude-plugin/plugin.json`.
+ * Copies each listed skill directory and writes `.cursor-plugin/plugin.json`
+ * and `.claude-plugin/plugin.json`.
  * Assembly happens in a sibling `.staging` directory. An existing destination
  * is never overwritten unless `replace` is true (this lock already owns the
  * plugin). Untracked files in an owned destination are copied into staging so
@@ -176,14 +195,20 @@ export async function installCursorPlugin(args: {
       assertInsideRoot(join(paths.staging, "skills"), to);
       await copy(from, to, { recursive: true });
     }
-    const manifestDir = join(paths.staging, ".claude-plugin");
-    await makeDir(manifestDir, { recursive: true });
     const manifest = {
       description: args.description,
       name: args.pluginId,
       version: args.version,
     };
-    await write(join(manifestDir, "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    for (const relative of PLUGIN_MANIFESTS) {
+      // This installer has no receipt: an existing Cursor manifest (possibly
+      // user-created) is carried over unchanged with the untracked files.
+      if (existed && relative !== PLUGIN_MANIFEST && existsSync(join(paths.pluginDir, relative))) {
+        continue;
+      }
+      await makeDir(dirname(join(paths.staging, relative)), { recursive: true });
+      await write(join(paths.staging, relative), `${JSON.stringify(manifest, null, 2)}\n`);
+    }
     if (existed) {
       await copyUntrackedFiles(paths.pluginDir, paths.staging, copy, makeDir);
     }

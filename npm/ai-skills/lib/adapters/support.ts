@@ -50,7 +50,7 @@ export function routeGate(
     return scope;
   }
   if (!(expected.roles ?? ["skill"]).includes(request.role)) {
-    return `role ${request.role} has no projection yet (#583)`;
+    return `role ${request.role} has no projection in this adapter`;
   }
   if (!request.localSource) {
     return (

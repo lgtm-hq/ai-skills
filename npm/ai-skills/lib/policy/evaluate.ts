@@ -57,6 +57,25 @@ export function requireTransport(policy: Policy, transport: string): void {
   }
 }
 
+/**
+ * Refuse capabilities whose role the merged policy does not allow (the
+ * instructions, specialists and workflows delivered beside a package's
+ * skills), before anything is planned.
+ */
+export function checkRoles(policy: Policy, roles: Iterable<string>): void {
+  if (!policy.roles) {
+    return;
+  }
+  const blocked = [...new Set(roles)].filter(
+    (role) => !(policy.roles as readonly string[]).includes(role),
+  );
+  if (blocked.length > 0) {
+    throw new Error(
+      `policy-blocked: role ${blocked.sort().join(", ")} by ${policy.sources.join(", ")}`,
+    );
+  }
+}
+
 /** The legacy catalog has no signed package tar to authenticate. */
 export function requireUnsignedCatalogAllowed(policy: Policy): void {
   if (policy.attestation.required) {
@@ -64,8 +83,16 @@ export function requireUnsignedCatalogAllowed(policy: Policy): void {
   }
 }
 
-/** The legacy catalog has only skill packages. Full lineage is engine-owned. */
-export function checkCatalogPackage(policy: Policy, repo: string): void {
+/**
+ * The legacy catalog's lineage and origin rules, always applied, plus the
+ * allowed roles for the roles this delivery actually requests (`skill` for
+ * a catalog package's skills, by default).
+ */
+export function checkCatalogPackage(
+  policy: Policy,
+  repo: string,
+  roles: Iterable<string> = ["skill"],
+): void {
   if (policy.strict) {
     throw new Error(
       `policy-blocked: missing lineage in the legacy catalog, use verified artifacts (${policy.sources.join(", ")})`,
@@ -74,9 +101,7 @@ export function checkCatalogPackage(policy: Policy, repo: string): void {
   const origin = repo.split("/").length === 2 ? "github.com/" + repo : repo;
   const matches = (rule: string) =>
     rule.endsWith("*") ? origin.startsWith(rule.slice(0, -1)) : origin === rule;
-  if (policy.roles && !policy.roles.includes("skill")) {
-    throw new Error(`policy-blocked: role skill by ${policy.sources.join(", ")}`);
-  }
+  checkRoles(policy, roles);
   if (
     policy.vendorDenies.some(matches) ||
     policy.vendorAllows.some((list) => !list.some(matches))

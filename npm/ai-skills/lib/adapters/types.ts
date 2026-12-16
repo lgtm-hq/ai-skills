@@ -13,14 +13,18 @@ export type AdapterId = "claude-cli" | "copilot-cli" | "cursor-drop" | "skill-ex
 /** Host identifier; validated against the registered host definitions. */
 export type HostId = string;
 
-/** Capability role (ADR 0009). Only `skill` is delivered before #583. */
-export type Role =
-  | "skill"
-  | "instruction"
-  | "specialist"
-  | "workflow"
-  | "lifecycle"
-  | "integration";
+/** Every capability role (ADR 0009). */
+export const ROLES = [
+  "skill",
+  "instruction",
+  "specialist",
+  "workflow",
+  "lifecycle",
+  "integration",
+] as const;
+
+/** Capability role (ADR 0009). */
+export type Role = (typeof ROLES)[number];
 
 /** Every delivery mode (ADR 0010), in display order. */
 export const MODES = ["native-plugin", "user-explode", "repo-materialize"] as const;
@@ -177,6 +181,58 @@ export interface SupportReport {
   reason: string | null;
 }
 
+/** Semantic field a projection can lose (ADR 0009). */
+export type SemanticField = "invocation" | "activation" | "permissions" | "scope";
+
+/** Every semantic field, in display order. */
+export const SEMANTIC_FIELDS: readonly SemanticField[] = [
+  "invocation",
+  "activation",
+  "permissions",
+  "scope",
+];
+
+/**
+ * One field a projection delivers differently from its source. A widening
+ * loss lets the capability act in more situations than its author allowed;
+ * a narrowing loss lets it act in fewer.
+ */
+export interface SemanticLoss {
+  field: SemanticField;
+  from: string;
+  to: string;
+  effect: "widening" | "narrowing";
+}
+
+/**
+ * A persisted `overrides.projection` answer: the consumer accepts that one
+ * capability loses one field. Nothing else authorizes a widening loss.
+ */
+export interface ProjectionAcceptance {
+  /** Bare capability ID or qualified `<publisher>/<package>:<role>/<id>`. */
+  capability: string;
+  field: SemanticField;
+}
+
+/** What projecting one capability to one host cost, recorded in the receipt. */
+export interface ProjectionRecord {
+  /** Qualified capability ID. */
+  capability: string;
+  /** Package (plugin) ID that delivered it. */
+  owner: string;
+  host: HostId;
+  role: Role;
+  id: string;
+  mode: Mode;
+  scope: Scope;
+  /** `partial` whenever any field was lost. */
+  state: "supported" | "partial";
+  /** Widening losses an `overrides.projection` entry accepted. */
+  accepted: SemanticLoss[];
+  /** Narrowing losses, allowed and reported. */
+  narrowed: SemanticLoss[];
+}
+
 /** One skill in the kept set, with its local source directory. */
 export interface KeptSkill {
   name: string;
@@ -192,6 +248,8 @@ export interface KeptItem {
   id: string;
   name: string;
   source: string;
+  /** Source dialect from the artifact index; the role's default when absent. */
+  dialect?: string;
 }
 
 /** Filtered capabilities this install delivers (first-party or baked vendor). */
@@ -200,7 +258,12 @@ export interface KeptSet {
   version: string;
   description: string;
   skills: KeptSkill[];
-  /** Kept capabilities of roles other than `skill` (#583 fills these). */
+  /**
+   * Kept capabilities of roles other than `skill`. Omitted means the role
+   * inventory is unavailable (an update that cannot reload it): installed
+   * role entries are then left exactly as they are. An empty list is a
+   * complete inventory with nothing kept, so installed entries retire.
+   */
   items?: KeptItem[];
   /** Publisher ID, for qualified capability IDs (`<publisher>/<package>:<role>/<id>`). */
   publisher?: string;
@@ -226,6 +289,8 @@ export interface RepoContext {
   output: "excluded" | "committed";
   /** Persisted collision answers (`overrides.collisions` in its `ai-skills.yaml`). */
   collisions: CollisionRule[];
+  /** Accepted semantic losses (`overrides.projection` in its `ai-skills.yaml`). */
+  projection?: ProjectionAcceptance[];
   /**
    * Roots of every work tree that shares `excludePath` (`git worktree list`),
    * this one included: a pattern stays while any of them still needs it.
@@ -243,6 +308,11 @@ export interface MarkerBlockEdit {
   body: string | null;
   /** Hash the receipt recorded for an existing block (`null`: none recorded). */
   expected: string | null;
+  /**
+   * The gateway created the shared file for this block: once no block is
+   * left and the file is empty, the file (and its exclude entry) goes too.
+   */
+  created?: boolean;
 }
 
 /** Read-only filesystem view handed to `plan()`. It has no write methods. */
@@ -262,6 +332,9 @@ export interface FsStat {
   isSymbolicLink(): boolean;
   /** Present on real stats; read-only test views may omit it. */
   mode?: number;
+  /** Device and inode: physical identity on real stats (absent in test views). */
+  dev?: number;
+  ino?: number;
 }
 
 /** Subset of `fs.Dirent` adapters read. */
@@ -276,7 +349,11 @@ export interface PlanInput {
   mode: Mode;
   scope: Scope;
   kept: KeptSet;
-  env: { home: string; cwd: string };
+  /**
+   * `vars` overrides `process.env` for host configuration a cell depends on
+   * (tests inject it).
+   */
+  env: { home: string; cwd: string; vars?: Readonly<Record<string, string | undefined>> };
   fs: ReadOnlyFs;
   /** Skill names this lock already owns for the host (owned replace). */
   owned: string[];
@@ -300,6 +377,16 @@ export interface PlanInput {
      */
     ownedHashes?: Record<string, string>;
     /**
+     * Owning package per absolute path the scope's receipt owns. A converted
+     * role entry is replaced or retired only when this package owns it.
+     */
+    ownerOf?: Record<string, string>;
+    /**
+     * Receipt keys (`markerConfigKey()`) of marker blocks whose shared file
+     * the gateway created.
+     */
+    createdShared?: string[];
+    /**
      * Store skill directories some record in this scope links to; any other
      * existing store directory is unowned content, never replaced.
      */
@@ -313,6 +400,11 @@ export interface PlanInput {
      * recorded hash: earlier consent is replayed and the hash is verified.
      */
     markerBlocks?: Record<string, string>;
+    /**
+     * Accepted semantic losses. Projection is strict: a widening loss without
+     * a matching entry rejects the plan.
+     */
+    projection?: ProjectionAcceptance[];
   };
 }
 
@@ -346,6 +438,15 @@ export interface AdapterPlan {
   base?: string;
   /** Destination aliases this plan establishes, keyed by `aliasKey()`. */
   aliases?: Record<string, string>;
+  /** Semantic losses this plan delivers (accepted or narrowing), for the receipt. */
+  projections?: ProjectionRecord[];
+  /**
+   * Roles whose complete inventory this plan judged for its package and host:
+   * their earlier receipt records are replaced by `projections`. Omitted, it
+   * is the plan's own role. A role whose inventory was unavailable keeps its
+   * records.
+   */
+  inventory?: Role[];
   /**
    * Repository edits shared by every plan of one transaction, merged into one
    * op per file by `finalizeRepoPlans` (`repo-materialize` only).

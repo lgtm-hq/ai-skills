@@ -96,6 +96,9 @@ overrides:
     - capability: local/tools:skill/execute
       action: rename
       name: execute-local
+  projection:
+    - capability: local/tools:skill/execute
+      field: invocation
 x-example:
   opaque:
     - bundle

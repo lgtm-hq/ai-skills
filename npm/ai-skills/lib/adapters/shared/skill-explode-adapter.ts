@@ -22,7 +22,18 @@ import {
   planProjectedFiles,
   resolveDestination,
 } from "../../modes/files.ts";
+import { modeScopeGate } from "../../modes/plan.ts";
 import { trackedAtOrUnder } from "../../modes/repo.ts";
+import { isProjectedRole, requireSupportedCell } from "../../roles/cells.ts";
+import {
+  assertRoleEnvironment,
+  gatePlanSkills,
+  hostRoles,
+  keptItemsOf,
+  ROLE_FILE_PROJECTIONS,
+  roleSupport,
+  withProjections,
+} from "../roles.ts";
 import { assertSafeSkillName, planExplode } from "./skill-explode.ts";
 
 const EXPLODE_HOSTS = hostIds();
@@ -32,12 +43,16 @@ const FILE_MODES: readonly Mode[] = ["user-explode", "repo-materialize"];
  * Role projections the file modes deliver besides skills. Skills share one
  * store across hosts, so this adapter plans them with the explode engine and
  * applies the same mode rules through `materializeOps`; every other role is a
- * plain projection (#583 registers instruction, specialist and workflow).
+ * projection whose host cells decide where (and whether) it lands.
  */
 export const FILE_PROJECTIONS = createProjectionRegistry();
+for (const projection of ROLE_FILE_PROJECTIONS) {
+  FILE_PROJECTIONS.register(projection);
+}
 
 /**
- * Support for one file-mode cell.
+ * Support for one file-mode cell. Projected roles are available only in
+ * cells host evidence marks supported.
  */
 function explodeSupport(request: SupportRequest) {
   const reason = routeGate(request, {
@@ -45,7 +60,12 @@ function explodeSupport(request: SupportRequest) {
     modes: FILE_MODES,
     roles: ["skill", ...FILE_PROJECTIONS.roles()],
   });
-  return supportReport("skill-explode", request, reason ? { route: "unavailable", reason } : {});
+  const base = supportReport(
+    "skill-explode",
+    request,
+    reason ? { route: "unavailable", reason } : {},
+  );
+  return roleSupport("skill-explode", request, base);
 }
 
 /**
@@ -71,6 +91,10 @@ export const skillExplodeAdapter: DestinationAdapter = {
   recovery: "reversible",
   support: explodeSupport,
   async plan(input: PlanInput): Promise<AdapterPlan> {
+    if (isProjectedRole(input.role) && modeScopeGate(input.mode, input.scope) === null) {
+      // Unsupported cells fail with their parity state before anything is read.
+      requireSupportedCell(hostRoles(input.host), input.role, input.mode, input.scope);
+    }
     const support = explodeSupport({ ...input, localSource: true });
     if (support.route === "unavailable") {
       throw new Error(`skill-explode cannot plan ${input.host}: ${support.reason}`);
@@ -87,9 +111,18 @@ export const skillExplodeAdapter: DestinationAdapter = {
     };
     const projection = input.role === "skill" ? undefined : FILE_PROJECTIONS.get(input.role);
     if (projection) {
-      const items = (input.kept.items ?? []).filter((item) => item.role === input.role);
-      return { ...header, ...(await planProjectedFiles(projection, input, items)) };
+      const items = keptItemsOf(input, input.role);
+      if (items.length > 0) {
+        assertRoleEnvironment(input);
+      }
+      return withProjections(
+        { ...header, ...(await planProjectedFiles(projection, input, items)) },
+        [],
+      );
     }
+    // A user-only skill on a host that does not enforce it is rejected here,
+    // before any op exists.
+    const skillRecords = await gatePlanSkills(input);
     const base = fileModeBase(input);
     const root = join(base, findHost(input.host)!.skillDir);
     const storeRoot = input.options?.storeRoot ?? join(base, ".agents", "skills");
@@ -240,21 +273,25 @@ export const skillExplodeAdapter: DestinationAdapter = {
     }
     const roots = copy ? [root] : [root, storeRoot];
     const materialize = await materializeOps(input, ops, roots);
-    return {
-      ...header,
-      aliases,
-      roots,
-      ops,
-      notes: [
-        ...notes,
-        ...decisions.skipped.map(
-          (item) => `skipped identical ${item.dest} (not claiming ${item.skill} on ${item.agent})`,
-        ),
-      ],
-      owns: { files: { ...decisions.claimed[input.host] }, root },
-      ...(materialize ? { materialize } : {}),
-      ...(input.mode === "repo-materialize" ? { base } : {}),
-    };
+    return withProjections(
+      {
+        ...header,
+        aliases,
+        roots,
+        ops,
+        notes: [
+          ...notes,
+          ...decisions.skipped.map(
+            (item) =>
+              `skipped identical ${item.dest} (not claiming ${item.skill} on ${item.agent})`,
+          ),
+        ],
+        owns: { files: { ...decisions.claimed[input.host] }, root },
+        ...(materialize ? { materialize } : {}),
+        ...(input.mode === "repo-materialize" ? { base } : {}),
+      },
+      skillRecords,
+    );
   },
   verify(plan, env) {
     return verifyPlanOps(plan, env.fs);
