@@ -24,17 +24,31 @@ def _pinned(tool: str, args: list[str]) -> bool:
     if any(char.isspace() for char in tool):
         # A command supplied as one string is opaque. Never split or inspect it.
         return False
+    if tool in {"env", "sudo", "nice", "nohup", "cmd", "powershell", "pwsh", "xargs"}:
+        # Wrappers can choose another executable. Never infer the inner command.
+        return False
     if tool in {"sh", "bash", "zsh", "dash", "ksh", "fish", "ash"}:
         return not any(
             arg == "--command" or re.fullmatch("-[a-zA-Z]*c[a-zA-Z]*", arg)
             for arg in args
         )
     if tool in {"npx", "bunx"}:
-        for arg in args:
-            if arg not in {"-y", "--yes", "--no-install", "--bun", "--"}:
-                return bool(_NPM.fullmatch(arg))
-        return False
+        operands = iter(args)
+        explicit = False
+        for arg in operands:
+            if arg in {"-p", "--package"} or arg.startswith("--package="):
+                package = arg.partition("=")[2] if "=" in arg else next(operands, "")
+                if not _NPM.fullmatch(package):
+                    return False
+                explicit = True
+            elif arg not in {"-y", "--yes", "--no-install", "--bun", "--"}:
+                return not arg.startswith("-") and (
+                    explicit or bool(_NPM.fullmatch(arg))
+                )
+        return explicit
     if tool == "uvx":
+        if args[:1] == ["--python"]:
+            args = args[2:]
         if args[:1] == ["--from"]:
             args = args[1:]
         return bool(args and _PYTHON.fullmatch(args[0].removeprefix("--from=")))
@@ -47,7 +61,17 @@ def _pinned(tool: str, args: list[str]) -> bool:
         args = args[args.index("run") + 1 :]
         operands = iter(args)
         for arg in operands:
-            if arg in {"-e", "--env", "-v", "--volume", "--platform", "--name"}:
+            if arg in {
+                "-e",
+                "--env",
+                "-v",
+                "--volume",
+                "--platform",
+                "--name",
+                "--network",
+                "-p",
+                "--publish",
+            }:
                 next(operands, None)
             elif arg not in {"--rm", "-i", "-it", "-t", "--interactive", "--tty"}:
                 return bool(_IMAGE.fullmatch(arg))

@@ -1,9 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
-import childProcess from "node:child_process";
+import * as childProcess from "node:child_process";
+import { exec, spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runCli } from "../lib/cli.ts";
+import { loadPolicy } from "../lib/policy/load.ts";
 import { checkCatalogPackage, planExecutables } from "../lib/policy/evaluate.ts";
 import { mergePolicy } from "../lib/policy/merge.ts";
 import { parsePolicy } from "../lib/policy/schema.ts";
@@ -127,11 +128,6 @@ test("local plan reads artifact metadata and all consumer sources without subpro
   const root = await mkdtemp(join(tmpdir(), "trust-"));
   const profile = join(root, "selection.yaml");
   const org = join(root, "org.yaml");
-  const previous = process.env.AI_SKILLS_POLICY;
-  const lines: string[] = [];
-  const log = spyOn(console, "log").mockImplementation((...args) => {
-    lines.push(args.join(" "));
-  });
   const fail = () => {
     throw new Error("plan must not spawn");
   };
@@ -144,9 +140,12 @@ test("local plan reads artifact metadata and all consumer sources without subpro
     spyOn(Bun, "spawnSync").mockImplementation(fail),
   ];
   try {
-    process.env.AI_SKILLS_POLICY = org;
-    await writeFile(join(root, "index.json"), JSON.stringify(catalog()));
-    const args = ["plan", "--artifacts", root, "--profile", profile, "--repo-root", root];
+    expect(spawn).toBe(childProcess.spawn);
+    expect(exec).toBe(childProcess.exec);
+    expect(() => spawn("process-guard")).toThrow("plan must not spawn");
+    expect(() => exec("process-guard")).toThrow("plan must not spawn");
+    for (const spy of spies) spy.mockClear();
+    const env = { AI_SKILLS_POLICY: org };
     for (const source of ["none", "repo", "profile", "org"]) {
       const rule = { apiVersion, trust: { grants: [grant] } };
       await writeFile(org, JSON.stringify(source === "org" ? rule : { apiVersion }));
@@ -161,19 +160,28 @@ test("local plan reads artifact metadata and all consumer sources without subpro
           policy: source === "profile" ? rule : undefined,
         }),
       );
-      lines.length = 0;
-      await runCli(args);
+      const policy = await loadPolicy({
+        env,
+        systemPath: join(root, "system"),
+        profilePath: profile,
+        cwd: root,
+      });
+      const decision = planExecutables(policy, catalog())[0];
       if (source === "none") {
-        expect(lines.join("\n")).toContain("surface delta");
-        expect(lines.join("\n")).toContain("grants:");
-      } else expect(lines.join("\n")).toContain("granted");
+        expect(decision).toMatchObject({ state: "policy-blocked", grant, delta: { commands } });
+      } else expect(decision?.state).toBe("granted");
     }
     for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   } finally {
-    if (previous === undefined) delete process.env.AI_SKILLS_POLICY;
-    else process.env.AI_SKILLS_POLICY = previous;
     for (const spy of spies) spy.mockRestore();
-    log.mockRestore();
     await rm(root, { force: true, recursive: true });
   }
+});
+
+test("a stale digest shows additions relative to the closest complete prior grant", () => {
+  const stale = { ...grant, digest: "sha256:" + "2".repeat(64) };
+  expect(decide([{ ...stale, commands: [] }, stale])).toMatchObject({
+    reason: "trust-digest-changed",
+    delta: { commands: [], endpoints: [], events: [], secrets: [] },
+  });
 });

@@ -436,6 +436,8 @@ policy fingerprint, or `null` when no policy applies.
 ### Approving executable capabilities
 
 Lifecycle hooks and integration servers require explicit consumer approval.
+Rebuild older indexes containing these roles to supply the required
+`origin` and `execSurface` fields. Existing skill-only indexes remain valid.
 Review the local catalog with `sk plan --artifacts DIR`. The command reads
 `index.json` without executing commands or contacting endpoints. It shows
 new entries and a pasteable repository policy for each missing or stale grant.

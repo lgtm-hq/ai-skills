@@ -45,9 +45,13 @@ class ClosureError(InstallError):
 
     Args:
         violations: Sorted violations.
+        removed: Filter decisions retained for read-only plan diagnostics.
     """
 
-    def __init__(self, violations: tuple[Violation, ...]) -> None:
+    def __init__(
+        self, violations: tuple[Violation, ...], *, removed: Mapping[str, str]
+    ) -> None:
+        self.removed = removed
         self.violations = violations
         self.suggestions = tuple(
             sorted({f"capability:{item.capability}" for item in violations})
@@ -169,7 +173,7 @@ def filter_inventory(
                 )
             )
     if violations:
-        raise ClosureError(tuple(violations))
+        raise ClosureError(tuple(violations), removed=removed)
     # Resources are delivered only as dependencies, as the builder selects them.
     needed = {item for key in kept for item in inventory.closure(key)[1]}
     return FilterResult(

@@ -1,7 +1,3 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { parseArgs } from "node:util";
-import { stringify } from "yaml";
 import { adoptSkills } from "./adopt.ts";
 import { loadVendors } from "./catalog.ts";
 import { formatHelp, gatewayVersion } from "./help.ts";
@@ -22,11 +18,7 @@ import {
 } from "./options.ts";
 import { rollbackGeneration } from "./journal/rollback.ts";
 import { loadPolicy } from "./policy/load.ts";
-import {
-  planExecutables,
-  requireTransport,
-  requireUnsignedCatalogAllowed,
-} from "./policy/evaluate.ts";
+import { requireTransport, requireUnsignedCatalogAllowed } from "./policy/evaluate.ts";
 import { formatInstallCounts } from "./ui.ts";
 
 /**
@@ -82,39 +74,8 @@ export function isAdapterDryRun(
  * Run the wrapper command.
  */
 export async function runCli(argv: string[]): Promise<void> {
-  if (argv[0] === "trust") return delegateArtifactCommand(argv);
-  if (argv[0] === "plan") {
-    const { values } = parseArgs({
-      args: argv.slice(1),
-      options: {
-        artifacts: { type: "string", default: process.env.AI_SKILLS_ARTIFACTS },
-        profile: { type: "string" },
-        "repo-root": { type: "string" },
-        json: { type: "boolean" },
-      },
-    });
-    if (!values.artifacts) throw new Error("specify --artifacts DIR or AI_SKILLS_ARTIFACTS");
-    const policy = await loadPolicy({ cwd: values["repo-root"], profilePath: values.profile });
-    requireTransport(policy, "file");
-    const data = await readFile(join(values.artifacts, "index.json"));
-    const decisions = planExecutables(
-      policy,
-      JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data)),
-    );
-    if (values.json) console.log(JSON.stringify(decisions));
-    else
-      for (const decision of decisions) {
-        if (decision.state === "granted") console.log(decision.id, decision.state);
-        else {
-          console.log(decision.id, decision.state, decision.reason);
-          if (decision.grant) {
-            console.log("surface delta", JSON.stringify(decision.delta));
-            console.log(stringify({ policy: { trust: { grants: [decision.grant] } } }));
-          }
-        }
-      }
-    return;
-  }
+  // The packaged engine owns selection, profile exclusions and grant edits.
+  if (argv[0] === "trust" || argv[0] === "plan") return delegateArtifactCommand(argv);
   const { command, display, notices, options } = parseArguments(argv);
   if (display) {
     console.log(

@@ -374,9 +374,11 @@
           "pattern": "^[^\\s*]+$"
         },
         "execSurface": {
+          "description": "Normalized metadata used to check consumer trust grants.",
           "$ref": "#/$defs/execSurface"
         },
         "executionSurface": {
+          "description": "Original delivered JSON used for compatibility and SemVer advice.",
           "type": "object"
         },
         "identity": {

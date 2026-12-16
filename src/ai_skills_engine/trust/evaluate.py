@@ -92,6 +92,7 @@ def evaluate(record: Mapping[str, Any], policy: Policy) -> tuple[str | None, Doc
         ):
             return "unpinned-launcher", {}
     candidates = [grant for _, grant in grants(policy)]
+    refusal = None
     for key, reason in (
         ("capability", "trust-missing"),
         ("origin", "trust-origin-changed"),
@@ -99,9 +100,11 @@ def evaluate(record: Mapping[str, Any], policy: Policy) -> tuple[str | None, Doc
     ):
         matches = [item for item in candidates if item[key] == current[key]]
         if not matches:
-            previous = candidates[0] if candidates and key != "capability" else {}
-            return reason, _delta(current=current, previous=previous)
+            refusal = reason
+            if key == "capability":
+                candidates = [{}]
+            break
         candidates = matches
     deltas = [_delta(current=current, previous=item) for item in candidates]
     delta = min(deltas, key=lambda item: sum(map(len, item.values())))
-    return ("trust-new-surface" if any(delta.values()) else None), delta
+    return refusal or ("trust-new-surface" if any(delta.values()) else None), delta

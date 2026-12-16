@@ -93,11 +93,11 @@ function evaluate(record: Executable, policy: Policy): Decision {
   const local = named.filter((item) => item.origin === origin);
   const exact = local.filter((item) => item.digest === digest);
   // One approval must cover every entry. Never union independent approvals.
+  const candidates = exact.length ? exact : local.length ? local : named;
   const delta =
-    exact
+    candidates
       .map((item) => additions(surface, item))
-      .sort((left, right) => size(left) - size(right))[0] ??
-    additions(surface, local[0] ?? named[0]);
+      .sort((left, right) => size(left) - size(right))[0] ?? additions(surface);
   if (exact.length && !size(delta)) return { id, state: "granted" };
   const reason = !named.length
     ? "trust-missing"

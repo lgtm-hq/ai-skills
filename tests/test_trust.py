@@ -52,6 +52,11 @@ def executable_repo(artifact_repo: Path) -> Path:
         (["npx", "tool@latest", "other@2.3.4"], False),
         (["bunx", "@scope/pkg@^1.0.0"], False),
         (["npx", "-y", "@scope/pkg@1.2.3"], True),
+        (["npx", "--package", "pkg@1.2.3", "tool"], True),
+        (["npx", "-p", "pkg@1.2.3", "-p", "other", "tool"], False),
+        (["env", "npx", "floating"], False),
+        (["uvx", "--python", "3.12", "tool==1.2.3"], True),
+        (["docker", "run", "--network", "host", "img@sha256:" + "f" * 64], True),
         (["uvx", "tool"], False),
         (["uvx", "tool@1.2.3"], True),
         (["pipx", "run", "tool"], False),
@@ -283,3 +288,30 @@ def test_verified_index_invalidation(
     assert_that(json.loads(capsys.readouterr().out)["removed"][CAP]).is_equal_to(
         f"policy-blocked: {code}"
     )
+
+
+def test_plan_reports_required_grant_before_closure_failure(
+    executable_repo: Path,
+    consumer: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A missing approval must be actionable even when a skill needs the server."""
+    path = executable_repo / "ai-skills.yaml"
+    document = read_document(path)
+    document["packages"][0]["capabilities"][0]["requires"].append(CAP)
+    path.write_text(dump_document(document))
+    directory = tmp_path / "artifacts"
+    bake_fixture(root=executable_repo, destination=directory)
+    args = ["--artifacts", str(directory), "--json", "--repo-root", str(consumer)]
+    assert_that(cli.main(["plan", *args])).is_equal_to(1)
+    captured = capsys.readouterr()
+    report = {entry["id"]: entry for entry in json.loads(captured.out)}
+    assert_that(report[CAP]["grant"]["capability"]).is_equal_to(CAP)
+    assert_that(report[CAP]["delta"]["commands"]).is_not_empty()
+    assert_that(report["fixture/tools:skill/start"]["state"]).is_equal_to(
+        "policy-blocked"
+    )
+    assert_that(captured.err).contains("trust-missing")
+    assert_that(cli.main(["install", *args])).is_equal_to(1)
+    assert_that((consumer / ".config/ai-skills/selection.yaml").exists()).is_false()

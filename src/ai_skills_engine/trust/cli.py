@@ -13,7 +13,7 @@ from ai_skills_engine.atomic_write import atomic_write
 from ai_skills_engine.install.artifact_index import load_catalog
 from ai_skills_engine.install.cli import ARTIFACTS_ENV, _consumer_root
 from ai_skills_engine.install.errors import InstallError
-from ai_skills_engine.install.filter import filter_inventory
+from ai_skills_engine.install.filter import ClosureError, filter_inventory
 from ai_skills_engine.install.inventory import Inventory, merge_indexes
 from ai_skills_engine.install.policy import (
     Document,
@@ -84,16 +84,29 @@ def _plan(
         policy: Consumer restrictions.
         profile: Local excludes and denies.
         machine: Emit a JSON report.
+
+    Raises:
+        ClosureError: After reporting the grants needed by a blocked dependency.
     """
-    result = filter_inventory(
-        inventory,
-        excludes=profile.exclude,
-        denies=[DenyRule(origin=value, source="profile") for value in profile.deny],
-        policy=policy,
-    )
+    failure = None
+    try:
+        result = filter_inventory(
+            inventory,
+            excludes=profile.exclude,
+            denies=[DenyRule(origin=value, source="profile") for value in profile.deny],
+            policy=policy,
+        )
+        removed = dict(result.removed)
+    except ClosureError as error:
+        failure = error
+        removed = dict(error.removed)
+        for violation in error.violations:
+            removed[violation.capability] = (
+                f"policy-blocked: requires {violation.target}"
+            )
     report: list[Document] = []
     for key, record in sorted(inventory.capabilities.items()):
-        reason = result.removed.get(key)
+        reason = removed.get(key)
         entry: Document = {"id": key, "state": "keep"}
         if reason:
             state, _, detail = reason.partition(": ")
@@ -112,6 +125,8 @@ def _plan(
                 )
     if machine:
         print(json.dumps(report, sort_keys=True))
+    if failure:
+        raise failure
 
 
 def _edit(path: Path, target: str, key: str, grant: Document | None) -> None:
