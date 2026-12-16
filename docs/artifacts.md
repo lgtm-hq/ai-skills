@@ -198,9 +198,9 @@ through the same cache.
 
 CI's lock gate runs `lock --fetch`, `lock --check` and `build`. The release
 job runs the input check and one frozen build, which compares every rebuilt
-`artifactDigest` with the committed lock before attestation. The engine
-never reads or writes the v1 gateway install state (`ai-skills-lock.json` or
-`~/.ai-skills/lock.json`); machine-local install receipts are a separate file.
+`artifactDigest` with the committed lock before attestation. The build
+ignores machine-local install receipts. Managed user delivery can import
+[previous gateway ownership](#installing-a-pinned-distribution).
 
 `recommend_semver(before, after)` returns a `SemverAdvice` record with `level` and
 sorted `reasons`. Removals, broken hard dependencies and widened invocation,
@@ -216,6 +216,10 @@ losses are inputs for downstream verification/filtering tests in #578.
 
 ## Consuming artifacts
 
+These instructions cover Engine v2 on main. The
+[v0.33.0 gateway](legacy-v1.md) uses different flags. To try the engine now,
+follow the [source quickstart](quickstart.md).
+
 `ai-skills-engine install` and `update` (`src/ai_skills_engine/install/`) consume
 an artifact directory (`--artifacts DIR` or `$AI_SKILLS_ARTIFACTS`). They read
 the indexes, tars, optional repository lock, consumer profile and policy sources
@@ -225,8 +229,8 @@ from inventory, selection, the source cache or the artifact writer.
 ```sh
 sk install --exclude capability:lgtm-hq/other:skill/jira \
   --deny-origin github.com/example/vendor-x -a codex -y --global
-sk install --frozen   # refuse any digest that differs from the recorded pin
-sk update             # replay the profile against the new artifact
+sk install --global -a codex --frozen -y  # verify pins without writing
+sk update --global                       # replay the profile
 ```
 
 - **Verify.** Each selected `publisher--package.tar` is hashed (SHA-256 of the
@@ -266,10 +270,14 @@ catalog fails with its name, and so does a recorded package missing from it.
 
 ### Installing a pinned distribution
 
-A global installation of `@lgtm-hq/ai-skills@1.4.0` selects its exact
-`@lgtm-hq/ai-skills-artifacts@1.4.0` dependency and the matching optional
-native package. Use Bun or npm with `--ignore-scripts`. Keep optional
-dependencies enabled. The registry may be an internal mirror.
+The packaged launcher targets v0.34.0. Wait for a release with `catalog.tgz`,
+the launcher and a runtime for your platform. The following commands assume
+that distribution. Version `1.4.0` below illustrates the pin format only.
+
+Install `@lgtm-hq/ai-skills` globally at the exact published version with
+Bun or npm and `--ignore-scripts`. Keep optional dependencies enabled.
+The launcher requires matching versions of `@lgtm-hq/ai-skills-artifacts`
+and the platform package. A private mirror must carry all three.
 
 ```sh
 sk list
@@ -419,19 +427,15 @@ v1 always requires lineage. The legacy gateway checks the package origin and
 skill role and refuses strict installs because its catalog lacks lineage.
 The manifest's `provenance.mode` independently controls build diagnostics.
 
-Use `sk doctor -a cursor --scope project` to see capability, markers and the
-effective mode separately. Schema 1 cache entries are re-probed. Cursor's
-[Allow Local Plugin Imports](https://cursor.com/docs/plugins#test-plugins-locally)
-setting has no verified on-disk detector. An administrator can report the
-disabled setting with `AI_SKILLS_CURSOR_ALLOW_LOCAL_PLUGIN_IMPORTS=false`.
-This removes native delivery. Setting it to `true` grants no permissions.
-Use system policy for enforced restrictions.
+The policy schema describes more modes than the managed launcher can deliver.
+For example, the Cursor policy above permits only project files, so the
+launcher refuses a managed Cursor install. Use `sk doctor -a cursor` to see
+the user mode and recorded artifact attestations. It does not probe host
+settings, migrate installations or repair files.
 
-The gateway intersects the available modes with policy for the requested
-scope. An empty intersection, a forbidden explicit `--mode` or `--projector`,
-or a blocked locked mode fails before adapter planning. Use `sk doctor
---migrate cursor` to change a locked route. The receipt records the effective
-policy fingerprint, or `null` when no policy applies.
+[TypeScript gateway scope checks](legacy-v1.md#changes-since-v0330) apply to
+the adapter code only. Cursor's local import setting has no verified on-disk
+detector. Use system policy for enforced restrictions.
 
 ### Approving executable capabilities
 
@@ -490,7 +494,8 @@ The rules are `schemas/envelope-rules.v1.json`; `tests/fixtures/envelopes/`
 holds its goldens. The tree contains envelopes only: the install plane places
 each kept capability's payload under `skills/` or `agents/` beside them. Codex
 has no repo-root slice projection: Codex copies the whole tree at `source.path`,
-so its repo-root marketplace lists no package. Codex native delivery uses these
-built `plugins/<name>/` trees (#384). Without `--index`, built output covers only
+so its repo-root marketplace lists no package. The built `plugins/<name>/` trees target
+Codex native delivery. Managed installs still use user skill files.
+Without `--index`, built output covers only
 the publisher's own packages and prints a note naming any exported vendor
 packages it omits.

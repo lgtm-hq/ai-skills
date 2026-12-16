@@ -636,7 +636,7 @@ def _print_summary(*, action: str, vendor_id: str) -> None:
     )
     print()
     print("Manual follow-up still required (not automated):")
-    print("  - Add or update the vendor bullet in README.md.")
+    print("  - Check the vendor entry in NOTICE.md.")
     print("  - Record the change under the Unreleased section of CHANGELOG.md.")
 
 

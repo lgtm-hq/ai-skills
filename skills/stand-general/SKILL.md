@@ -151,3 +151,58 @@ pending and never counts as success.
 | **Pre-existing, unrelated to this PR** (verified against base) | Reuse an existing issue or file a backlog issue (`issue` skill) when authorized, link it in the thread, resolve, and do **not** expand PR scope; without write authority, report the follow-up without posting or resolving |
 | **Disproved false positive**                                   | Verify against code, cite `file:line` evidence, and resolve                                                                                                                                                                 |
 | **Unverified or uncertain provenance**                         | Investigate and leave open until verified                                                                                                                                                                                   |
+
+## Human-facing documentation
+
+Apply this standard to public READMEs and docs in `ai-skills`, `py-lintro` and
+`lgtm-ci`. Link each repository's contributor guide to this section. Write for
+someone deciding whether to install the project and trying it for the first time.
+
+### README acceptance checks
+
+- Aim for 150 lines or fewer. Fail above 200. Count the entire source after
+  generation, including comments, tables and blank lines.
+- Put the first fenced example by line 40. A reader with the stated prerequisites
+  must get a visible result in 60 seconds. Give them at most three commands in
+  ten lines. Test a clean copy and show the expected result.
+- Keep prose blocks to four source lines and sentences to 25 words. Give each
+  fact one home. Link to it wherever else a reader might need it.
+- Limit each table to seven data rows and four columns. Give columns descriptive
+  headers. Move longer comparisons to a guide.
+- Put breaking notices in the changelog, legacy instructions in a migration
+  guide, issue numbers in the tracker and repository layouts in the contributor
+  guide. Keep all four out of the README.
+- For a trim, include a **Moved to** table in the PR. Map each removed section
+  to a working destination and heading. Explain any deletion with no replacement.
+
+Run markdownlint on the generated result. Use its Markdown tokens to check fence
+positions, command counts, block lengths, tables, headings and alerts. Use Vale
+for sentence length and retired terms. Have CI flag the 150-line target and fail
+on the hard cap or a rule violation. Check the migration links before merging.
+
+### Accessible visuals
+
+Meet WCAG 2.1 and 2.2 AA. Keep emoji out of H2 headings so screen readers and
+heading links have predictable text. Pair colors and icons with words such as
+"Yes", "Bundled" or "Unavailable". Use only GitHub alerts for notices, at most
+two per README and three lines each, including the marker.
+
+Check badge text against each background, including the label, in every state.
+Use hex colors with at least 4.5:1 contrast, or replace the badge with a Markdown
+link. Supply light and dark diagram sources in `<picture>`, a fallback image
+with meaningful alt text and a text explanation of the decision or flow.
+
+### Docs site release checks
+
+Build with plain Astro, `@lgtm-hq/turbo-themes` and Pagefind. Exclude
+`docs/internal/` before creating routes, search indexes or machine-readable
+outputs. Require four CI checks on the production build.
+
+1. Run static checks and test text against its rendered background in both
+   themes. Require at least 4.6:1 contrast for site text.
+2. Run Lychee over the built pages and fail on broken links or fragments.
+3. Run Playwright with axe for WCAG 2.1 and 2.2 AA in light and dark themes at
+   both 390px and 1280px. Require zero violations. Check keyboard navigation,
+   visible focus and reflow manually too.
+4. Require Lighthouse scores of at least 95 for accessibility, best practices
+   and SEO, and at least 90 for performance.

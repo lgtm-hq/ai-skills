@@ -10,6 +10,15 @@ Prefer **`uv run lintro chk`** or **`uv run lintro fmt`** when lintro is availab
 only use bundled native tools (for example `bandit`, `ruff`, `black`) when lintro is
 unavailable or a skill here explicitly overrides that preference.
 
+## Documentation
+
+Follow the
+[human-facing standard](skills/stand-general/SKILL.md#human-facing-documentation)
+and [agent documentation contract](docs/agent-native.md). Update affected guides
+in the same PR as public behavior. Never edit generated output by hand.
+Before committing, run `uv run python scripts/generate_readme.py` and
+`bash scripts/validate.sh`. Regenerate the lock when author inputs change.
+
 ## Skills
 
 - `analyze-code`: Code-level quality analysis. Use when asked to review code for smells, security issues, implementation quality, or test coverage. (`skills/analyze-code/SKILL.md`)
@@ -61,9 +70,8 @@ Total skills: 40
 
 <!-- markdownlint-disable MD013 -->
 
-There are no long-running services. This repo ships two deliverables: the Python
-catalog/validation/generator scripts (managed with **uv**) and the TypeScript gateway CLI
-(`@lgtm-hq/ai-skills`, managed with **bun**) under `npm/ai-skills/`.
+Use **uv** for the Python engine and **bun** for the TypeScript launcher
+under `npm/ai-skills/`. No long-running services are required.
 
 - Toolchains: Python via **uv** (`requires-python >= 3.13`; uv provisions the
   interpreter, so the base image's Python does not matter) and JS via **bun** for
@@ -76,13 +84,9 @@ catalog/validation/generator scripts (managed with **uv**) and the TypeScript ga
   `uv run lintro fmt`, `uv run lintro tst`, `bash scripts/validate.sh`) and in
   `npm/ai-skills/package.json` (`bun test`). Run Python tests directly with
   `uv run pytest tests/`. `scripts/validate.sh` needs both `uv` and `rg` on PATH.
-- Running the gateway CLI without installing: `bun npm/ai-skills/bin/skill.ts <list|vendors|install|update|remove|adopt|doctor>`.
-- Gateway `install`/`update` shell out to the upstream Vercel `skills` CLI via
-  `bunx skills@^…`, which needs network + GitHub access. To smoke-test a real
-  install, prefer a vendor source (for example
-  `--vendor mattpocock --skill code-review -a cursor --project -y` inside a scratch
-  directory). First-party installs resolve
-  `lgtm-hq/ai-skills@v<package-version>`, and on `main` the package version is
-  `0.0.0-dev` (not a real tag), so a first-party install will not resolve there.
+- Run `uv run ai-skills-engine --help` for the checkout CLI. Follow
+  [the source quickstart](docs/quickstart.md) in an isolated home for install tests.
+  The launcher requires a matching runtime. The checkout package version
+  `0.0.0-dev` has no published catalog.
 
 <!-- markdownlint-enable MD013 -->
