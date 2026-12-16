@@ -113,14 +113,7 @@ def _packages(request: Request, profile: Profile, catalog: Sequence[str]) -> lis
         )
     if not profile.artifacts:
         raise InstallError("update: the profile records no artifacts; run install")
-    stale = sorted(set(profile.artifacts) - set(catalog))
-    if stale:
-        raise InstallError(
-            "stale profile entry: "
-            + ", ".join(f"artifacts.{item}" for item in stale)
-            + " is not in the artifact"
-        )
-    return list(
+    selected = list(
         select_packages(
             packages=sorted(profile.artifacts),
             skills=request.skills,
@@ -128,6 +121,14 @@ def _packages(request: Request, profile: Profile, catalog: Sequence[str]) -> lis
             vendor=request.vendor,
         )
     )
+    stale = sorted(set(selected) - set(catalog))
+    if stale:
+        raise InstallError(
+            "stale profile entry: "
+            + ", ".join(f"artifacts.{item}" for item in stale)
+            + " is not in the artifact"
+        )
+    return selected
 
 
 def _check_selectors(

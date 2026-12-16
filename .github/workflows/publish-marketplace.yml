@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-marketplace
+  group: publish-marketplace-${{ inputs.release_tag }}
   cancel-in-progress: false
 
 jobs:

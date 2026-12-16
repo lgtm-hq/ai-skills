@@ -71,7 +71,7 @@ refresh-root)
   mv "$root.tmp" "$root"
   ;;
 *)
-  echo 'usage: release_artifact.sh build|upload|refresh-root' >&2
+  echo 'usage: release_artifact.sh build|assemble|upload|refresh-root' >&2
   exit 2
   ;;
 esac

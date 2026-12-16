@@ -90,6 +90,8 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
         if _hash(actual) != record["after"]:
             raise InstallError(f"rollback refused: edited path {path}")
         restore[path] = before
+    if not partial:
+        journal = journal.rename(profile.with_suffix(".pending"))
     for path, data in restore.items():
         _write(path, data)
     journal.unlink()
@@ -103,10 +105,10 @@ def rollback(profile: Path) -> None:
     """
     with profile_lock(profile):
         pending = profile.with_suffix(".pending")
-        partial = pending.exists()
-        if not partial:
-            profile.with_suffix(".rollback").rename(pending)
-        _restore(profile, pending, partial=partial)
+        if pending.exists():
+            _restore(profile, pending, partial=True)
+        else:
+            _restore(profile, profile.with_suffix(".rollback"), partial=False)
 
 
 def _commit(path: Path, profile: Profile, changes: Changes) -> None:
@@ -177,8 +179,10 @@ def _project(
                     raise InstallError(f"destination collision: {target}")
                 claimed.add(relative)
                 before = _read(target)
-                if relative not in owned and before == data:
-                    continue
+                if relative not in owned and before is not None:
+                    raise InstallError(
+                        f"unowned destination: move {target} aside before installing"
+                    )
                 if _hash(before) != owned.get(relative):
                     raise InstallError(f"edited or unowned destination: {target}")
                 files[relative] = _hash(data)

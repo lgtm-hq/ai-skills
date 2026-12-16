@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a scripts-free launcher or native runtime from a clean uv environment."""
 
+import argparse
 import json
 import os
 import platform
@@ -25,9 +26,8 @@ RELEASE = version("ai-skills")
 def _runtime(stage: Path, manifest: dict[str, Any]) -> str:
     """Copy the standalone interpreter and locked runtime closure, without links."""
     os_name = "windows" if os.name == "nt" else sys.platform
-    cpu = {"aarch64": "arm64", "arm64": "arm64", "amd64": "x64", "x86_64": "x64"}[
-        platform.machine().lower()
-    ]
+    machine = platform.machine().lower()
+    cpu = {"aarch64": "arm64", "amd64": "x64", "x86_64": "x64"}.get(machine, machine)
     target = f"{os_name}-{cpu}"
     if target not in TARGETS:
         raise ValueError(f"unsupported runtime: {target}")
@@ -96,6 +96,9 @@ def require_tool(name: str) -> str:
 
 def main() -> None:
     """Pack exactly the native payload or the version-matched npm launcher."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("native", "launcher"))
+    args = parser.parse_args()
     if os.environ["TAG"] != "v" + RELEASE:
         raise ValueError("release tag and engine version differ")
     output = ROOT / "dist/runtime"
@@ -107,7 +110,7 @@ def main() -> None:
         source = json.loads((GATEWAY / "package.json").read_bytes())
         manifest = {key: source[key] for key in ("name", "license", "repository")}
         manifest["version"] = RELEASE
-        if sys.argv[1] == "launcher":
+        if args.mode == "launcher":
             manifest.update(
                 {key: source[key] for key in ("type", "bin", "files", "engines")}
             )

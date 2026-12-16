@@ -130,7 +130,7 @@ def _request(command: Command, args: argparse.Namespace) -> Request:
     if args.source and args.artifacts:
         raise InstallError("choose --from or --artifacts")
     args.managed = bool(args.source or artifacts is None or scope == "user")
-    if args.managed and artifacts and not args.source:
+    if artifacts and not args.source:
         args.source = "file:" + str(artifacts)
     return Request(
         command=command,

@@ -5,6 +5,7 @@ import io
 import json
 import socket
 import tarfile
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -16,7 +17,7 @@ from ai_skills_engine import cli
 from ai_skills_engine.install import attestation, transport
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.policy import Policy
-from ai_skills_engine.install.profile import load_profile
+from ai_skills_engine.install.profile import load_profile, write_profile
 from ai_skills_engine.publish import catalog
 
 pytest_plugins = ["install_helpers"]
@@ -229,6 +230,7 @@ def test_four_transports_share_one_generation(
         assert_that(load_profile(path).artifacts["fixture/tools"]).is_equal_to(
             GOLDEN_DIGEST
         )
+        assert_that(cli.main(["rollback", "--profile", str(path)])).is_zero()
     assert_that([call.args[0] for call in fetch.call_args_list]).is_equal_to(
         [
             f"https://mirror.example/catalog/@fixture/data/-/data-{VERSION}.tgz",
@@ -274,9 +276,7 @@ def test_failed_write_restores_files_and_profile(
     golden: Path, consumer: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A failure at the profile commit point must undo destination writes."""
-    from ai_skills_engine.install import delivery
-
-    write = delivery.atomic_write
+    from ai_skills_engine.atomic_write import atomic_write as write
 
     def fail_commit(*, path: Path, data: bytes, mode: int = 0o644) -> None:
         """Simulate a failed final rename."""
@@ -284,7 +284,7 @@ def test_failed_write_restores_files_and_profile(
             raise OSError("simulated failed rename")
         write(path=path, data=data, mode=mode)
 
-    monkeypatch.setattr(delivery, "atomic_write", fail_commit)
+    monkeypatch.setattr("ai_skills_engine.install.delivery.atomic_write", fail_commit)
     assert_that(
         cli.main(
             ["install", "--global", "--from", f"file:{golden}", "-a", "cursor", "-y"]
@@ -292,3 +292,60 @@ def test_failed_write_restores_files_and_profile(
     ).is_equal_to(1)
     assert_that(profile_path(consumer).exists()).is_false()
     assert_that(list(consumer.rglob("SKILL.md"))).is_empty()
+
+
+def test_list_explicit_artifacts_without_scope(
+    consumer: Path, golden: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Listing an explicit directory never requires an installed launcher."""
+    assert_that(cli.main(["list", "--artifacts", str(golden)])).is_zero()
+    assert_that(capsys.readouterr().out).contains("fixture/tools", VERSION)
+    assert_that(profile_path(consumer).exists()).is_false()
+
+
+def test_refused_rollback_keeps_completed_journal(consumer: Path, golden: Path) -> None:
+    """A preflight refusal is not an interrupted write."""
+    args = ["install", "--global", "--from", f"file:{golden}", "-y", "-a", "cursor"]
+    assert_that(cli.main(args)).is_zero()
+    skill = consumer / ".cursor/skills/peer/SKILL.md"
+    original = skill.read_bytes()
+    skill.write_bytes(b"edited")
+    assert_that(cli.main(["rollback", "--global"])).is_equal_to(1)
+    assert_that(profile_path(consumer).with_suffix(".pending").exists()).is_false()
+    assert_that(profile_path(consumer).with_suffix(".rollback").is_file()).is_true()
+    skill.write_bytes(original)
+    assert_that(cli.main(["update", "--global"])).is_zero()
+    assert_that(cli.main(["rollback", "--global"])).is_zero()
+    assert_that(skill.exists()).is_false()
+
+
+def test_matching_unowned_files_are_not_silently_adopted(
+    consumer: Path, golden: Path
+) -> None:
+    """An identical pre-existing file is still outside the managed receipt."""
+    args = ["install", "--global", "--from", f"file:{golden}", "-y", "-a", "cursor"]
+    assert_that(cli.main(args)).is_zero()
+    skill = consumer / ".cursor/skills/peer/SKILL.md"
+    original = skill.read_bytes()
+    assert_that(cli.main(["rollback", "--global"])).is_zero()
+    skill.write_bytes(original)
+    assert_that(cli.main(args)).is_equal_to(1)
+    assert_that(skill.read_bytes()).is_equal_to(original)
+    assert_that(profile_path(consumer).exists()).is_false()
+
+
+def test_targeted_update_preserves_other_sources(consumer: Path, golden: Path) -> None:
+    """A second catalog need not list packages managed by the first one."""
+    args = ["install", "--global", "--from", f"file:{golden}", "-y", "-a", "cursor"]
+    assert_that(cli.main(args)).is_zero()
+    path = profile_path(consumer)
+    profile = load_profile(path)
+    other = {**profile.receipts["fixture/tools"], "ref": "/other", "paths": {}}
+    combined = replace(
+        profile,
+        artifacts={**profile.artifacts, "another/extra": GOLDEN_DIGEST},
+        receipts={**profile.receipts, "another/extra": other},
+    )
+    write_profile(path, combined)
+    assert_that(cli.main(["update", "--global", "--bundle", "tools"])).is_zero()
+    assert_that(load_profile(path)).is_equal_to(combined)
