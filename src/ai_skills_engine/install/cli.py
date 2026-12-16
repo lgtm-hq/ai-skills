@@ -2,9 +2,8 @@
 
 Both commands verify package digests, subtract excludes and origin denies,
 check every kept closure and only then persist the consumer profile. They
-never resolve sources, versions or dependency edges. Projection into agent
-directories belongs to the destination adapters (#579); this command reports
-the kept set those adapters will receive.
+never resolve sources, versions or dependency edges. Managed user delivery
+projects the verified selection and journals all destination writes.
 """
 
 import argparse
@@ -14,6 +13,7 @@ import sys
 from pathlib import Path
 
 from ai_skills_engine.install.errors import InstallError
+from ai_skills_engine.install.managed import managed
 from ai_skills_engine.install.plan import Command, Plan, Request, plan
 from ai_skills_engine.install.profile import MODES, default_path, write_profile
 from ai_skills_engine.install.selectors import parse_origin, parse_selector
@@ -32,6 +32,11 @@ def _parser(command: Command) -> argparse.ArgumentParser:
         Configured parser.
     """
     parser = argparse.ArgumentParser(prog=f"ai-skills-engine {command}")
+    parser.add_argument(
+        "--from",
+        dest="source",
+        help="Pinned npm:, release-asset:, git: or file: catalog",
+    )
     parser.add_argument(
         "--artifacts", type=Path, help=f"Artifact directory (default: ${ARTIFACTS_ENV})"
     )
@@ -120,16 +125,19 @@ def _request(command: Command, args: argparse.Namespace) -> Request:
     artifacts = args.artifacts or (
         Path(os.environ[ARTIFACTS_ENV]) if os.environ.get(ARTIFACTS_ENV) else None
     )
-    if artifacts is None:
-        raise InstallError(
-            f"no artifact directory; pass --artifacts or ${ARTIFACTS_ENV}"
-        )
+    if os.environ.get("_AI_SKILLS_SOURCE") and not args.artifacts:
+        artifacts = None
+    if args.source and args.artifacts:
+        raise InstallError("choose --from or --artifacts")
+    args.managed = bool(args.source or artifacts is None or scope == "user")
+    if args.managed and artifacts and not args.source:
+        args.source = "file:" + str(artifacts)
     return Request(
         command=command,
         agents=tuple(args.agent),
         scope=scope,
         mode=mode,
-        artifacts=artifacts,
+        artifacts=artifacts or Path("."),
         profile_path=args.profile or default_path(env=os.environ, home=Path.home()),
         repo_root=args.repo_root or _consumer_root(),
         excludes=tuple(parse_selector(item) for item in getattr(args, "exclude", [])),
@@ -211,12 +219,13 @@ def _print_text(
     print(f"{command}: profile {state}: {path}")
 
 
-def run(command: Command, argv: list[str] | None) -> int:
+def run(command: Command, argv: list[str] | None, *, listing: bool = False) -> int:
     """Run install or update.
 
     Args:
         command: Command.
         argv: Command arguments.
+        listing: Display catalog versions only.
 
     Returns:
         Zero on success, one when the install plane refuses the input.
@@ -224,12 +233,18 @@ def run(command: Command, argv: list[str] | None) -> int:
     args = _parser(command).parse_args(argv)
     try:
         request = _request(command, args)
-        result = plan(request)
+        if args.managed or listing:
+            resolved = managed(request, args, listing=listing)
+            if resolved is None:
+                return 0
+            result = resolved
+        else:
+            result = plan(request)
         written = result.changed and not (args.dry_run or args.frozen)
-    except InstallError as error:
+    except (ValueError, OSError, EOFError) as error:
         print(f"{command}: {safe_diagnostic(str(error))}", file=sys.stderr)
         return 1
-    if written:
+    if written and not args.managed:
         try:
             write_profile(request.profile_path, result.profile)
         except (OSError, InstallError) as error:
@@ -238,6 +253,8 @@ def run(command: Command, argv: list[str] | None) -> int:
             return 1
     if args.json:
         report = _report(command, result, written=written, path=request.profile_path)
+        if args.managed:
+            report.update(installed=args.installed, target=args.target)
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         _print_text(

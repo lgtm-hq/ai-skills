@@ -16,6 +16,7 @@ export interface Policy {
   // A locator must match at least one selector in EACH list (prefixes can overlap).
   vendorAllows: string[][];
   vendorDenies: string[];
+  network: NonNullable<PolicyDocument["network"]>;
   strict: boolean;
   attestation: { required: boolean; rules: AttestationRule[] };
   fingerprint: string | null;
@@ -33,6 +34,7 @@ export function mergePolicy(inputs: PolicySource[]): Policy {
     sources: inputs.map(({ path }) => path),
     vendorAllows: [],
     vendorDenies: [],
+    network: "any",
     strict: false,
     attestation: { required: false, rules: [] },
     fingerprint: null,
@@ -50,6 +52,9 @@ export function mergePolicy(inputs: PolicySource[]): Policy {
         policy.roles,
         Array.isArray(doc.roles) ? doc.roles : doc.roles.allow,
       );
+    }
+    if (doc.network && (policy.network === "any" || doc.network === "none")) {
+      policy.network = doc.network;
     }
     if (doc.transports) {
       const allowed = Array.isArray(doc.transports) ? doc.transports : doc.transports.allow;
@@ -83,6 +88,7 @@ export function mergePolicy(inputs: PolicySource[]): Policy {
           modes: [...policy.modes].sort(),
           roles: policy.roles,
           transports: policy.transports,
+          network: policy.network,
           allow: policy.vendorAllows.map((list) => JSON.stringify(list)).sort(),
           deny: policy.vendorDenies,
           strict: policy.strict,

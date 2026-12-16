@@ -1,6 +1,5 @@
-"""Install plane: consume resolved artifacts without resolving anything new.
+"""Consume resolved artifacts without fetching upstream sources or resolving edges.
 
-Modules here read only an artifact directory, an optional repository lock and
-the consumer profile. They never import the build plane's inventory,
-selection, provenance builder or source cache, and never fetch.
+Only the transport selected after policy checks may obtain a pinned catalog.
+Verification and filtering operate on local bytes.
 """

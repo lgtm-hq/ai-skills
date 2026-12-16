@@ -14,6 +14,7 @@ export interface VerificationRequest {
   /** Digest of the exact bytes read by the engine, after checking the winning pin. */
   digest: string;
   origin: string;
+  tag?: string;
   policy: Policy["attestation"];
 }
 
@@ -62,6 +63,7 @@ function checkSigner(
   bundle: ReturnType<typeof bundleFromJSON>,
   identity: Identity,
   root?: string,
+  tag?: string,
 ): Attestation {
   let verifiers: Verifier[];
   try {
@@ -87,6 +89,7 @@ function checkSigner(
       repository !== `https://${identity.origin}` ||
       signer?.extensions?.issuer !== identity.issuer ||
       !san ||
+      (tag !== undefined && !san.endsWith(`@refs/tags/${tag}`)) ||
       !matches(identity.san, san)
     )
       return "failed:identity mismatch";
@@ -111,7 +114,7 @@ function checkBundle(request: VerificationRequest, text: string): Attestation {
     if (!candidates.length) return `failed:missing origin identity for ${origin}`;
     let result: Attestation = "failed:identity mismatch";
     for (const identity of candidates) {
-      result = checkSigner(bundle, identity, identity.trustedRoot ?? rule.trustedRoot);
+      result = checkSigner(bundle, identity, identity.trustedRoot ?? rule.trustedRoot, request.tag);
       if (result === "verified") break;
     }
     if (result !== "verified") return result;

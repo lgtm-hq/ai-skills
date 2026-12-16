@@ -421,6 +421,7 @@ def test_text_report_lists_verification_and_kept_set(
     )
     lines = capsys.readouterr().out.splitlines()
     assert_that(status).is_zero()
+    assert_that(lines.pop(0)).contains("installed=none", "target=")
     assert_that(lines[0]).starts_with("verified\tfixture/tools\tsha256:")
     assert_that(lines[1:3]).is_equal_to(
         [

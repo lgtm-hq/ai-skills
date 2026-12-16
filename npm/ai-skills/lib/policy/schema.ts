@@ -18,6 +18,7 @@ export interface AttestationRule {
 }
 
 export interface PolicyDocument {
+  network?: "none" | "artifact-only" | "any";
   attestation?: AttestationRule & { required?: boolean };
   hosts?: Record<string, { modes: Mode[] }>;
   roles?: { allow: Role[] } | Role[];

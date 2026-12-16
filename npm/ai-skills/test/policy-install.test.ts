@@ -270,3 +270,17 @@ test("required provenance stops unsigned catalog delivery before any write", asy
   expect(await readdir(home)).toEqual([]);
   expect(await readdir(cwd)).toEqual([]);
 });
+
+test("network permission only narrows and denies remote acquisition before transport use", () => {
+  const sources = [
+    { path: "system", document: { network: "none" as const } },
+    { path: "profile", document: { network: "any" as const } },
+    { path: "repo", document: { network: "artifact-only" as const } },
+  ];
+  for (const entries of [sources, [...sources].reverse()]) {
+    const policy = mergePolicy(entries);
+    expect(policy.network).toBe("none");
+    expect(() => requireTransport(policy, "npm")).toThrow("network none");
+    requireTransport(policy, "file");
+  }
+});

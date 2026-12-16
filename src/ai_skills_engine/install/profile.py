@@ -14,7 +14,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
 
 import yaml
 
@@ -60,7 +60,7 @@ class Profile:
     deny: tuple[str, ...] = ()
     modes: Mapping[str, Mode] = field(default_factory=dict)
     policy: Document | None = None
-    receipts: Mapping[str, dict[str, str]] = field(default_factory=dict)
+    receipts: Mapping[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def default_path(*, env: Mapping[str, str], home: Path) -> Path:
@@ -151,7 +151,45 @@ def _artifacts(value: object) -> dict[str, str]:
     return dict(value)
 
 
-def _receipts(value: object, pins: Mapping[str, str]) -> dict[str, dict[str, str]]:
+def _managed(record: dict[str, Any]) -> bool:
+    """Require the complete managed receipt before trusting any owned paths."""
+    return (
+        set(record)
+        == {
+            "digest",
+            "attestation",
+            "hosts",
+            "mode",
+            "scope",
+            "paths",
+            "transport",
+            "ref",
+            "version",
+            "policyFingerprint",
+            "defaultSource",
+        }
+        and record["transport"] in ("npm", "git", "file", "release-asset")
+        and record["scope"] == "user"
+        and record["mode"] == "user-explode"
+        and isinstance(record["defaultSource"], bool)
+        and all(
+            isinstance(record[key], str) and record[key]
+            for key in ("ref", "version", "policyFingerprint")
+        )
+        and isinstance(record["hosts"], list)
+        and bool(record["hosts"])
+        and all(
+            isinstance(host, str) and host in PROFILE_HOSTS for host in record["hosts"]
+        )
+        and isinstance(record["paths"], dict)
+        and all(
+            isinstance(name, str) and isinstance(pin, str) and DIGEST.fullmatch(pin)
+            for name, pin in record["paths"].items()
+        )
+    )
+
+
+def _receipts(value: object, pins: Mapping[str, str]) -> dict[str, dict[str, Any]]:
     """Reject detached or malformed records without using them as trust inputs."""
     if not isinstance(value, dict):
         raise InstallError("profile receipts must be a mapping")
@@ -159,7 +197,7 @@ def _receipts(value: object, pins: Mapping[str, str]) -> dict[str, dict[str, str
         if (
             package not in pins
             or not isinstance(record, dict)
-            or set(record) != {"digest", "attestation"}
+            or (set(record) != {"digest", "attestation"} and not _managed(record))
             or record["digest"] != pins[package]
             or record["attestation"] not in ("verified", "none")
         ):
