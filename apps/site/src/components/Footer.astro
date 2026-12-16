@@ -1,0 +1,22 @@
+---
+import { githubUrl, joinBase, REPO_URL } from '../lib/routes';
+
+const base = import.meta.env.BASE_URL;
+---
+
+<footer class="site-footer" data-pagefind-ignore="all">
+  <div class="container">
+    <p>
+      ai-skills is MIT licensed. Pages are built from the repository's own files.
+    </p>
+    <nav aria-label="Footer">
+      <ul>
+        <li><a href={REPO_URL}>Source on GitHub</a></li>
+        <li><a href={githubUrl('CONTRIBUTING.md')}>Contributing</a></li>
+        <li><a href={joinBase(base, 'llms.txt')}>llms.txt</a></li>
+        <li><a href={joinBase(base, 'catalog.json')}>catalog.json</a></li>
+        <li><a href={joinBase(base, 'font-licenses.txt')}>Font licences</a></li>
+      </ul>
+    </nav>
+  </div>
+</footer>

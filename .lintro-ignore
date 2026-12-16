@@ -22,3 +22,15 @@ __pycache__
 tests/fixtures/host-probe/cursor-macos-probe.sh
 # WRITE-ONCE raw evidence must never be reformatted (see docs/parity/evidence-format.md).
 docs/parity/evidence/cursor/raw/
+# Astro, Pagefind, Vitest, Playwright and Lighthouse output under apps/site
+# (generated at build or test time; see apps/site/.gitignore)
+apps/site/.astro/
+apps/site/dist/
+apps/site/node_modules/
+apps/site/coverage/
+apps/site/playwright-report/
+apps/site/test-results/
+apps/site/lighthouse-reports/
+apps/site/.lighthouseci/
+apps/site/src/styles/generated/
+apps/site/public/font-licenses.txt

@@ -75,16 +75,43 @@ def _versions(versions: dict[str, str | None], version: str) -> str:
     return f"installed={','.join(installed) or 'none'} target={version}"
 
 
+def _interactive() -> bool:
+    """Only prompt on a terminal. Windows isatty() also accepts NUL."""
+    try:
+        if sys.stdin is None or sys.stdin.closed:
+            return False
+        if sys.platform == "win32":
+            import ctypes.wintypes
+            import msvcrt
+
+            handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+            mode = ctypes.wintypes.DWORD()
+            return bool(
+                ctypes.windll.kernel32.GetConsoleMode(
+                    ctypes.wintypes.HANDLE(handle), ctypes.byref(mode)
+                )
+            )
+        return sys.stdin.isatty()
+    except Exception:  # noqa: BLE001 - any failed stdin probe must skip prompts
+        return False
+
+
+def _prompt(message: str) -> tuple[str, ...]:
+    """Treat EOF like an empty selection so the usual defaults still apply."""
+    try:
+        return tuple(input(message).split())
+    except EOFError:
+        return ()
+
+
 def _selection(request: Request, ids: list[str], yes: bool) -> Request:
     """Make interactive selections explicit and keep noninteractive defaults narrow."""
     if request.command == Command.UPDATE:
         return request
     agents = request.agents
     selected = request.skills
-    if not agents and not yes and sys.stdin.isatty():
-        agents = tuple(
-            input("Agents (" + ", ".join(DIRECTORIES) + "), space separated: ").split()
-        )
+    if not agents and not yes and _interactive():
+        agents = _prompt("Agents (" + ", ".join(DIRECTORIES) + "), space separated: ")
     if not agents and request.scope == "user":
         agents = tuple(
             host
@@ -97,11 +124,10 @@ def _selection(request: Request, ids: list[str], yes: bool) -> Request:
         selected = tuple(key for key in ids if key.startswith("lgtm-hq/"))
         if not selected:
             selected = tuple(ids)
-        if not yes and sys.stdin.isatty():
+        if not yes and _interactive():
             print("\n".join(ids))
             selected = (
-                tuple(input("Bundles (space separated, Enter for defaults): ").split())
-                or selected
+                _prompt("Bundles (space separated, Enter for defaults): ") or selected
             )
     return replace(request, agents=agents, skills=selected)
 

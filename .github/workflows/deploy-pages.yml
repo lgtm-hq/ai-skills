@@ -1,0 +1,134 @@
+---
+name: Deploy - GitHub Pages
+# Publishes apps/site to https://lgtm-hq.github.io/ai-skills/ after
+# Quality - Documentation Site passes on a push to main, or on demand from
+# main. Requires Settings -> Pages -> Source: GitHub Actions.
+# Runs are serialized by the pages concurrency group, which keeps only one
+# pending run, so a late run for an older commit can replace a newer pending
+# one. No run therefore deploys its own trigger revision: once a run holds the
+# group, scripts/ci/site/resolve-deploy-revision.sh picks the newest commit on
+# main whose quality run succeeded, and the run builds and publishes that.
+# Whichever run survives the queue publishes the newest checked site, and the
+# resolver refuses anything older than the commit the live site was built
+# from, so the site never moves backwards.
+# Only eligible runs (successful quality runs for main, or a dispatch from
+# main) join the pages group. Failed, cancelled or off-main quality runs get a
+# group of their own, so they cannot replace a pending eligible deployment
+# before skipping. The eligibility test below matches the build job's if:
+# tests/test_site_deploy_revision.py keeps them equal.
+
+'on':
+  workflow_run:
+    workflows:
+      - Quality - Documentation Site
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: >-
+    ${{ ((github.event_name == 'workflow_dispatch' &&
+    github.ref == 'refs/heads/main') ||
+    (github.event.workflow_run.conclusion == 'success' &&
+    github.event.workflow_run.event == 'push' &&
+    github.event.workflow_run.head_branch == 'main' &&
+    github.event.workflow_run.head_repository.full_name == github.repository))
+    && 'pages' || format('pages-ineligible-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build site for Pages
+    if: >-
+      (github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      # actions: read lists successful quality runs.
+      actions: read
+      contents: read
+    outputs:
+      deploy: ${{ steps.revision.outputs.deploy }}
+    steps:
+      - name: Harden runner
+        # yamllint disable-line rule:line-length
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >-
+            github.com:443
+            api.github.com:443
+            codeload.github.com:443
+            objects.githubusercontent.com:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            pipelines.actions.githubusercontent.com:443
+            results-receiver.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+            registry.npmjs.org:443
+            bun.sh:443
+            nodejs.org:443
+            lgtm-hq.github.io:443
+      - name: Checkout repository
+        # yamllint disable-line rule:line-length
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          # Full history and tags: the resolver walks main, and the provenance
+          # stamp reports channel: released on a release tag.
+          fetch-depth: 0
+          persist-credentials: false
+      # Reads the live site's catalog.json (lgtm-hq.github.io) for the deployed
+      # commit, the floor no deployment goes below.
+      - name: Resolve the newest checked revision
+        id: revision
+        env:
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/site/resolve-deploy-revision.sh
+      - name: Read canonical Bun version
+        if: steps.revision.outputs.deploy == 'true'
+        id: bun-version
+        run: bash scripts/ci/npm/read_bun_version.sh
+      - name: Set up Bun
+        if: steps.revision.outputs.deploy == 'true'
+        # yamllint disable-line rule:line-length
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ steps.bun-version.outputs.bun-version }}
+      - name: Set up Node.js
+        if: steps.revision.outputs.deploy == 'true'
+        # yamllint disable-line rule:line-length
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Build site
+        if: steps.revision.outputs.deploy == 'true'
+        run: bash scripts/ci/site/build.sh
+      - name: Upload Pages artifact
+        if: steps.revision.outputs.deploy == 'true'
+        # yamllint disable-line rule:line-length
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: apps/site/dist
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.deploy == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    # yamllint disable-line rule:line-length
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-pages.yml@3323bedd7965d9e7bf5f3867d6a5ceca45534129 # v0.120.0
+    with:
+      egress-policy: block

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.astro/
+coverage/
+playwright-report/
+test-results/
+lighthouse-reports/
+.lighthouseci/
+
+# Written by scripts/copy-assets.mjs from @lgtm-hq/turbo-themes on every build.
+src/styles/generated/
+public/font-licenses.txt
+
+# The repository root .gitignore ignores 'lib/' (a Python packaging pattern),
+# which would also hide this site's TypeScript sources.
+!src/lib/

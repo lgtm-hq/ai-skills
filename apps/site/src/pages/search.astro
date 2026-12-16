@@ -1,0 +1,99 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { joinBase } from '../lib/routes';
+
+const base = import.meta.env.BASE_URL;
+---
+
+<BaseLayout
+  title="Search"
+  description="Search every ai-skills page: skills, packages, host parity, security guides and architecture decisions."
+  searchable={false}
+>
+  <h1>Search</h1>
+  <form role="search" aria-label="Documentation" method="get" id="search-form">
+    <label for="search-query">Search the documentation</label>
+    <div class="filters">
+      <input id="search-query" name="q" type="search" autocomplete="off" />
+      <button type="submit" class="button-primary">Search</button>
+    </div>
+  </form>
+  <p id="search-status" role="status" aria-live="polite" data-pagefind={joinBase(base, 'pagefind/')}>
+    Enter a word to search. Searching needs JavaScript; without it, browse the
+    <a href={joinBase(base, 'docs/')}>documentation index</a>.
+  </p>
+  <ol id="search-results" class="search-results" aria-label="Search results"></ol>
+</BaseLayout>
+
+<script>
+  interface PagefindResult {
+    url: string;
+    excerpt: string;
+    meta: { title?: string };
+  }
+  interface Pagefind {
+    options(options: { baseUrl: string }): Promise<void>;
+    search(query: string): Promise<{ results: { data(): Promise<PagefindResult> }[] }>;
+  }
+
+  /** Render a Pagefind excerpt keeping only <mark>; everything else becomes text. */
+  function excerptNodes(excerpt: string): DocumentFragment {
+    const template = document.createElement('template');
+    template.innerHTML = excerpt;
+    const out = document.createDocumentFragment();
+    for (const node of template.content.childNodes) {
+      if (node instanceof Element && node.tagName === 'MARK') {
+        const mark = document.createElement('mark');
+        mark.textContent = node.textContent;
+        out.append(mark);
+      } else {
+        out.append(document.createTextNode(node.textContent ?? ''));
+      }
+    }
+    return out;
+  }
+
+  async function runSearch(): Promise<void> {
+    const input = document.getElementById('search-query');
+    const status = document.getElementById('search-status');
+    const list = document.getElementById('search-results');
+    if (!(input instanceof HTMLInputElement) || !status || !list) return;
+    const query = new URLSearchParams(location.search).get('q')?.trim() ?? '';
+    input.value = query;
+    if (!query) {
+      status.textContent = 'Enter a word to search.';
+      return;
+    }
+    status.textContent = `Searching for “${query}”…`;
+    const bundle = status.dataset.pagefind ?? '/pagefind/';
+    try {
+      const pagefind = (await import(/* @vite-ignore */ `${bundle}pagefind.js`)) as Pagefind;
+      await pagefind.options({ baseUrl: bundle.replace(/pagefind\/$/, '') });
+      const search = await pagefind.search(query);
+      const results = await Promise.all(search.results.slice(0, 20).map((hit) => hit.data()));
+      list.replaceChildren(
+        ...results.map((result) => {
+          const item = document.createElement('li');
+          const heading = document.createElement('h2');
+          const link = document.createElement('a');
+          link.href = result.url;
+          link.textContent = result.meta.title ?? result.url;
+          heading.append(link);
+          const excerpt = document.createElement('p');
+          excerpt.append(excerptNodes(result.excerpt));
+          item.append(heading, excerpt);
+          return item;
+        })
+      );
+      const total = search.results.length;
+      status.textContent =
+        total === 0
+          ? `No results for “${query}”. Try a skill name such as “commit”.`
+          : `${total} result${total === 1 ? '' : 's'} for “${query}”${total > 20 ? ', showing the first 20' : ''}.`;
+    } catch {
+      status.textContent = 'Search could not load. Reload the page to try again.';
+    }
+  }
+
+  void runSearch();
+</script>

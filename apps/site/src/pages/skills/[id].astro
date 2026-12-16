@@ -1,0 +1,71 @@
+---
+import { getCollection, render } from 'astro:content';
+import MarkdownTools from '../../components/MarkdownTools.astro';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { loadSiteData } from '../../lib/load-site-data';
+import { joinBase, markdownRoute, skillRoute } from '../../lib/routes';
+
+export async function getStaticPaths() {
+  const skills = await getCollection('skills');
+  return skills.map((skill) => ({ params: { id: skill.id }, props: { skill } }));
+}
+
+const { skill } = Astro.props;
+const { Content } = await render(skill);
+const data = await loadSiteData();
+const info = data.skills.find((entry) => entry.id === skill.id);
+if (!info) throw new Error(`skills/${skill.id} is missing from the catalog`);
+const base = import.meta.env.BASE_URL;
+const route = skillRoute(skill.id);
+const hasTitle = /^#\s/m.test(skill.body ?? '');
+---
+
+<BaseLayout title={info.name} description={info.description} markdownPath={markdownRoute(route)}>
+  <nav class="breadcrumb" aria-label="Breadcrumb" data-pagefind-ignore="all">
+    <ol>
+      <li><a href={joinBase(base, 'skills/')}>Skills</a></li>
+      <li>
+        <a href={joinBase(base, `skills/#package-${info.packageId}`)}>{info.packageName}</a>
+      </li>
+      <li><a href={joinBase(base, route)} aria-current="page">{info.name}</a></li>
+    </ol>
+  </nav>
+  <div class="doc-layout">
+    <article class="prose">
+      <MarkdownTools markdownPath={markdownRoute(route)} sourcePath={`skills/${skill.id}/SKILL.md`} />
+      {!hasTitle && <h1>{info.name}</h1>}
+      <Content />
+    </article>
+    <aside class="doc-sidebar" aria-label="Skill details" data-pagefind-ignore="all">
+      <h2>Skill details</h2>
+      <dl class="facts">
+        <dt>Id</dt>
+        <dd><code>{info.id}</code></dd>
+        <dt>Package</dt>
+        <dd>
+          {
+            info.grouped ? (
+              <a href={joinBase(base, `skills/#package-${info.packageId}`)}>
+                <code>{info.packageId}</code>
+              </a>
+            ) : (
+              'None'
+            )
+          }
+        </dd>
+      </dl>
+      {
+        info.grouped && (
+          <>
+            <h2>Install with sk</h2>
+            <pre class="command"><code>{`sk install -y --scope user -a cursor --bundle ${info.packageId}\nsk doctor -a cursor`}</code></pre>
+            <p class="muted">
+              Swap <code>-a cursor</code> for your agent. See{' '}
+              <a href={joinBase(base, '#install')}>all install paths</a>.
+            </p>
+          </>
+        )
+      }
+    </aside>
+  </div>
+</BaseLayout>

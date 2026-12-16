@@ -16,7 +16,7 @@ opening a pull request. Pick a package from the catalog or read a skill first.
 
 ## Install
 
-Use matching launcher and Git pins (`@0.34.1` ↔ `v0.34.1`).
+Use matching launcher and Git pins (`@0.35.0` ↔ `v0.35.0`).
 If your registry lacks that version or its platform packages, use the
 [source quickstart](docs/quickstart.md#build-from-source).
 
@@ -25,7 +25,7 @@ To install the review skills for Cursor, add Bun's global bin directory to
 and keep optional dependencies enabled for the platform runtime.
 
 ```bash
-bun add --global --ignore-scripts @lgtm-hq/ai-skills@0.34.1
+bun add --global --ignore-scripts @lgtm-hq/ai-skills@0.35.0
 sk install -y --scope user -a cursor --bundle review
 sk doctor -a cursor
 ```
@@ -103,7 +103,7 @@ require a fixed revision.
 
 | Host           | Add a marketplace                                         | Install a plugin                          | Pinned |
 | -------------- | --------------------------------------------------------- | ----------------------------------------- | ------ |
-| Claude Code    | `claude plugin marketplace add lgtm-hq/ai-skills@v0.34.1` | `claude plugin install git-pr@ai-skills`  | Yes    |
+| Claude Code    | `claude plugin marketplace add lgtm-hq/ai-skills@v0.35.0` | `claude plugin install git-pr@ai-skills`  | Yes    |
 | GitHub Copilot | `copilot plugin marketplace add lgtm-hq/ai-skills`        | `copilot plugin install git-pr@ai-skills` | No     |
 
 Cursor administrators can import the repository in Dashboard under Plugins.
