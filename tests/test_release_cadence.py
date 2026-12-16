@@ -21,6 +21,7 @@ def release_workflows() -> dict[str, Any]:
             "release-manifest",
             "release-sbom",
             "publish-npm",
+            "publish-marketplace",
         )
     }
 
@@ -87,7 +88,7 @@ def test_release_tagging_stays_enabled(release_workflows: dict[str, Any]) -> Non
 
 
 @pytest.mark.parametrize(
-    "name", ["release-artifact", "release-manifest", "release-sbom", "publish-npm"]
+    "name", ["release-artifact", "release-manifest", "release-sbom"]
 )
 def test_published_release_consumers_stay_enabled(
     release_workflows: dict[str, Any],
@@ -97,3 +98,15 @@ def test_published_release_consumers_stay_enabled(
     workflow = release_workflows[name]
     assert_that(workflow["on"]["release"]).is_equal_to({"types": ["published"]})
     assert_that(workflow["on"]).contains_key("workflow_dispatch")
+
+
+@pytest.mark.parametrize("consumer", ["npm", "marketplace"])
+def test_publishers_wait_for_verified_release(
+    release_workflows: dict[str, Any], consumer: str
+) -> None:
+    """Never start publication from an independent release event."""
+    job = release_workflows["release-artifact"]["jobs"][consumer]
+    assert_that(job["needs"]).contains("artifacts", "compatibility")
+    assert_that(job["uses"]).is_equal_to(f"./.github/workflows/publish-{consumer}.yml")
+    triggers = release_workflows[f"publish-{consumer}"]["on"]
+    assert_that(triggers).contains_key("workflow_call").does_not_contain_key("release")

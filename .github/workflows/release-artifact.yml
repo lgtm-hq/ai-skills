@@ -19,7 +19,68 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  runtimes:
+    if: >-
+      github.event_name == 'release' ||
+      github.ref == format('refs/tags/{0}', inputs.tag)
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+          - macos-15
+          - macos-15-intel
+          - windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Harden runner
+        # yamllint disable-line rule:line-length
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - name: Checkout release tag
+        # yamllint disable-line rule:line-length
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read canonical Bun version
+        id: bun-version
+        run: bash scripts/ci/npm/read_bun_version.sh
+      - name: Set up Bun
+        # yamllint disable-line rule:line-length
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ steps.bun-version.outputs.bun-version }}
+
+      - name: Set up uv
+        # yamllint disable-line rule:line-length
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Refresh trusted root
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/release_artifact.sh refresh-root
+      - name: Package standalone Python and offline verifier
+        run: bash scripts/ci/npm/build_runtime.sh native
+      - name: Stage native payload
+        # yamllint disable-line rule:line-length
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-${{ matrix.runner }}
+          path: dist/runtime/*.tgz
+          if-no-files-found: error
+          retention-days: 1
+
   artifacts:
+    needs: runtimes
     # The OIDC workflow identity must refer to the exact tag being published.
     if: >-
       github.event_name == 'release' ||
@@ -39,6 +100,8 @@ jobs:
         with:
           egress-policy: block
           allowed-endpoints: >-
+            registry.npmjs.org:443
+            *.blob.core.windows.net:443
             github.com:443
             api.github.com:443
             codeload.github.com:443
@@ -76,15 +139,132 @@ jobs:
       - name: Build once and verify committed digests
         run: bash scripts/ci/release_artifact.sh build
 
+      - name: Read canonical Bun version
+        id: bun-version
+        run: bash scripts/ci/npm/read_bun_version.sh
+      - name: Set up Bun
+        # yamllint disable-line rule:line-length
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ steps.bun-version.outputs.bun-version }}
+
+      - name: Package the thin launcher
+        run: bash scripts/ci/npm/build_runtime.sh launcher
+      - name: Collect native packages
+        # yamllint disable-line rule:line-length
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: runtime-*
+          merge-multiple: true
+          path: dist/runtime
+      - name: Assemble release subjects
+        run: bash scripts/ci/release_artifact.sh assemble
+
       - name: Attest the complete package set
         id: provenance
         # yamllint disable-line rule:line-length
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/artifacts/*.tar
+          subject-path: |
+            dist/artifacts/*.tar
+            dist/artifacts/*.tgz
+            dist/artifacts/index.json
+            dist/artifacts/LICENSE
+            dist/artifacts/NOTICE.md
+            dist/artifacts/bundles.yaml
+
+      - name: Verify all subjects before exposing the release
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: bash scripts/ci/distribution.sh stage
 
       - name: Verify and attach immutable assets
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
         run: bash scripts/ci/release_artifact.sh upload
+
+      - name: Hand verified release to native compatibility tests
+        # yamllint disable-line rule:line-length
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distribution
+          path: dist/artifacts/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  compatibility:
+    needs: artifacts
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+          - macos-15
+          - macos-15-intel
+          - windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Harden runner
+        # yamllint disable-line rule:line-length
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - name: Checkout release tag
+        # yamllint disable-line rule:line-length
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read canonical Bun version
+        id: bun-version
+        run: bash scripts/ci/npm/read_bun_version.sh
+      - name: Set up Bun
+        # yamllint disable-line rule:line-length
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ steps.bun-version.outputs.bun-version }}
+
+      - name: Set up Node.js
+        # Node 24 ships npm >= 11.5.1, required for OIDC trusted publishing.
+        # yamllint disable-line rule:line-length
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: Download the signed release
+        # yamllint disable-line rule:line-length
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: distribution
+          path: dist/artifacts
+      - name: Install compatibility test dependencies
+        working-directory: npm/ai-skills
+        run: bun install --ignore-scripts --frozen-lockfile
+      - name: Check direct, local npm and private registry global installs
+        run: bun npm/ai-skills/scripts/test-distribution.ts dist/artifacts
+
+  npm:
+    needs: [artifacts, compatibility]
+    if: github.event_name == 'release'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/publish-npm.yml
+    with:
+      release_tag: ${{ github.event.release.tag_name }}
+      dist_tag: ${{ github.event.release.prerelease && 'next' || 'latest' }}
+
+  marketplace:
+    needs: [artifacts, compatibility]
+    if: github.event_name == 'release'
+    uses: ./.github/workflows/publish-marketplace.yml
+    with:
+      release_tag: ${{ github.event.release.tag_name }}
+    secrets:
+      MARKETPLACE_TOKEN: ${{ secrets.MARKETPLACE_TOKEN }}

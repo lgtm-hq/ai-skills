@@ -879,45 +879,58 @@ gh attestation verify <package>.tar -R lgtm-hq/ai-skills
 ```
 
 The [install policy](docs/artifacts.md#offline-attestation) verifies the same
-provenance offline. The npm release job runs
-`bash scripts/ci/release_artifact.sh refresh-root` before building the launcher.
-Run that command and commit the updated public snapshot when rotating trust
-material. It uses GitHub CLI's TUF verification and fails on refresh errors.
-
-The launcher invokes the verifier with its own local runtime. For a standalone
-Python payload, compile the same verifier beside the bundled interpreter
-(`verify-artifact.exe` on Windows). From `npm/ai-skills` on the target platform,
-run `bun build --compile lib/verify-artifact.ts --outfile <bin>/verify-artifact`.
-A signed artifact fails closed if the helper is missing.
+provenance offline. The native jobs refresh the public trust root through GitHub
+CLI's verified TUF metadata and compile the existing offline Sigstore verifier
+beside the interpreter. Every platform ships unsigned but attested pending
+Developer ID and Authenticode signing. No installation downloads a runtime.
 
 ## Publishing `@lgtm-hq/ai-skills` (npm)
 
-The gateway package lives in `npm/ai-skills/` (version `0.0.0-dev` on `main`).
-Release tags use `vX.Y.Z`; the package version injects `X.Y.Z` to match.
-Publishing uses **npm trusted publishing (OIDC)** via
-`.github/workflows/publish-npm.yml` and the GitHub **`npm` environment**
-(maintainer approval), mirroring
-[py-lintro](https://github.com/lgtm-hq/py-lintro).
+The release workflow stages the launcher and five native packages, builds the
+locked artifacts once, and signs the whole generation with GitHub's keyless
+Sigstore SLSA attestation. It verifies all subjects before upload. The
+`compatibility` job tests those exact files on each native runner. Both
+reusable publishers depend on that job and the release assets. A manual
+artifact build stops before live publication.
 
-The publisher's egress policy stays `block`. During the first release after a
-toolchain or provenance change, inspect Harden Runner's denied endpoints and
-update the explicit allowlist only for verified publishing requirements. PR
-checks do not exercise the release OIDC/provenance exchange.
+For local staging, check out the matching release tag, install gateway build
+dependencies with `bun install --frozen-lockfile` in `npm/ai-skills`, and
+download the assets. The publisher reads the checked-out lock, verifies the
+release tag, checksums and signed subjects, then writes a new directory.
+Choose a fresh `--output` for retries.
 
-Before the first live publish:
+```sh
+tag=v1.4.0
+gh release download "$tag" --dir "dist/releases/$tag"
+uv run ai-skills-engine publish --transport file --from-release "$tag"
+```
 
-1. Configure a trusted publisher on npmjs for `@lgtm-hq/ai-skills` pointing at
-   this repository and workflow.
-2. Ensure the GitHub Environment named `npm` exists with required reviewers.
-3. Dry-run with `workflow_dispatch` using `release_tag: vX.Y.Z` and
-   `dry_run: true` until the tarball looks right; then allow a real release
-   publish.
+Use `npm` for the data package, `release-asset` for the release set or
+`git` for the generated marketplace. The `file` output also includes the
+npm fallback archive. All four keep the original tar, index and sidecar bytes.
+The publisher never bakes or fetches vendor sources.
 
-The publish job bakes vendor plugin slices, then syncs embedded
-`vendors.yaml`, baked indexes, `NOTICE.md`, and the fresh
-`plugins-baked/` tree into the package before `npm publish`. Bake output
-is not committed; published tarballs are the immutable record
-([ADR-0007](docs/adr/0007-publish-time-vendor-bake.md)).
+Configure the GitHub `npm` environment and npm trusted publishing for the
+launcher, `@lgtm-hq/ai-skills-artifacts` and every
+`@lgtm-hq/ai-skills-<platform>` package. Authorize the calling
+`release-artifact.yml` workflow for reusable publication and use
+`publish-npm.yml` for manual dispatch. Run a dry dispatch first with
+`release_tag` and `dry_run: true`. The existing live publication step retains
+`--provenance`. For a private registry set `NPM_REGISTRY` to its HTTPS URL
+and `NPM_REGISTRY_ENDPOINT` to its Harden Runner endpoint
+(e.g. `registry.example.org:443`). The registry must support the trusted
+publisher and provenance exchange. Otherwise mirror the published versions,
+including all optional packages, without changing their bytes.
+
+Set `MARKETPLACE_REPOSITORY` to a separate generated `owner/repo` and provision
+`MARKETPLACE_TOKEN` with contents write on that repository only. Its default
+branch should be `marketplace`. The transport comparison installs from the
+public git tag, GitHub release, offline files and a loopback npm mirror, then
+compares every receipt against the release digest. Both repositories must be
+readable over HTTPS without credentials. Publication pushes the branch and release
+tag atomically. It never writes to the source repository. Check generated
+Claude Code and Cursor manifests against the target clients before claiming
+host support. Copilot marketplace loading remains unverified.
 
 ## Skill content policy
 

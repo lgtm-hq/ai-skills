@@ -2,8 +2,17 @@
 name: Publish npm package
 
 'on':
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      release_tag:
+        required: true
+        type: string
+      dist_tag:
+        required: true
+        type: string
+      dry_run:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       release_tag:
@@ -24,7 +33,7 @@ name: Publish npm package
 permissions: {}
 
 concurrency:
-  group: publish-npm-${{ github.event.release.tag_name || inputs.release_tag }}
+  group: publish-npm-${{ inputs.release_tag }}
   cancel-in-progress: false
 
 jobs:
@@ -36,13 +45,10 @@ jobs:
       contents: read
       id-token: write
     env:
-      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
-      LIVE: >-
-        ${{ github.event_name == 'release' && '1'
-        || inputs.dry_run == false && '1' || '0' }}
-      NPM_DIST_TAG: >-
-        ${{ github.event.release.prerelease && 'next'
-        || inputs.dist_tag || 'latest' }}
+      TAG: ${{ inputs.release_tag }}
+      LIVE: ${{ !inputs.dry_run && '1' || '0' }}
+      NPM_DIST_TAG: ${{ inputs.dist_tag }}
+      NPM_REGISTRY: ${{ vars.NPM_REGISTRY || 'https://registry.npmjs.org' }}
 
     steps:
       - name: Harden runner
@@ -62,6 +68,7 @@ jobs:
             results-receiver.actions.githubusercontent.com:443
             *.blob.core.windows.net:443
             registry.npmjs.org:443
+            ${{ vars.NPM_REGISTRY_ENDPOINT }}
             pypi.org:443
             files.pythonhosted.org:443
             releases.astral.sh:443
@@ -77,7 +84,7 @@ jobs:
         # yamllint disable-line rule:line-length
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
 
       - name: Set up Node.js
@@ -86,7 +93,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
-          registry-url: https://registry.npmjs.org
+          registry-url: ${{ env.NPM_REGISTRY }}
 
       - name: Read canonical Bun version
         id: bun-version
@@ -110,9 +117,6 @@ jobs:
       - name: Install Python dependencies
         run: uv sync --locked
 
-      - name: Bake vendor plugins
-        run: bash scripts/ci/bake_vendor_plugins_gate.sh
-
       - name: Check committed inputs without rebuilding release artifacts
         run: uv run ai-skills-engine lock --check --inputs-only
 
@@ -121,26 +125,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/release_artifact.sh refresh-root
 
-      - name: Build and verify gateway package
-        run: bash scripts/ci/npm/check_ai_skills_package.sh
+      - name: Verify published release subjects and pack data only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/distribution.sh npm
 
-      - name: Synchronize package version and catalog
-        run: >-
-          uv run python scripts/ci/npm/sync_ai_skills_package.py
-          --version "$RELEASE_TAG"
-
-      - name: Verify package synchronization
-        run: >-
-          uv run python scripts/ci/npm/sync_ai_skills_package.py
-          --check --version "$RELEASE_TAG"
-
-      - name: Build release launcher
-        working-directory: npm/ai-skills
-        run: bun run build
-
-      - name: Verify release tarball
-        working-directory: npm/ai-skills
-        run: bun scripts/check-pack.ts
-
-      - name: Publish package
+      - name: Publish data, native packages and launcher in dependency order
         run: scripts/ci/npm/publish_ai_skills_package.sh

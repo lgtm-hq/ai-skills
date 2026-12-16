@@ -22,20 +22,29 @@ content stays first-party only.
 
 ## Install
 
-The gateway (`sk`) installs whole **skill bundles**. Each bundle is a
-plugin with a name and a list of skills. Run `sk` to choose from the
-available bundles or use `--bundle <id>` to select one by ID.
-`--skill <id>` is an alias for `--bundle <id>`. The `--vendor` flag
-installs every baked bundle from that vendor.
+For releases that include `catalog.tgz`, install a pinned launcher with its
+optional platform package. It selects the matching signed catalog from the
+same registry. You can run these commands from an empty directory.
 
-Native projectors are the default for Cursor, Claude Code, and GitHub
-Copilot when the doctor cache
-(`~/.ai-skills/doctor.json`) says native — install probes and writes that
-cache on a miss. Ambiguous Claude Code / Copilot probes ask once; `-y`
-fails closed without writing the cache (`--mode user-explode` still
-writes skill directories). Codex stays exploded. If you previously
-used the skills CLI or a per-skill gateway cart, wipe and reinstall, or
-switch to a host plugin marketplace command below.
+```bash
+bun add --global --ignore-scripts @lgtm-hq/ai-skills@0.33.0
+sk list
+sk install --global
+sk install -y --scope user -a cursor --bundle review
+sk update --global
+```
+
+Choose bundles and agents interactively or pass them explicitly.
+`--skill <id>` is an alias for `--bundle <id>`. The launcher
+writes user skills for Cursor, Claude Code, Codex and Copilot. Upgrade the
+pinned launcher before running `sk update --global` to move to a new release.
+For npm, private mirrors, git and standalone offline installation, see
+[installing a pinned distribution](docs/artifacts.md#installing-a-pinned-distribution).
+
+The bundled launcher cannot migrate older gateway receipts or manage project
+files and native host registrations. Keep the older gateway for those installs.
+The host commands below refer to the source repository. Loading the generated
+marketplace in each host still requires verification.
 
 Pin the gateway to a release. Native `marketplace add` tracks the default
 branch unless you append a git tag. The npm version matches the git tag
@@ -75,34 +84,11 @@ ln -s "$(pwd)/ai-skills" ~/.cursor/plugins/local/ai-skills
 **Native:** on Teams/Enterprise, import `lgtm-hq/ai-skills` from
 **Dashboard → Plugins**, then install a plugin from Customize.
 
-### Gateway (`sk`)
+### Legacy gateway commands
 
-```bash
-bun add -g @lgtm-hq/ai-skills@0.33.0
-sk install -y --scope user -a cursor --bundle review
-```
-
-`skill` is an alias for `sk`. For a pinned, install-free run:
-
-```bash
-bunx --package=@lgtm-hq/ai-skills@0.33.0 sk install -y --scope user \
-  -a cursor --bundle review
-```
-
-> [!NOTE]
-> The published package does not ship the first-party catalog. Until #386
-> ships installable artifacts, managed first-party installs such as the
-> examples above need an ai-skills checkout (run `sk` from the repository);
-> elsewhere they fail closed. Baked vendor plugins install anywhere. Add
-> `--unmanaged` to hand the install to the upstream skills CLI instead, which
-> writes no gateway lock.
-
-Run `sk --help` for the command list, `sk install --help` for install
-options and `sk --version` for the installed gateway version.
-Unattended managed installs need an explicit scope and agent.
-Use `--bundle <id>` with a first-party ID from the table below
-(`git-pr`, `review`, `standards`) or a baked vendor ID (`document-skills`,
-`hookify`). Use `--vendor <id>` for all bundles from a vendor.
+The rest of this section describes the earlier gateway. Releases without
+`catalog.tgz` require a checkout for managed first-party installs. Use
+`sk --version` and `sk install --help` to check your installed command set.
 
 For example, `sk install --bundle git-pr` includes the `commit` skill.
 To install just that skill, run `npx skills add lgtm-hq/ai-skills --skill commit`.
@@ -238,6 +224,13 @@ JSON as build output. Settled _why_ lives in
   `ai-skills-engine build` rebuilds offline from a source cache (see
   [docs/artifacts.md](./docs/artifacts.md#resolution-lock-and-source-cache)).
   It is build-plane state, separate from the machine-local install state below.
+- **Artifact receipts** live in `~/.config/ai-skills/selection.yaml` or the
+  equivalent under `XDG_CONFIG_HOME`. They record the source and release,
+  verification status, hosts and hashes. Use `sk rollback --global` to restore
+  the previous generation. Edited files block replacement.
+
+### Legacy gateway state
+
 - **Install receipts** (machine-local, never written into a repository):
   - Global: `~/.ai-skills/state/user/receipt.json`
   - Project: `~/.ai-skills/state/projects/<sha256 of the repo's real path>/receipt.json`
@@ -287,7 +280,7 @@ sk rollback --scope project --dry-run
 sk rollback --scope user
 ```
 
-First-party gateway installs resolve `lgtm-hq/ai-skills@v0.33.0`.
+The legacy gateway uses the tagged repository for first-party installs.
 
 ## Verify a release
 
