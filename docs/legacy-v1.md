@@ -4,13 +4,21 @@ Use this guide if you installed `@lgtm-hq/ai-skills@0.33.0`.
 That release ships the TypeScript gateway, baked vendor indexes and plugin
 metadata. It has no optional platform runtime or signed catalog package.
 The [Engine v2 launcher](artifacts.md#installing-a-pinned-distribution)
-on main has a different command set.
+has a different command set.
 
 ## Install from a matching checkout
 
-The [README quickstart](../README.md#install) clones the release into an
-empty directory. If you already have that checkout, skip the clone and run
-the remaining commands at its root. Without `skills/` and
+Start in an empty directory with Git, Bun and Node.js 20 or later.
+Put Bun's global bin directory on `PATH`. If you already have the matching
+checkout, skip the clone and run the remaining commands at its root.
+
+```sh
+git clone --depth 1 --branch v0.33.0 https://github.com/lgtm-hq/ai-skills.git .
+bun add --global --ignore-scripts @lgtm-hq/ai-skills@0.33.0
+sk install -y --global -a cursor --bundle review --projector explode
+```
+
+Expect `1 installed` on a fresh install. Without `skills/` and
 `.claude-plugin/marketplace.json`, managed installs report "No local artifact".
 
 Use `--global` for the user or `--project` for a repository. With `-y`, name

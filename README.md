@@ -16,19 +16,22 @@ opening a pull request. Pick a package from the catalog or read a skill first.
 
 ## Install
 
-To install the review skills for Cursor, start in an empty directory.
-You need Git, Bun with its global bin directory on `PATH`, and Node.js 20 or
-later. Keep the checkout and CLI pinned to the same release.
+Use matching launcher and Git pins (`@0.34.0` ↔ `v0.34.0`).
+If your registry lacks that version or its platform packages, use the
+[source quickstart](docs/quickstart.md#build-from-source).
+
+To install the review skills for Cursor, add Bun's global bin directory to
+`PATH`. Use a [supported Node.js version](npm/ai-skills/README.md#gateway-development)
+and keep optional dependencies enabled for the platform runtime.
 
 ```bash
-git clone --depth 1 --branch v0.33.0 https://github.com/lgtm-hq/ai-skills.git .
-bun add --global --ignore-scripts @lgtm-hq/ai-skills@0.33.0
-sk install -y --global -a cursor --bundle review --projector explode
+bun add --global --ignore-scripts @lgtm-hq/ai-skills@0.34.0
+sk install -y --scope user -a cursor --bundle review
+sk doctor -a cursor
 ```
 
-Expect `1 installed` on a fresh install. Run `sk list --global` to see `review`.
-The [v0.33.0 gateway](docs/legacy-v1.md) needs the checkout for first-party
-skills. It has no platform runtime packages or `catalog.tgz`.
+Look for `lgtm-hq/review` and `attestation=verified` in the receipt.
+For earlier installations, see the [gateway guide](docs/legacy-v1.md).
 
 ## Plugins
 
@@ -57,20 +60,15 @@ Skills listed under `ungrouped` in `bundles.yaml` are not marketplace plugins. S
 <!-- plugins:end -->
 <!-- prettier-ignore-end -->
 
-## Engine v2 on main
+## Engine v2
 
-The packaged launcher targets v0.34.0 and is **unreleased**. It runs the
-bundled Python engine with a matching signed catalog. Keep optional platform
-dependencies enabled. Use the [source quickstart](docs/quickstart.md) today.
+The launcher runs the bundled Python engine with a matching signed catalog.
+You can install from any directory. Run `sk list` to see the available
+packages and compare installed versions with the target version.
 
 Managed delivery copies skills into user directories in `user-explode` mode.
 It requires `--scope user` or `--global`. It refuses project scope and native
-registration. The following example needs the packaged launcher.
-
-```bash
-sk install -y --scope user -a cursor --bundle review
-sk doctor -a cursor
-```
+registration.
 
 `--skill <id>` is an alias for `--bundle <id>`. Both select a package.
 Use `--exclude` to omit a capability. The engine checks its dependencies and
@@ -105,7 +103,7 @@ require a fixed revision.
 
 | Host           | Add a marketplace                                         | Install a plugin                          | Pinned |
 | -------------- | --------------------------------------------------------- | ----------------------------------------- | ------ |
-| Claude Code    | `claude plugin marketplace add lgtm-hq/ai-skills@v0.33.0` | `claude plugin install git-pr@ai-skills`  | Yes    |
+| Claude Code    | `claude plugin marketplace add lgtm-hq/ai-skills@v0.34.0` | `claude plugin install git-pr@ai-skills`  | Yes    |
 | GitHub Copilot | `copilot plugin marketplace add lgtm-hq/ai-skills`        | `copilot plugin install git-pr@ai-skills` | No     |
 
 Cursor administrators can import the repository in Dashboard under Plugins.
@@ -118,8 +116,8 @@ Upgrade the pinned launcher before `sk update --global` to change the default
 release. Use `sk rollback --global` to restore the previous generation.
 The engine checks file hashes before replacing owned files.
 
-The v0.34.0 launcher adds `sk plan` to review executable capabilities and
-`sk trust list` to inspect approvals.
+Use `sk plan` to review executable capabilities and `sk trust list` to inspect
+approvals before updating.
 
 [Trust grants](docs/artifacts.md#approving-executable-capabilities) bind the
 origin, digest and execution details. Approval does not install hooks or

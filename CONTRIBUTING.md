@@ -791,10 +791,10 @@ Version bumps and **CHANGELOG.md** updates flow through **`lgtm-hq/lgtm-ci`**
 with **full SHA pins** on `uses:` (see `.github/workflows/release-version-pr.yml`
 and `release-auto-tag.yml`).
 
-Before merging the v0.34.0 release PR, replace the gateway quickstart with
-the packaged launcher instructions and remove the unreleased notice.
-The release workflow updates pins only. The README tests block a version
-bump that leaves the checkout tag or release guidance behind.
+Before merging a version PR, check the README quickstart against the staged
+launcher. The release workflow updates the package pin and Git tag together.
+The README tests check both against `pyproject.toml`. Keep historical gateway
+commands in the [legacy guide](docs/legacy-v1.md).
 
 Skill retirements and other deletions belong under **`### Removed`** in
 `CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/)), not

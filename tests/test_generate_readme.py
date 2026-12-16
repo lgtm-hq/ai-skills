@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import re
+import tomllib
 import warnings
 from pathlib import Path
 
@@ -140,7 +140,7 @@ ungrouped: []
 
 
 def test_repo_readme_install_paths_and_budget() -> None:
-    """The released gateway example must work before the packaged launcher ships."""
+    """Keep the launcher quickstart short and verify the installed receipt."""
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(
         encoding="utf-8",
     )
@@ -152,13 +152,16 @@ def test_repo_readme_install_paths_and_budget() -> None:
         warnings.warn("README exceeds the 150-line target", stacklevel=2)
     assert_that(start + 1).is_less_than_or_equal_to(40)
     assert_that(len(commands)).is_less_than_or_equal_to(3)
-    assert_that(commands[-1]).is_equal_to(
-        "sk install -y --global -a cursor --bundle review --projector explode",
+    assert_that(commands[1:]).is_equal_to(
+        [
+            "sk install -y --scope user -a cursor --bundle review",
+            "sk doctor -a cursor",
+        ],
     )
     assert_that(readme).contains(
         "docs/legacy-v1.md",
         "docs/quickstart.md",
-        "sk install -y --scope user -a cursor --bundle review",
+        "attestation=verified",
         "`--skill <id>` is an alias for `--bundle <id>`",
         "claude plugin marketplace add lgtm-hq/ai-skills@v",
         "copilot plugin marketplace add lgtm-hq/ai-skills",
@@ -167,37 +170,23 @@ def test_repo_readme_install_paths_and_budget() -> None:
     assert_that(readme).does_not_match(r"--all\b")
 
 
-def test_readme_gateway_pin_matches_checkout_and_release_status() -> None:
-    """Block a pin-only release bump while the README still teaches the gateway."""
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(
-        encoding="utf-8",
-    )
+def test_readme_launcher_pin_matches_prose_and_project_version() -> None:
+    """Keep the install command, release guidance and marketplace tag in sync."""
+    root = Path(__file__).resolve().parents[1]
+    with (root / "pyproject.toml").open("rb") as project:
+        version = tomllib.load(project)["project"]["version"]
+    readme = (root / "README.md").read_text(encoding="utf-8")
     install = readme.split("## Install\n", 1)[1].split("\n## ", 1)[0]
-    pin = re.search(
-        r"^bun add --global --ignore-scripts @lgtm-hq/ai-skills@(\d+\.\d+\.\d+)$",
-        install,
-        re.MULTILINE,
+    intro, commands = install.split("```bash\n", 1)
+    assert_that(intro).contains(f"`@{version}` ↔ `v{version}`")
+    assert_that(commands.splitlines()[0]).is_equal_to(
+        f"bun add --global --ignore-scripts @lgtm-hq/ai-skills@{version}",
     )
-    if not pin:
-        pytest.fail("Expected a pinned gateway install in the README quickstart")
-    version = pin.group(1)
-    assert_that(install).described_as(
-        "Update the checkout and gateway guidance with the release pin",
-    ).contains(
-        f"git clone --depth 1 --branch v{version} "
-        "https://github.com/lgtm-hq/ai-skills.git .",
-        f"[v{version} gateway](docs/legacy-v1.md)",
+    assert_that(readme).contains(
+        f"claude plugin marketplace add lgtm-hq/ai-skills@v{version}`",
     )
-    launcher = re.search(
-        r"The packaged launcher targets v(\d+\.\d+\.\d+) and is \*\*unreleased\*\*",
-        readme,
-    )
-    if not launcher:
-        pytest.fail("Review the gateway quickstart when releasing the launcher")
-    target = launcher.group(1)
-    if tuple(map(int, version.split("."))) >= tuple(map(int, target.split("."))):
-        pytest.fail("Replace the gateway quickstart and remove the unreleased notice")
-    assert_that(readme).contains(f"The v{target} launcher adds `sk plan`")
+    assert_that(install).does_not_contain("git clone", "--projector")
+    assert_that(readme.lower()).does_not_contain("unreleased")
 
 
 def test_parity_drift_and_missing_evidence(tmp_path: Path) -> None:

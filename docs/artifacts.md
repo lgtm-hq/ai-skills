@@ -216,9 +216,9 @@ losses are inputs for downstream verification/filtering tests in #578.
 
 ## Consuming artifacts
 
-These instructions cover Engine v2 on main. The
-[v0.33.0 gateway](legacy-v1.md) uses different flags. To try the engine now,
-follow the [source quickstart](quickstart.md).
+These instructions cover Engine v2. The
+[v0.33.0 gateway](legacy-v1.md) uses different flags. For a walkthrough,
+follow the [user quickstart](quickstart.md).
 
 `ai-skills-engine install` and `update` (`src/ai_skills_engine/install/`) consume
 an artifact directory (`--artifacts DIR` or `$AI_SKILLS_ARTIFACTS`). They read
@@ -270,9 +270,9 @@ catalog fails with its name, and so does a recorded package missing from it.
 
 ### Installing a pinned distribution
 
-The packaged launcher targets v0.34.0. Wait for a release with `catalog.tgz`,
-the launcher and a runtime for your platform. The following commands assume
-that distribution. Version `1.4.0` below illustrates the pin format only.
+Use a [pinned launcher](../README.md#install) with its matching catalog and
+platform runtime. For offline installation, obtain the release assets,
+including `catalog.tgz`. Version `1.4.0` below illustrates the pin format only.
 
 Install `@lgtm-hq/ai-skills` globally at the exact published version with
 Bun or npm and `--ignore-scripts`. Keep optional dependencies enabled.

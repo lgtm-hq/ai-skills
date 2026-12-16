@@ -1,41 +1,73 @@
-# Install user skills from a source checkout
+# Install and manage user skills
 
-Use this route to try Engine v2 before a packaged release. You need Git, uv,
-a checkout of main and network access to fill the source cache. Review the
-checkout before installing its instructions. Local builds lack release attestations.
+Engine v2 runs from the packaged `sk` launcher or a local build. Use one
+source for the walkthrough. Both routes install the review package for Cursor
+without the Greptile skill.
 
-## Build and preview
+## Use the packaged launcher
 
-Run these commands at the repository root. The build checks the committed
-resolution lock and writes a local catalog to `dist/artifacts`.
+Install the pinned launcher with the first command in the
+[README quickstart](../README.md#install). It includes a matching catalog
+and a platform-specific Python runtime. If the registry lacks that version,
+[build from source](#build-from-source).
 
 ```sh
+sk list
+sk plan
+sk install --scope user -a cursor --bundle review --exclude capability:lgtm-hq/review:skill/greptile -y --dry-run
+```
+
+Check the preview before installing the selected skills.
+
+```sh
+sk install --scope user -a cursor --bundle review --exclude capability:lgtm-hq/review:skill/greptile -y
+sk doctor -a cursor
+```
+
+Expect an artifact receipt for `lgtm-hq/review` with `attestation=verified`.
+Continue with [checking the selection](#check-the-selection).
+
+## Build from source
+
+You need Git, uv and network access to fill the source cache. Clone the
+repository or start at the root of an existing checkout and skip the first
+two commands. Review the checkout before installing its instructions.
+
+```sh
+git clone --depth 1 https://github.com/lgtm-hq/ai-skills.git
+cd ai-skills
 uv run ai-skills-engine lock --fetch
 uv run ai-skills-engine build
 uv run ai-skills-engine list --from file:dist/artifacts
 uv run ai-skills-engine plan --artifacts dist/artifacts
 ```
 
-Look for `lgtm-hq/review` in the list. The plan reads catalog metadata and
-shows policy decisions. It cannot grant permission or start a server.
+Look for `lgtm-hq/review` in the list. The build checks the committed lock.
+The plan reads catalog metadata and shows policy decisions. It cannot grant
+permission or start a server.
 
-## Install for one host
-
-This example installs the review package for Cursor without the Greptile skill.
-Run it with `--dry-run` first to inspect the selection. Omit that flag to write
-to `~/.cursor/skills`.
+Preview the selection before writing to `~/.cursor/skills`.
 
 ```sh
 uv run ai-skills-engine install --from file:dist/artifacts --scope user -a cursor \
   --bundle review --exclude capability:lgtm-hq/review:skill/greptile -y --dry-run
+```
+
+If the preview matches your selection, install the skills and check the receipt.
+
+```sh
 uv run ai-skills-engine install --from file:dist/artifacts --scope user -a cursor \
   --bundle review --exclude capability:lgtm-hq/review:skill/greptile -y
 uv run ai-skills-engine doctor -a cursor
 ```
 
-Expect a receipt for `lgtm-hq/review` with its digest. An unsigned local build
-reports `attestation=none`. Reload Cursor and check that you can invoke `lint`.
-If policy requires signatures, use an approved signed source.
+A local build reports `attestation=none`. If policy requires signatures,
+use an approved signed source.
+
+## Check the selection
+
+Reload Cursor and check that you can invoke `lint`. The review package
+should have no `greptile` directory under `~/.cursor/skills`.
 
 The engine saves exclusions and receipts in `~/.config/ai-skills/selection.yaml`
 or under `XDG_CONFIG_HOME`. Updates replay exclusions. If a kept capability
@@ -44,19 +76,23 @@ before retrying.
 
 ## Update, remove or recover
 
-Rebuild after changing revisions. Update reuses the recorded absolute source
-path. Preview removal before deleting files.
+For a packaged installation, upgrade the pinned launcher to change releases.
+For a source installation, rebuild after changing revisions. Update reuses
+the recorded absolute source path. Replace `sk` below with
+`uv run ai-skills-engine` at the checkout root for a source installation.
+
+Preview removal before deleting files.
 
 ```sh
-uv run ai-skills-engine update --global --bundle review
-uv run ai-skills-engine remove --global -a cursor --bundle review --dry-run
+sk update --global --bundle review
+sk remove --global -a cursor --bundle review --dry-run
 ```
 
 To remove the package and then undo the removal, run these commands in order.
 
 ```sh
-uv run ai-skills-engine remove --global -a cursor --bundle review
-uv run ai-skills-engine rollback --global
+sk remove --global -a cursor --bundle review
+sk rollback --global
 ```
 
 Rollback covers the previous generation of the profile, including other hosts
