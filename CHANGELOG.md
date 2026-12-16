@@ -21,6 +21,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.34.0] - 2026-12-16
+
+### Added
+
+- **trust**: bind executable grants to origin, digest and execution surface (#708)
+  (4563e81)
+- **adapters**: project instruction, specialist and workflow roles (#704) (10feb5d)
+- **release**: attest capability artifacts and verify provenance offline (#705)
+  (26dd272)
+- **policy**: enforce organization restrictions before install planning (#703) (90200d2)
+- **install**: add delivery modes and explicit scope with role-agnostic file modes
+  (#699) (7286bf3)
+- **cli**: add help and version flags and clarify bundle installs (#698) (1e53d2e)
+
+### Changed
+
+- **distribution**: deliver pinned artifacts through a bundled Python engine (#706)
+  (4aa7c4d)
+- **backlog**: honor repository release cadence and active owner holds (#696) (05cd679)
+- **skills**: apply reviewed review, lint and Python rules (#695) (6706efd)
+- **gateway**: replace the vendored Renovate harness with a query test (#689) (3add874)
+- **deps**: catch up on all Renovate updates (#687) (e3f18e0)
+- **deps**: catch up on all Renovate updates (#685) (7aef5a1)
+- **deps**: catch up on all Renovate updates (#682) (0010606)
+
+### Fixed
+
+- **gateway**: honor or refuse native scope per host evidence (#707) (daaf109)
+- **ci**: isolate workflow runs and cancel superseded PR checks (#702) (ab8bc65)
+- **engine**: resolve vendor file symlinks consistently in lock and repin (#701)
+  (7d2b967)
+
 ## [0.33.0] - 2026-12-09
 
 ### Changed
@@ -1241,7 +1273,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI with py-lintro image, `scripts/validate.sh`, and pytest coverage ([#3])
 - Pin `lgtm-hq/lgtm-ci` reusable release workflows to commits present on GitHub ([#7])
 
-[Unreleased]: https://github.com/lgtm-hq/ai-skills/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/ai-skills/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.30.9...v0.31.0
