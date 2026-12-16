@@ -128,7 +128,7 @@ describe("bundle selection", () => {
   test.each(["--bundle", "--skill"])("%s rejects a skill with actionable alternatives", (flag) => {
     const result = spawnSync(
       process.execPath,
-      [join(PACKAGE_ROOT, "dist/bin/skill.js"), "install", flag, "commit"],
+      [join(PACKAGE_ROOT, "test/fixtures/run-cli.ts"), "install", flag, "commit"],
       {
         encoding: "utf8",
         env: { ...process.env, AI_SKILLS_RUNTIME_ROOT: "" },

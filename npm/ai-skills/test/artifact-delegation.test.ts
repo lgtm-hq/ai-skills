@@ -76,6 +76,7 @@ async function stageEngine(): Promise<Engine> {
       AI_SKILLS_RUNTIME_ROOT: join(root, "payloads"),
       AI_SKILLS_NO_UPDATE_CHECK: "1",
       PYTHONDONTWRITEBYTECODE: "1",
+      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
       PYTHONPATH: [join(CHECKOUT_ROOT, "src"), purelib].join(delimiter),
     },
   };
@@ -181,7 +182,7 @@ describe("artifact install delegation", () => {
   }, 30000);
 
   test("without a bundled engine the parsed CLI refuses instead of filtering", () => {
-    // No payload override and no packaged data/runtime: the legacy CLI runs.
+    // A missing payload can never invoke an unmanaged gateway.
     const env = Object.fromEntries(
       Object.entries(engine.env).filter(([key]) => key !== "AI_SKILLS_RUNTIME_ROOT"),
     );
@@ -190,7 +191,7 @@ describe("artifact install delegation", () => {
       env,
     );
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("evaluated by the bundled ai-skills engine");
+    expect(result.stderr).toContain("Missing packaged runtime");
     expect(result.stdout).toBe("");
   });
 

@@ -17,9 +17,11 @@
     "sk": "dist/bin/skill.js"
   },
   "files": [
-    "dist",
-    "data",
-    "NOTICE.md"
+    "dist/bin/skill.js",
+    "dist/lib/runtime.js",
+    "dist/lib/paths.js",
+    "NOTICE.md",
+    "LICENSE"
   ],
   "engines": {
     "bun": ">=1.0.0",
@@ -31,17 +33,15 @@
     "build:launcher": "bun run build"
   },
   "type": "module",
-  "dependencies": {
+  "devDependencies": {
+    "bun-types": "1.4.5",
+    "jsonata": "2.3.3",
+    "typescript": "7.0.2",
     "@clack/prompts": "1.9.0",
     "@sigstore/bundle": "5.0.1",
     "@sigstore/protobuf-specs": "0.5.2",
     "@sigstore/verify": "4.1.5",
     "ajv": "8.20.0",
     "yaml": "2.9.1"
-  },
-  "devDependencies": {
-    "bun-types": "1.4.5",
-    "jsonata": "2.3.3",
-    "typescript": "7.0.2"
   }
 }
