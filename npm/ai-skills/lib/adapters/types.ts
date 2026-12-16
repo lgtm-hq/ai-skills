@@ -134,6 +134,8 @@ export interface HostExecOp {
    * command does not depend on its working directory.
    */
   cwd?: string;
+  /** `dev:ino` of `cwd` when it was validated; checked again before each spawn. */
+  cwdIdentity?: string;
   /** Treat "already present" output as success that needs no compensation. */
   tolerateAlreadyPresent?: boolean;
   /** Treat "already absent" output as success (unregistering steps). */

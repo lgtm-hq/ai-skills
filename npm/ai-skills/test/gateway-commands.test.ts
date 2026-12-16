@@ -1185,7 +1185,7 @@ describe("gateway maintenance commands", () => {
       const { marketplace: name, root: envelope } = envelopeTarget(
         "claude-code",
         "project",
-        { home: project.home },
+        { home: project.home, realHome: await realpath(project.home) },
         real,
       );
       expect(execCalls).toEqual([

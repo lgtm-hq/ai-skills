@@ -116,10 +116,29 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
       const hostScope = input.scope;
       const projectRoot =
         hostScope === "project" ? await input.fs.realpath(input.env.cwd) : undefined;
-      const { marketplace, root } = envelopeTarget(input.host, hostScope, input.env, projectRoot);
+      // Names hash the canonical directory: resolve the home once (read-only).
+      const realHome = await input.fs.realpath(input.env.home).catch(() => input.env.home);
+      const { marketplace, root } = envelopeTarget(
+        input.host,
+        hostScope,
+        { ...input.env, realHome },
+        projectRoot,
+      );
       const plugin = `${input.kept.pluginId}@${marketplace}`;
       const scope = cliScopeArgs(input.host, hostScope);
-      const cwd = projectRoot === undefined ? {} : { cwd: projectRoot };
+      // The root's identity is pinned at plan time and checked again before
+      // every project command, so a directory swapped in later is refused.
+      const rootInfo =
+        projectRoot === undefined ? null : await input.fs.lstat(projectRoot).catch(() => null);
+      const cwd =
+        projectRoot === undefined
+          ? {}
+          : {
+              cwd: projectRoot,
+              ...(rootInfo?.dev === undefined || rootInfo.ino === undefined
+                ? {}
+                : { cwdIdentity: `${rootInfo.dev}:${rootInfo.ino}` }),
+            };
       // Role entries and skill restrictions are judged before any op exists,
       // against the scope the host registration really reaches.
       const effective = { effectiveScope: hostScope };

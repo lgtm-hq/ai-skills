@@ -3,6 +3,7 @@ import { access, lstat, readdir, readFile, readlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { isTrulyAbsent } from "./absent.ts";
 import { hostSkillPaths, nativeScopeSupport } from "./adapters/hosts.ts";
 import type { Mode, Scope } from "./adapters/types.ts";
 import { isMode, isScope, modeFromProjector, scopeFromState } from "./modes/plan.ts";
@@ -71,7 +72,12 @@ export async function readLockfile(
     return lock;
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      return createLockfile(scope);
+      // Only a lockfile that is really missing is empty: a dangling link
+      // (at the lockfile or above it) fails closed.
+      if (await isTrulyAbsent(path)) {
+        return createLockfile(scope);
+      }
+      throw new Error(`Unreadable gateway lockfile ${path}: a link on its path is dangling`);
     }
     throw error;
   }

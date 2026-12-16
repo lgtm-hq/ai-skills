@@ -16,7 +16,7 @@ import {
   recordedHostScope,
   recordedMarketplace,
 } from "../hosts.ts";
-import type { Scope, StateScope } from "../types.ts";
+import type { CliRegistration, Scope, StateScope } from "../types.ts";
 
 /** Reads every committed project-scope receipt (injectable for tests). */
 export type ProjectReceiptReader = typeof readProjectReceipts;
@@ -132,22 +132,41 @@ export function nativeRecordRefusal(
   if (route?.kind !== "cli" || !install.root.startsWith("cli:")) {
     return null;
   }
-  const flag = scope === "project" ? "--project" : "--global";
-  const steps =
-    `Run \`sk remove ${pluginId} ${flag} -a ${agent}\`, then install it again with ` + `${flag}.`;
+  const steps = migrationSteps(pluginId, entry, scope);
   if (scope === "project" && recordedHostScope(install) !== "project") {
     return (
       `${pluginId} on ${agent} is recorded for this project, but an earlier gateway ` +
       `registered it user-wide; reinstalling it here would keep changing every project. ${steps}`
     );
   }
-  if (install.marketplace === undefined && route.userMarketplace === undefined) {
+  // Omitted or explicit, the shared name is the old, unverifiable source.
+  if (
+    route.userMarketplace === undefined &&
+    recordedMarketplace(install) === recordedMarketplace({})
+  ) {
     return (
       `${pluginId} on ${agent} was installed from the shared "${recordedMarketplace(install)}" ` +
       `marketplace by an earlier gateway, which may track an unpinned remote source. ${steps}`
     );
   }
   return null;
+}
+
+/**
+ * Commands that move a plugin off a record the gateway can no longer
+ * deliver. `remove` takes the whole bundle off every host it is installed on
+ * at this scope (it has no per-host removal), so the steps name every
+ * affected host and reinstall all of them.
+ */
+export function migrationSteps(pluginId: string, entry: PluginLockEntry, scope: Scope): string {
+  const hosts = Object.keys(entry.agents).sort();
+  const agents = hosts.map((host) => `-a ${host}`).join(" ");
+  const others =
+    hosts.length > 1 ? ` (this removes it from every host here: ${hosts.join(", ")})` : "";
+  return (
+    `Run \`sk remove --bundle ${pluginId} --scope ${scope} ${agents} -y\`${others}, then ` +
+    `restore it with \`sk install --bundle ${pluginId} --scope ${scope} ${agents} -y\`.`
+  );
 }
 
 /**
@@ -186,6 +205,23 @@ export function registeredHostScope(agent: string, install: { hostScope?: Scope 
     nativeScopeSupport(agent, "project")?.supported === true
     ? "project"
     : "user";
+}
+
+/**
+ * The registration fields a CLI-native record stores for a plan's
+ * registration: remove and rollback act on exactly what was registered, and
+ * the digest pins the rendered content.
+ */
+export function cliRecordFields(
+  registration: CliRegistration | undefined,
+): Pick<AgentInstall, "digest" | "hostScope" | "marketplace"> {
+  return registration
+    ? {
+        digest: registration.digest,
+        hostScope: registration.hostScope,
+        marketplace: registration.marketplace,
+      }
+    : {};
 }
 
 /** The registration a CLI-native record names. */

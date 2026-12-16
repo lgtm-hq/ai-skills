@@ -152,7 +152,7 @@ export async function worldHostPlugin(world: World): Promise<string> {
   const { marketplace } = envelopeTarget(
     "claude-code",
     "project",
-    { home: world.home },
+    { home: world.home, realHome: await realpath(world.home) },
     await realpath(world.cwd),
   );
   return `claude:${WORLD_PLUGIN}@${marketplace}`;

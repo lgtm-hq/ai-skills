@@ -30,7 +30,8 @@ import {
   registeredHostScope,
 } from "./adapters/shared/cli-registrations.ts";
 import { removeCursorPlugin } from "./adapters/cursor/drop.ts";
-import { spawnExec, uninstallCliPlugin } from "./adapters/shared/native-cli.ts";
+import { pinnedExecRoot, spawnExec, uninstallCliPlugin } from "./adapters/shared/native-cli.ts";
+import type { ExecRoot } from "./adapters/shared/native-cli.ts";
 import { removeExplodedFiles } from "./adapters/shared/skill-explode.ts";
 import { resolveScope } from "./options.ts";
 
@@ -821,6 +822,8 @@ export async function removeLockedAgentProjection(
   agent: string,
   dependencies: Parameters<typeof runDoctor>[1] & {
     force?: boolean;
+    /** The project root the caller's state session validated and pinned. */
+    projectRoot?: ExecRoot;
     scope?: "global" | "project";
   } = {},
 ): Promise<void> {
@@ -875,13 +878,18 @@ export async function removeLockedAgentProjection(
     warn(`skipping ${agent} CLI uninstall; another scope still owns ${pluginId}`);
     return;
   }
-  const cwd =
-    hostScope === "project"
-      ? await realpath(resolve(dependencies.lockEnvironment?.cwd ?? process.cwd()))
-      : undefined;
+  // The caller's validated, pinned project root; a direct caller without one
+  // validates the project directory once here.
+  const root =
+    hostScope !== "project"
+      ? undefined
+      : (dependencies.projectRoot ??
+        (await pinnedExecRoot(
+          await realpath(resolve(dependencies.lockEnvironment?.cwd ?? process.cwd())),
+        )));
   await uninstallCliPlugin({
     agent,
-    cwd,
+    ...(root ? { cwd: root.cwd, ...(root.identity ? { cwdIdentity: root.identity } : {}) } : {}),
     exec: dependencies.exec,
     hostScope,
     marketplace,

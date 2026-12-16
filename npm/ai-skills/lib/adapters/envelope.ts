@@ -46,37 +46,36 @@ export interface EnvelopeTarget {
  * User scope keeps `~/.ai-skills/native/<host>`. Each project gets its own
  * directory, keyed by its real root, so a project render never rewrites the
  * user's filtered source and a user rollback never deletes a source a
- * project still registers. Every name is derived from its directory, except
- * the user marketplace a host's earlier installs already registered: an
- * "already exists" answer for a derived name can only be that directory.
+ * project still registers. Every name is derived from the canonical absolute
+ * directory (`realHome`, the home's real path, plus the envelope's place in
+ * it), except the user marketplace a host's earlier installs already
+ * registered: an "already exists" answer for a derived name can only be that
+ * very directory, never another home's or project's.
  */
 export function envelopeTarget(
   host: string,
   scope: Scope,
-  env: { home: string },
+  env: { home: string; realHome?: string },
   projectRoot?: string,
 ): EnvelopeTarget {
+  const canonical = (root: string) => join(env.realHome ?? env.home, relative(env.home, root));
   if (scope === "user") {
     const root = envelopeRoot(host, env);
     const route = nativeRoute(host);
     const fixed = route?.kind === "cli" ? route.userMarketplace : undefined;
-    return { marketplace: fixed ?? derivedMarketplace(env.home, root), root };
+    return { marketplace: fixed ?? derivedMarketplace(canonical(root)), root };
   }
   if (projectRoot === undefined) {
     throw new Error(`${host}: a project envelope needs the project's real root`);
   }
   const key = sha256(projectRoot);
   const root = join(env.home, ".ai-skills", "native", "projects", key, host);
-  return { marketplace: derivedMarketplace(env.home, root), root };
+  return { marketplace: derivedMarketplace(canonical(root)), root };
 }
 
-/**
- * Name bound to an envelope directory (relative to the home, so the same
- * directory keeps its name across machines).
- */
-function derivedMarketplace(home: string, root: string): string {
-  const path = relative(home, root).split(sep).join("/");
-  return `${ENVELOPE_MARKETPLACE}-${sha256(path).slice(0, 12)}`;
+/** Name bound to one canonical absolute envelope directory. */
+function derivedMarketplace(canonicalRoot: string): string {
+  return `${ENVELOPE_MARKETPLACE}-${sha256(canonicalRoot.split(sep).join("/")).slice(0, 12)}`;
 }
 
 /**

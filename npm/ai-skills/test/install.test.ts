@@ -29,7 +29,8 @@ const claudeCode = vendorCatalog.vendors.find((vendor) => vendor.id === "anthrop
 
 /** The Claude Code project envelope of a temp project whose home is itself. */
 async function projectEnvelope(cwd: string) {
-  return envelopeTarget("claude-code", "project", { home: cwd }, await realpath(cwd));
+  const real = await realpath(cwd);
+  return envelopeTarget("claude-code", "project", { home: cwd, realHome: real }, real);
 }
 
 const unattendedOptions = {

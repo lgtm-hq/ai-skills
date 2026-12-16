@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -530,7 +530,10 @@ describe("native CLI projector", () => {
     const { home } = await installThroughPort("copilot", okExec(calls));
     try {
       // Copilot's marketplace name is derived from its directory (#584).
-      const { marketplace } = envelopeTarget("copilot", "user", { home });
+      const { marketplace } = envelopeTarget("copilot", "user", {
+        home,
+        realHome: await realpath(home),
+      });
       expect(calls).toEqual([
         ["copilot", "plugin", "marketplace", "add", join(home, ".ai-skills/native/copilot")],
         ["copilot", "plugin", "install", `review@${marketplace}`],
@@ -551,7 +554,10 @@ describe("native CLI projector", () => {
     });
     try {
       // Copilot's marketplace name is derived from its directory (#584).
-      const { marketplace } = envelopeTarget("copilot", "user", { home });
+      const { marketplace } = envelopeTarget("copilot", "user", {
+        home,
+        realHome: await realpath(home),
+      });
       expect(calls).toEqual([
         ["copilot", "plugin", "marketplace", "add", join(home, ".ai-skills/native/copilot")],
         ["copilot", "plugin", "install", `review@${marketplace}`],

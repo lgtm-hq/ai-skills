@@ -55,7 +55,9 @@ import {
   nativeRoute,
   nativeScopeRejection,
 } from "./adapters/hosts.ts";
-import { assertDeliverableRecords } from "./adapters/shared/cli-registrations.ts";
+import { assertDeliverableRecords, cliRecordFields } from "./adapters/shared/cli-registrations.ts";
+import { pinnedExecRoot } from "./adapters/shared/native-cli.ts";
+import type { ExecRoot } from "./adapters/shared/native-cli.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
 import { nodeReadOnlyFs } from "./adapters/fs.ts";
@@ -883,23 +885,7 @@ export async function install(
   requireTransport(policy, options.unmanaged ? "git" : "file");
   const markerFor = (agent: string) => detectPolicyMarkers(agent, extras.policyInputs?.env);
   const deliveryScope = scopeFromState(resolveScope(options));
-  // Read-only pass (#584): every selected host and every locked record it
-  // would deliver again is judged before any host probe, doctor cache,
-  // state lock, recovery or write. The same checks run again under the lock.
-  if (options.projector === PROJECTOR_NATIVE) {
-    for (const agent of options.agents) {
-      assertNativeScope(agent, deliveryScope);
-    }
-  }
-  if (!options.unmanaged && options.projector !== PROJECTOR_EXPLODE) {
-    const recorded = await readInstallState(resolveScope(options), lockEnvironment);
-    assertDeliverableRecords(
-      recorded.plugins,
-      [options.bundle ?? options.vendor ?? options.skills[0] ?? "plugin"],
-      options.agents,
-      deliveryScope,
-    );
-  }
+  await preflightInstall([options], lockEnvironment);
   for (const agent of options.agents) {
     const requested = options.projector
       ? modeFromProjector(options.projector, deliveryScope)
@@ -1059,6 +1045,9 @@ export async function install(
     receipt: Receipt | null,
   ): Promise<{ alreadyPresent: number; installed: number; repaired: number }> => {
     const pluginId = resolvePluginId(scopedOptions, vendor);
+    // The project root this session validated, pinned once for host commands.
+    const pinnedRoot =
+      session && scope === "project" ? await pinnedExecRoot(session.root) : undefined;
     const existing = lock.plugins[pluginId];
     // The repository policy is read first: an install is only current when
     // its output already has the form the policy asks for.
@@ -1304,6 +1293,8 @@ export async function install(
       extras,
       lockEnvironment: environment,
       pluginId,
+      // The project root this session validated, never resolved again.
+      ...(pinnedRoot ? { projectRoot: pinnedRoot } : {}),
       projectorOverride: scopedOptions.projector,
       scope,
       vendor: Boolean(vendor),
@@ -1347,6 +1338,54 @@ export async function install(
     }
   }
   return counts;
+}
+
+/**
+ * Read-only pass (#584): every selected host of every batch, and every
+ * locked record a batch would deliver again, is judged before any host
+ * probe, doctor cache, state lock, recovery or write. A multi-bundle
+ * install runs it for all batches before the first one executes; each
+ * install runs it again for its own batch, and once more under its lock.
+ *
+ * @throws {Error} With the first refusal and its migration steps.
+ */
+export async function preflightInstall(
+  batches: ReadonlyArray<{
+    agents: string[];
+    bundle: string | null;
+    global: boolean;
+    mode?: Mode | null;
+    project: boolean;
+    projector?: "native" | "explode" | null;
+    skills: string[];
+    unmanaged?: boolean;
+    vendor: string | null;
+  }>,
+  lockEnvironment: LockEnvironment | null = {},
+): Promise<void> {
+  const states = new Map<string, Promise<import("./lockfile.ts").GatewayLock>>();
+  for (const batch of batches) {
+    const projector = batch.mode ? projectorFor(batch.mode) : batch.projector;
+    const scope = resolveScope(batch);
+    const deliveryScope = scopeFromState(scope);
+    if (projector === PROJECTOR_NATIVE) {
+      for (const agent of batch.agents) {
+        assertNativeScope(agent, deliveryScope);
+      }
+    }
+    if (batch.unmanaged || projector === PROJECTOR_EXPLODE) {
+      continue;
+    }
+    if (!states.has(scope)) {
+      states.set(scope, readInstallState(scope, lockEnvironment ?? {}));
+    }
+    assertDeliverableRecords(
+      (await states.get(scope)!).plugins,
+      [batch.bundle ?? batch.vendor ?? batch.skills[0] ?? "plugin"],
+      batch.agents,
+      deliveryScope,
+    );
+  }
 }
 
 /**
@@ -1533,13 +1572,7 @@ function createLockEntries(
         files: Object.fromEntries(options.skills.map((name) => [`${name}/SKILL.md`, ""])),
         projector,
         root: `cli:${agent}`,
-        ...(registration
-          ? {
-              digest: registration.digest,
-              hostScope: registration.hostScope,
-              marketplace: registration.marketplace,
-            }
-          : {}),
+        ...cliRecordFields(registration),
       };
       continue;
     }
@@ -1724,6 +1757,7 @@ async function removeSupersededProjections(args: {
   extras: NonNullable<Parameters<typeof install>[4]>;
   lockEnvironment: LockEnvironment;
   pluginId: string;
+  projectRoot?: ExecRoot;
   projectorOverride: "native" | "explode" | null | undefined;
   scope: "global" | "project";
   vendor: boolean;
@@ -1757,6 +1791,7 @@ async function removeSupersededProjections(args: {
           force: true,
           hash: args.lockEnvironment!.hash,
           lockEnvironment: args.lockEnvironment,
+          ...(args.projectRoot ? { projectRoot: args.projectRoot } : {}),
           remove: args.extras.remove,
           scope: args.scope,
           warn,
@@ -1895,6 +1930,17 @@ export async function installInteractively(
 ): Promise<void> {
   const completed = await completeInteractively(options, ui, dependencies);
   const installFn = dependencies.install ?? install;
+  if (!dependencies.install) {
+    // Every batch is judged before the first one runs (#584).
+    await preflightInstall(
+      completed.installBatches.map((batch) => ({
+        ...completed,
+        bundle: batch.pluginId,
+        skills: batch.skills,
+        vendor: batch.vendor,
+      })),
+    );
+  }
   const finished = [];
   const totals = { alreadyPresent: 0, installed: 0, repaired: 0 };
   for (const batch of completed.installBatches) {

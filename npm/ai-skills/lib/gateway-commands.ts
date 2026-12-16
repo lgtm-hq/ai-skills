@@ -1,4 +1,4 @@
-import { lstat, readdir, readlink, realpath, rmdir, unlink } from "node:fs/promises";
+import { lstat, readdir, readlink, rmdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
@@ -43,10 +43,12 @@ import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/d
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
 import {
   assertDeliverableRecords,
+  cliRecordFields,
   otherScopeHoldsCliRegistration,
   registeredHostScope,
 } from "./adapters/shared/cli-registrations.ts";
-import { cliUninstallOp } from "./adapters/shared/native-cli.ts";
+import { cliUninstallOp, pinnedExecRoot } from "./adapters/shared/native-cli.ts";
+import type { ExecRoot } from "./adapters/shared/native-cli.ts";
 import {
   defaultStoreRoot,
   destSkillIsSymlink,
@@ -58,7 +60,7 @@ import {
   unlinkDestSkillSymlink,
 } from "./adapters/shared/skill-explode.ts";
 import { nodeReadOnlyFs } from "./adapters/fs.ts";
-import type { AdapterPlan, RepoContext } from "./adapters/types.ts";
+import type { AdapterPlan, CliRegistration, RepoContext } from "./adapters/types.ts";
 import {
   adapterFingerprints,
   composeInstallPlans,
@@ -267,6 +269,7 @@ export async function updateSkills(
         string,
         Record<string, { root: string; files: Record<string, string> }>
       > = {};
+      const registrations: Record<string, Record<string, CliRegistration>> = {};
       const plans: AdapterPlan[] = [];
       const repo =
         prunedLock.scope === "project"
@@ -297,6 +300,12 @@ export async function updateSkills(
             plan.owns && plan.role === "skill" ? [[plan.host, plan.owns]] : [],
           ),
         );
+        // The refreshed registration (with its new content pin), by host.
+        registrations[pluginId] = Object.fromEntries(
+          pluginPlans.flatMap((plan) =>
+            plan.registration && plan.role === "skill" ? [[plan.host, plan.registration]] : [],
+          ),
+        );
       }
       // One exclude edit (and one per shared file) for every updated plugin.
       await finalizeRepoPlans(plans, nodeReadOnlyFs);
@@ -320,6 +329,7 @@ export async function updateSkills(
           hash,
           owned[pluginId] ?? {},
           await roleState(pluginId, entry),
+          registrations[pluginId] ?? {},
         );
         if (Object.keys(hashed.agents).length === 0) {
           continue;
@@ -546,6 +556,8 @@ export async function removeSkills(
     },
     async (session) => {
       const lock = session.view;
+      // The project root this session validated, pinned for host commands.
+      const projectRoot = scope === "project" ? await pinnedExecRoot(session.root) : undefined;
       const selected = Object.keys(await selectPlugins(lock.plugins, options.skills, "remove"));
       if (selected.length === 0) {
         return [];
@@ -625,6 +637,7 @@ export async function removeSkills(
               await removePlugin(pluginId, lock.plugins[pluginId]!, ops, {
                 environment,
                 hash,
+                ...(projectRoot ? { projectRoot } : {}),
                 scope,
                 warn,
               });
@@ -1002,6 +1015,8 @@ async function removePlugin(
   context: {
     environment: Parameters<typeof reconcileLock>[1];
     hash: typeof hashFile;
+    /** The project root the session validated (project scope). */
+    projectRoot?: ExecRoot;
     scope: "global" | "project";
     warn: (message: string) => void;
   },
@@ -1064,15 +1079,22 @@ async function removePlugin(
     ) {
       continue;
     }
-    const cwd =
-      hostScope === "project"
-        ? await realpath(resolve(context.environment?.cwd ?? process.cwd()))
-        : undefined;
-    await ops.exec(cliUninstallOp(agent, pluginId, { cwd, hostScope, marketplace }), {
-      adapter: "gateway",
-      host: agent,
-      owner: pluginId,
-    });
+    if (hostScope === "project" && !context.projectRoot) {
+      throw new Error(
+        `Refusing to uninstall ${pluginId} from ${agent}: its project root was not validated`,
+      );
+    }
+    const root = hostScope === "project" ? context.projectRoot : undefined;
+    await ops.exec(
+      cliUninstallOp(agent, pluginId, {
+        ...(root
+          ? { cwd: root.cwd, ...(root.identity ? { cwdIdentity: root.identity } : {}) }
+          : {}),
+        hostScope,
+        marketplace,
+      }),
+      { adapter: "gateway", host: agent, owner: pluginId },
+    );
   }
 }
 
@@ -1503,6 +1525,7 @@ async function rematerializePluginFiles(
   hash: typeof hashFile,
   owned: Record<string, { root: string; files: Record<string, string> }>,
   roleHosts: ReadonlySet<string> = new Set(),
+  registrations: Record<string, CliRegistration> = {},
 ): Promise<import("./lockfile.ts").PluginLockEntry> {
   const current = new Set(skillNames);
   const agents: Record<string, import("./lockfile.ts").AgentInstall> = {};
@@ -1544,6 +1567,8 @@ async function rematerializePluginFiles(
       agents[agent] = {
         ...install,
         files: Object.fromEntries(skillNames.map((name) => [`${name}/SKILL.md`, ""])),
+        // The refreshed plan's registration replaces the old pin whole.
+        ...cliRecordFields(registrations[agent]),
       };
       continue;
     }

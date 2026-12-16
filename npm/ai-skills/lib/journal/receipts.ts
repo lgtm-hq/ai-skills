@@ -7,6 +7,7 @@ import { MODES, ROLES, SEMANTIC_FIELDS } from "../adapters/types.ts";
 import type { AdapterId, ProjectionRecord, StateScope as Scope } from "../adapters/types.ts";
 import { arePluginEntriesValid, LOCKFILE_VERSION, readLockfile } from "../lockfile.ts";
 import type { GatewayLock, LockEnvironment, PluginLockEntry } from "../lockfile.ts";
+import { isTrulyAbsent } from "../absent.ts";
 import { isCode, writeDurable } from "./durable.ts";
 
 /** Receipt schema version this gateway reads and writes. */
@@ -173,8 +174,13 @@ export async function readReceiptFile(path: string, scope?: Scope): Promise<Rece
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
-    if (isCode(error, "ENOENT")) {
+    // Only a receipt that is really missing reads as "nothing installed": a
+    // dangling link (at the receipt or above it) fails closed.
+    if (isCode(error, "ENOENT") && (await isTrulyAbsent(path))) {
       return null;
+    }
+    if (isCode(error, "ENOENT")) {
+      throw new Error(`Unreadable install receipt ${path}: a link on its path is dangling`);
     }
     throw error;
   }
@@ -221,15 +227,23 @@ export async function readProjectReceipts(
   environment: StateEnvironment = {},
 ): Promise<{ receipts: Receipt[]; unreadable: string[] }> {
   const projects = join(stateRoot(environment), "projects");
-  let keys: string[];
-  try {
-    keys = await readdir(projects);
-  } catch (error) {
-    if (isCode(error, "ENOENT", "ENOTDIR")) {
-      return { receipts: [], unreadable: [] };
+  const top = await lstat(projects).catch((error: unknown) => {
+    if (isCode(error, "ENOENT")) {
+      return null;
     }
     throw error;
+  });
+  if (!top) {
+    // No project scope has state, unless a dangling link hides it.
+    return (await isTrulyAbsent(projects))
+      ? { receipts: [], unreadable: [] }
+      : { receipts: [], unreadable: [projects] };
   }
+  if (top.isSymbolicLink() || !top.isDirectory()) {
+    return { receipts: [], unreadable: [projects] };
+  }
+  // Any other listing failure propagates: callers keep the registration.
+  const keys = await readdir(projects);
   const receipts: Receipt[] = [];
   const unreadable: string[] = [];
   for (const key of keys.sort()) {

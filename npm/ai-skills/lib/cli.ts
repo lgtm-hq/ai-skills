@@ -9,6 +9,7 @@ import {
   dryRunInstall,
   install,
   installInteractively,
+  preflightInstall,
 } from "./install.ts";
 import {
   parseArguments,
@@ -155,7 +156,18 @@ export async function runCli(argv: string[]): Promise<void> {
   if (options.yes) {
     const totals = { alreadyPresent: 0, installed: 0, repaired: 0 };
     const finished = [];
-    for (const batch of await batchesFromCliOptions(options)) {
+    const batches = await batchesFromCliOptions(options);
+    // Every batch is judged against the initial state before the first one
+    // runs: a refusal it already reveals never follows a committed batch.
+    await preflightInstall(
+      batches.map((batch) => ({
+        ...options,
+        bundle: batch.pluginId,
+        skills: batch.skills,
+        vendor: batch.vendor,
+      })),
+    );
+    for (const batch of batches) {
       try {
         const counts = await install({
           ...options,

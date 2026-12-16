@@ -23,11 +23,17 @@ import { nodeReadOnlyFs, ownedPathHash, sha256, walkTree } from "../adapters/fs.
 import {
   detail,
   isAlreadyAbsent,
+  execRootOf,
   isAlreadyPresent,
+  isProjectScoped,
   runHostCommand,
   spawnExec,
 } from "../adapters/shared/native-cli.ts";
-import type { ExecFn as NativeExecFn, ExecResult } from "../adapters/shared/native-cli.ts";
+import type {
+  ExecFn as NativeExecFn,
+  ExecResult,
+  ExecRoot,
+} from "../adapters/shared/native-cli.ts";
 import type { FsStat, Op, StateScope as Scope, WriteFileOp } from "../adapters/types.ts";
 import type { PluginLockEntry } from "../lockfile.ts";
 import {
@@ -649,6 +655,29 @@ export class JournalTxn {
     return { staging: `${path}.aiskills-${tag}.tmp`, trash: `${path}.aiskills-${tag}.rm` };
   }
 
+  /**
+   * Where a host op runs. An op that records its root runs there. A
+   * project-scoped op journaled before roots were recorded runs in the
+   * project root this transaction recorded, or is refused when there is
+   * none: it never falls back to the process directory (#584).
+   */
+  private execRoot(
+    op: Extract<StoredOp, { kind: "host-exec" }>,
+    argv: readonly string[],
+  ): ExecRoot | undefined {
+    const recorded = execRootOf(op);
+    if (recorded || !isProjectScoped(argv)) {
+      return recorded;
+    }
+    if (this.intent.scope === "project" && isAbsolute(this.intent.root)) {
+      return { cwd: this.intent.root };
+    }
+    throw new Error(
+      `Refusing to run ${argv.slice(0, 3).join(" ")}: it is project-scoped but no project ` +
+        "root was recorded for it",
+    );
+  }
+
   private async content(index: number, op: StoredOp): Promise<Uint8Array> {
     if (op.kind !== "write-file") {
       throw new Error(`op ${index} has no content`);
@@ -777,7 +806,7 @@ export class JournalTxn {
           await begin({});
           // A project-scoped command runs in its recorded project root, never
           // in whatever directory this process (or a recovery) started in.
-          const result = await runHostCommand(exec, op.argv, op.cwd);
+          const result = await runHostCommand(exec, op.argv, this.execRoot(op, op.argv));
           const tolerated =
             (op.tolerateAlreadyPresent === true && isAlreadyPresent(result)) ||
             (op.tolerateAlreadyAbsent === true && isAlreadyAbsent(result));
@@ -899,7 +928,7 @@ export class JournalTxn {
           report.remaining.push(`${op.argv.join(" ")} (${op.step})`);
           return;
         }
-        const undone = await runHostCommand(exec, op.compensate, op.cwd);
+        const undone = await runHostCommand(exec, op.compensate, this.execRoot(op, op.compensate));
         const settled = op.tolerateAlreadyAbsent
           ? isAlreadyPresent(undone)
           : isAlreadyAbsent(undone);
@@ -1389,6 +1418,7 @@ function isStoredOp(value: unknown): value is StoredOp {
         isStringArray(value.argv) &&
         value.argv.length > 0 &&
         (value.cwd === undefined || (typeof value.cwd === "string" && isAbsolute(value.cwd))) &&
+        (value.cwdIdentity === undefined || typeof value.cwdIdentity === "string") &&
         (value.compensate === null ||
           (isStringArray(value.compensate) && value.compensate.length > 0))
       );

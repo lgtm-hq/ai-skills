@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 
+import { envelopeRoot } from "../adapters/envelope.ts";
 import { nodeReadOnlyFs, sha256 } from "../adapters/fs.ts";
 import { otherScopeHoldsCliRegistration } from "../adapters/shared/cli-registrations.ts";
 import { parseCliRegistration } from "../adapters/shared/native-cli.ts";
@@ -150,6 +151,33 @@ async function planRollback(
       simulated.set(created, null);
     }
   };
+  // Registrations this generation created that another scope still records
+  // are kept (#584), and so is everything that serves them: the user
+  // envelope with the plugin's skills, manifest and marketplace index.
+  const held = new Set<number>();
+  const served: string[] = [];
+  for (const index of txn.begunIndices()) {
+    const { item, progress } = txn.opAt(index);
+    const op = item.op;
+    if (
+      op.kind !== "host-exec" ||
+      !progress?.done?.effective ||
+      op.compensate === null ||
+      op.tolerateAlreadyAbsent
+    ) {
+      continue;
+    }
+    const registration = parseCliRegistration(op.compensate);
+    if (
+      registration &&
+      (await otherScopeHoldsCliRegistration({ ...registration, lockEnvironment: env, scope }))
+    ) {
+      held.add(index);
+      served.push(envelopeRoot(registration.agent, { home: env.home ?? homedir() }));
+    }
+  }
+  const servesHeld = (path: string) =>
+    served.some((root) => path === root || path.startsWith(`${root}${sep}`));
   for (const index of txn.begunIndices().reverse()) {
     const { item, progress } = txn.opAt(index);
     if (!progress?.done || !progress.begin) {
@@ -157,6 +185,11 @@ async function planRollback(
     }
     const op = item.op;
     const begin = progress.begin;
+    if (op.kind !== "host-exec" && op.kind !== "rmdir" && servesHeld(op.path)) {
+      // Removing or restoring it would break the registration that is kept.
+      keep(op.path, "serves a host registration another scope still records");
+      continue;
+    }
     const base: PlannedOp = {
       op: { kind: "rmdir", path: "" },
       origin: item.origin,
@@ -312,7 +345,13 @@ async function planRollback(
           break;
         }
         // Inverses run where the original ran: the recorded project root.
-        const cwd = op.cwd === undefined ? {} : { cwd: op.cwd };
+        const cwd =
+          op.cwd === undefined
+            ? {}
+            : {
+                cwd: op.cwd,
+                ...(op.cwdIdentity === undefined ? {} : { cwdIdentity: op.cwdIdentity }),
+              };
         if (op.tolerateAlreadyAbsent) {
           // Undo an unregistration by registering again.
           push({
@@ -335,15 +374,7 @@ async function planRollback(
         }
         // Another scope that still records the same registration keeps it:
         // the inverse uninstall is retained and reported, not run (#584).
-        const registration = parseCliRegistration(op.compensate);
-        if (
-          registration &&
-          (await otherScopeHoldsCliRegistration({
-            ...registration,
-            lockEnvironment: env,
-            scope,
-          }))
-        ) {
+        if (held.has(index)) {
           remaining.push(
             `${op.compensate.join(" ")} (kept: another scope still records this registration)`,
           );

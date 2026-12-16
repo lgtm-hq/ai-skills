@@ -1,17 +1,34 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { claudeCliAdapter } from "../lib/adapters/claude-code/cli.ts";
 import { envelopeTarget } from "../lib/adapters/envelope.ts";
-import { uninstallCliPlugin } from "../lib/adapters/shared/native-cli.ts";
+import { applyPlan } from "../lib/adapters/execute.ts";
+import { nativeRecordRefusal } from "../lib/adapters/shared/cli-registrations.ts";
+import { directoryIdentity, uninstallCliPlugin } from "../lib/adapters/shared/native-cli.ts";
 import type { ExecOptions } from "../lib/adapters/shared/native-cli.ts";
+import type { AdapterPlan, Op } from "../lib/adapters/types.ts";
 import { runDoctor } from "../lib/doctor.ts";
 import { removeSkills, updateSkills } from "../lib/gateway-commands.ts";
 import { install } from "../lib/install.ts";
 import { rollbackGeneration } from "../lib/journal/rollback.ts";
 import { arePluginEntriesValid } from "../lib/lockfile.ts";
+import { parseArguments } from "../lib/options.ts";
 import { getPackageVersion } from "../lib/package-version.ts";
+import { PACKAGE_ROOT } from "../lib/paths.ts";
 import bundleCatalog from "../data/bundles.json" with { type: "json" };
 import { editState, readState, skillSources, writeLegacyLock } from "./fixtures/state.ts";
 
@@ -41,6 +58,7 @@ let projectA: string;
 let projectB: string;
 let realA: string;
 let realB: string;
+let realHome: string;
 let calls: Array<{ argv: string[]; cwd?: string }>;
 let answer: (argv: string[]) => { status: number; stderr: string; stdout: string };
 
@@ -64,6 +82,7 @@ beforeEach(async () => {
   }
   realA = await realpath(projectA);
   realB = await realpath(projectB);
+  realHome = await realpath(home);
   calls = [];
   answer = ok;
 });
@@ -130,7 +149,8 @@ function legacyLock(scope: "global" | "project", agents: Record<string, unknown>
   };
 }
 
-const projectEnvelope = (real: string) => envelopeTarget("claude-code", "project", { home }, real);
+const projectEnvelope = (real: string) =>
+  envelopeTarget("claude-code", "project", { home, realHome }, real);
 
 describe("Claude Code registrations", () => {
   test("a project install registers its own envelope in the project root", async () => {
@@ -233,7 +253,8 @@ describe("Claude Code registrations", () => {
     await writeLegacyLock(legacyLock("project"), { cwd: projectA, home });
     const before = await readFile(join(projectA, "ai-skills-lock.json"), "utf8");
     await expect(installClaude(PROJECT, projectA)).rejects.toThrow(
-      "Run `sk remove review --project -a claude-code`, then install it again with --project.",
+      "Run `sk remove --bundle review --scope project -a claude-code -y`, then restore it " +
+        "with `sk install --bundle review --scope project -a claude-code -y`.",
     );
     expect(calls).toEqual([]);
     expect(await readdir(home)).toEqual([]);
@@ -314,7 +335,10 @@ describe("Copilot pinning", () => {
         ? { status: 1, stderr: "marketplace ai-skills already exists", stdout: "" }
         : ok();
     await installCopilot(await skillSources(["lint", "test"], join(root, "one/skills")));
-    const { marketplace, root: envelope } = envelopeTarget("copilot", "user", { home });
+    const { marketplace, root: envelope } = envelopeTarget("copilot", "user", {
+      home,
+      realHome,
+    });
     expect(marketplace).not.toBe("ai-skills");
     expect(argvs()).toEqual([
       ["copilot", "plugin", "marketplace", "add", envelope],
@@ -340,7 +364,10 @@ describe("Copilot pinning", () => {
     expect(await pin(other)).not.toBe(await pin(home));
     const plugin = JSON.parse(
       await readFile(
-        join(envelopeTarget("copilot", "user", { home }).root, "review/.claude-plugin/plugin.json"),
+        join(
+          envelopeTarget("copilot", "user", { home, realHome }).root,
+          "review/.claude-plugin/plugin.json",
+        ),
         "utf8",
       ),
     );
@@ -362,7 +389,7 @@ describe("Copilot pinning", () => {
     );
     await expect(
       installCopilot(await skillSources(["lint", "test"], join(root, "one/skills"))),
-    ).rejects.toThrow("Run `sk remove review --global -a copilot`");
+    ).rejects.toThrow("Run `sk remove --bundle review --scope user -a copilot -y`");
     expect(calls).toEqual([]);
   });
 });
@@ -562,5 +589,383 @@ describe("cross-scope ownership", () => {
       (await readState("global", { cwd: projectA, home })).plugins.review!.agents["claude-code"]
         ?.projector,
     ).toBe("explode");
+  });
+});
+
+/** Project `cwd` holds the user registration through a legacy record in its receipt. */
+async function legacyHolder(cwd: string): Promise<void> {
+  await installClaude(PROJECT, cwd);
+  await editState("project", { cwd, home }, (plugins) => {
+    const record = plugins.review!.agents["claude-code"]!;
+    delete record.hostScope;
+    delete record.marketplace;
+    delete record.digest;
+  });
+}
+
+describe("pinned project roots", () => {
+  test("a root swapped for a link mid-removal is refused, never followed", async () => {
+    await installClaude(PROJECT, projectA);
+    await install(
+      {
+        ...claude,
+        ...PROJECT,
+        bundle: "git-pr",
+        skills: bundleCatalog.groups["git-pr"].skills,
+      },
+      forbidSkillsCli,
+      undefined,
+      { cwd: projectA, home },
+      { exec, warn: () => {} },
+    );
+    calls = [];
+    const moved = join(root, "a-moved");
+    await expect(
+      removeSkills(
+        { agents: ["claude-code"], skills: [], yes: true, ...PROJECT },
+        {
+          exec,
+          journal: {
+            afterOp: async (index) => {
+              if (index === 0) {
+                // Swap the project for a link to another project mid-removal.
+                await rename(projectA, moved);
+                await symlink(projectB, projectA);
+              }
+            },
+          },
+          lockEnvironment: { cwd: projectA, home },
+          run: forbidSkillsCli,
+          warn: () => {},
+        },
+      ),
+    ).rejects.toThrow("not a real directory");
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((call) => call.cwd === realA)).toBe(true);
+    expect(calls.some((call) => call.cwd === realB)).toBe(false);
+  });
+
+  test("a root replaced by another directory is refused by its pinned identity", async () => {
+    const identity = await directoryIdentity(realA);
+    await rename(projectA, join(root, "a-moved"));
+    await mkdir(projectA);
+    await expect(
+      uninstallCliPlugin({
+        agent: "claude-code",
+        cwd: realA,
+        cwdIdentity: identity!,
+        exec,
+        hostScope: "project",
+        marketplace: "ai-skills-0123456789ab",
+        pluginId: "review",
+      }),
+    ).rejects.toThrow("replaced since it was validated");
+    expect(calls).toEqual([]);
+  });
+
+  test("an older project op without a recorded root uses the transaction's root or is refused", async () => {
+    const op: Op = {
+      argv: ["claude", "plugin", "install", "review@ai-skills-0123456789ab", "--scope", "project"],
+      compensate: [
+        "claude",
+        "plugin",
+        "uninstall",
+        "review@ai-skills-0123456789ab",
+        "--scope",
+        "project",
+      ],
+      kind: "host-exec",
+      step: "plugin-install",
+    };
+    const plan = (scope: "user" | "project"): AdapterPlan => ({
+      adapter: "claude-cli",
+      host: "claude-code",
+      mode: "native-plugin",
+      notes: [],
+      ops: [op],
+      pluginId: "review",
+      recovery: "compensating",
+      role: "skill",
+      roots: [realA],
+      scope,
+      support: claudeCliAdapter.support({
+        host: "claude-code",
+        localSource: true,
+        mode: "native-plugin",
+        role: "skill",
+        scope,
+      }),
+    });
+    await applyPlan(plan("project"), { exec, journalRoot: realA });
+    expect(calls).toEqual([{ argv: op.argv, cwd: realA }]);
+    calls = [];
+    await expect(applyPlan(plan("user"), { exec, journalRoot: realB })).rejects.toThrow(
+      "no project root was recorded",
+    );
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("rollback keeps what a kept registration needs", () => {
+  test.each([
+    ["dry run", true],
+    ["applied", false],
+  ] as const)(
+    "%s: the user envelope stays while another scope records the registration",
+    async (_, dryRun) => {
+      await installClaude(USER, projectA);
+      await legacyHolder(projectB);
+      const envelope = join(home, ".ai-skills/native/claude-code");
+      const needed = [
+        join(envelope, ".claude-plugin/marketplace.json"),
+        join(envelope, "review/.claude-plugin/plugin.json"),
+        join(envelope, "review/skills/lint/SKILL.md"),
+        join(envelope, "review/skills/test/SKILL.md"),
+      ];
+      calls = [];
+      const result = await rollbackGeneration({
+        dryRun,
+        env: { cwd: projectA, home },
+        exec,
+        scope: "global",
+      });
+      const touched = result.ops.flatMap((item) =>
+        item.op.kind === "host-exec" ? [] : [item.op.path],
+      );
+      expect(touched.some((path) => path.startsWith(`${envelope}/`))).toBe(false);
+      expect(result.kept).toContainEqual(
+        expect.stringContaining("serves a host registration another scope still records"),
+      );
+      expect(uninstalls()).toEqual([]);
+      for (const path of needed) {
+        expect(await exists(path)).toBe(true);
+      }
+    },
+  );
+});
+
+describe("directory-bound Copilot names", () => {
+  test("two homes never share a derived marketplace name", async () => {
+    const other = join(root, "other-home");
+    await mkdir(other);
+    const sources = await skillSources(["lint", "test"], join(root, "one/skills"));
+    for (const at of [home, other]) {
+      await install(
+        { ...claude, ...USER, agents: ["copilot"] },
+        forbidSkillsCli,
+        undefined,
+        { cwd: projectA, home: at },
+        { exec, sourceSkills: sources, warn: () => {} },
+      );
+    }
+    const plugins = calls
+      .map((call) => call.argv)
+      .filter((argv) => argv[2] === "install")
+      .map((argv) => argv[3]);
+    expect(plugins).toHaveLength(2);
+    expect(plugins[0]).not.toBe(plugins[1]);
+    const otherName = envelopeTarget("copilot", "user", {
+      home: other,
+      realHome: await realpath(other),
+    }).marketplace;
+    expect(plugins[1]).toBe(`review@${otherName}`);
+  });
+
+  test("an explicit legacy `ai-skills` marketplace is refused like an omitted one", async () => {
+    await writeLegacyLock(
+      {
+        ...legacyLock("global"),
+        plugins: {
+          review: {
+            ...legacyLock("global").plugins.review,
+            agents: {
+              copilot: {
+                ...legacyRecord,
+                hostScope: "user",
+                marketplace: "ai-skills",
+                root: "cli:copilot",
+              },
+            },
+            version: "0.0.0-old",
+          },
+        },
+      },
+      { cwd: projectA, home },
+    );
+    await expect(
+      updateSkills(
+        { agents: ["copilot"], global: true, project: false, skills: [], yes: true },
+        { exec, isInstalled: async () => true, lockEnvironment: { cwd: projectA, home } },
+      ),
+    ).rejects.toThrow("Run `sk remove --bundle review --scope user -a copilot -y`");
+    expect(calls).toEqual([]);
+    expect(await exists(join(home, ".ai-skills/state"))).toBe(false);
+  });
+});
+
+describe("native update pins", () => {
+  test("receipt, plugin manifest and marketplace index carry the refreshed digest", async () => {
+    const one = await skillSources(["lint", "test"], join(root, "one/skills"));
+    await install(
+      { ...claude, ...USER, agents: ["copilot"] },
+      forbidSkillsCli,
+      undefined,
+      { cwd: projectA, home },
+      { exec, sourceSkills: one, warn: () => {} },
+    );
+    const env = { cwd: projectA, home };
+    const before = (await readState("global", env)).plugins.review!.agents.copilot!.digest!;
+    await editState("global", env, (plugins) => {
+      plugins.review!.version = "0.0.0-old";
+      plugins.review!.sha = "v0.0.0-old";
+    });
+    // The update refreshes the whole bundle.
+    const two = await skillSources(bundleCatalog.groups.review.skills, join(root, "two/skills"));
+    await Bun.write(two.lint! + "/SKILL.md", "# lint, refreshed\n");
+    const result = await updateSkills(
+      { agents: ["copilot"], global: true, project: false, skills: [], yes: true },
+      {
+        exec,
+        isInstalled: async () => true,
+        lockEnvironment: env,
+        sourceSkills: two,
+        warn: () => {},
+      },
+    );
+    expect(result.updated).toEqual(["review"]);
+    const after = (await readState("global", env)).plugins.review!.agents.copilot!.digest!;
+    expect(after).not.toBe(before);
+    const pinned = `${getPackageVersion()}+sha256.${after.slice(7, 19)}`;
+    const envelope = envelopeTarget("copilot", "user", { home, realHome }).root;
+    const plugin = JSON.parse(
+      await readFile(join(envelope, "review/.claude-plugin/plugin.json"), "utf8"),
+    );
+    const index = JSON.parse(
+      await readFile(join(envelope, ".claude-plugin/marketplace.json"), "utf8"),
+    );
+    expect(plugin.version).toBe(pinned);
+    expect(index.plugins.find((entry: { name: string }) => entry.name === "review").version).toBe(
+      pinned,
+    );
+  });
+});
+
+describe("migration commands", () => {
+  const commands = (message: string) =>
+    [...message.matchAll(/`(sk [^`]+)`/g)].map((match) => match[1]!.split(" ").slice(1));
+
+  test("the printed remove and reinstall commands parse in the real CLI", () => {
+    const entry = legacyLock("project", {
+      codex: { files: { "lint/SKILL.md": "x" }, projector: "explode" as const, root: "/x" },
+    }).plugins.review;
+    const message = nativeRecordRefusal("review", "claude-code", entry, "project")!;
+    // Remove is bundle-wide: every host that has it here is named and restored.
+    expect(message).toContain("this removes it from every host here: claude-code, codex");
+    const [remove, reinstall] = commands(message);
+    const removed = parseArguments(remove!);
+    expect(removed.command).toBe("remove");
+    expect(removed.options).toMatchObject({ project: true, skills: ["review"], yes: true });
+    expect(removed.options.agents).toEqual(["claude-code", "codex"]);
+    const restored = parseArguments(reinstall!);
+    expect(restored.command).toBe("install");
+    expect(restored.options).toMatchObject({ bundle: "review", project: true, yes: true });
+    expect(restored.options.agents).toEqual(["claude-code", "codex"]);
+  });
+
+  test("the user-scope Copilot command parses too", () => {
+    const entry = legacyLock("global", {
+      copilot: { ...legacyRecord, root: "cli:copilot" },
+    }).plugins.review;
+    delete (entry.agents as Record<string, unknown>)["claude-code"];
+    const message = nativeRecordRefusal("review", "copilot", entry, "user")!;
+    for (const argv of commands(message)) {
+      expect(parseArguments(argv).options).toMatchObject({
+        global: true,
+        skills: expect.anything(),
+      });
+    }
+  });
+});
+
+describe("fail-closed ownership reads", () => {
+  test.each([
+    ["a dangling user receipt", "user-receipt"],
+    ["a dangling sibling project lock", "project-lock"],
+    ["a dangling projects link", "projects-link"],
+    ["a projects file", "projects-file"],
+  ] as const)("%s keeps the user registration with a warning", async (_, kind) => {
+    const state = join(home, ".ai-skills/state");
+    let scope: typeof USER | typeof PROJECT = USER;
+    if (kind === "user-receipt") {
+      // Removing a legacy project record reads the global state as a sibling.
+      await installClaude(USER, projectB);
+      await writeLegacyLock(legacyLock("project"), { cwd: projectA, home });
+      await rename(join(state, "user/receipt.json"), join(root, "receipt-aside.json"));
+      await symlink(join(root, "missing.json"), join(state, "user/receipt.json"));
+      scope = PROJECT;
+    } else {
+      await installClaude(USER, projectA);
+      if (kind === "project-lock") {
+        await symlink(join(root, "missing-lock.json"), join(projectA, "ai-skills-lock.json"));
+      } else if (kind === "projects-link") {
+        await symlink(join(root, "missing-dir"), join(state, "projects"));
+      } else {
+        await Bun.write(join(state, "projects"), "not a directory\n");
+      }
+    }
+    calls = [];
+    const warnings: string[] = [];
+    await remove(scope, projectA, (message) => warnings.push(message));
+    expect(uninstalls()).toEqual([]);
+    expect(
+      warnings.some((message) => message.includes("keeping the claude-code registration")),
+    ).toBe(true);
+  });
+});
+
+describe("multi-bundle preflight", () => {
+  test("a refusal the initial state reveals stops before the first bundle runs", async () => {
+    await writeLegacyLock(legacyLock("project"), { cwd: projectA, home });
+    const bin = join(root, "bin");
+    await mkdir(bin);
+    const log = join(root, "claude.log");
+    await Bun.write(join(bin, "claude"), `#!/bin/sh\necho "$@" >> "${log}"\necho ok\n`);
+    await chmod(join(bin, "claude"), 0o755);
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        join(PACKAGE_ROOT, "test/fixtures/run-cli.ts"),
+        "install",
+        "--bundle",
+        "git-pr",
+        "--bundle",
+        "review",
+        "--mode",
+        "native-plugin",
+        "--scope",
+        "project",
+        "-a",
+        "claude-code",
+        "-y",
+      ],
+      {
+        cwd: projectA,
+        env: {
+          ...process.env,
+          AI_SKILLS_NO_UPDATE_CHECK: "1",
+          AI_SKILLS_STATE_DIR: join(home, ".ai-skills/state"),
+          HOME: home,
+          PATH: `${bin}:${process.env.PATH}`,
+        },
+        stderr: "pipe",
+        stdout: "pipe",
+      },
+    );
+    const stderr = await new Response(child.stderr).text();
+    expect(await child.exited).not.toBe(0);
+    expect(stderr).toContain("Run `sk remove --bundle review --scope project -a claude-code -y`");
+    expect(stderr).not.toContain("after completing: git-pr");
+    expect(await exists(log)).toBe(false);
+    expect(await exists(join(home, ".ai-skills/state"))).toBe(false);
   });
 });

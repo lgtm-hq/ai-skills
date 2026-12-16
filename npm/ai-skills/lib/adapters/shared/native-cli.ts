@@ -63,13 +63,29 @@ export function spawnExec(
 }
 
 /**
- * Refuse a recorded project root that is missing, not a directory, a symlink
- * or no longer its own real path: a project-scoped host command run there
- * would act on another project's settings.
+ * Physical identity (`dev:ino`) of a directory, read without following a
+ * final symlink, or null when it cannot be read.
+ */
+export async function directoryIdentity(path: string): Promise<string | null> {
+  const info = await lstat(path).catch(() => null);
+  return info && info.isDirectory() && !info.isSymbolicLink() ? `${info.dev}:${info.ino}` : null;
+}
+
+/**
+ * Refuse a recorded project root that is missing, not a directory, a symlink,
+ * no longer its own real path, or (when `identity` was recorded) no longer
+ * the same directory: a project-scoped host command run there would act on
+ * another project's settings. The recorded path itself is checked; it is
+ * never resolved again, so a symlink swapped in after validation is refused
+ * rather than followed.
  *
  * @throws {Error} Naming the command and the root.
  */
-export async function assertExecRoot(argv: readonly string[], cwd: string): Promise<void> {
+export async function assertExecRoot(
+  argv: readonly string[],
+  cwd: string,
+  identity?: string,
+): Promise<void> {
   const refuse = (why: string) =>
     new Error(`Refusing to run ${argv.slice(0, 3).join(" ")} in ${cwd}: ${why}`);
   if (!isAbsolute(cwd)) {
@@ -85,23 +101,54 @@ export async function assertExecRoot(argv: readonly string[], cwd: string): Prom
   if ((await realpath(cwd)) !== cwd) {
     throw refuse("the recorded project root is redirected");
   }
+  if (identity !== undefined && `${info.dev}:${info.ino}` !== identity) {
+    throw refuse("the recorded project root was replaced since it was validated");
+  }
+}
+
+/** Where a host command runs: a validated project root and its identity. */
+export interface ExecRoot {
+  cwd: string;
+  identity?: string;
 }
 
 /**
  * Run `argv` through `exec`, in the recorded project root when one is given
- * (checked first; never the process directory).
+ * (checked first, against its recorded identity; never the process directory).
  */
 export async function runHostCommand(
   exec: ExecFn,
   argv: readonly string[],
-  cwd: string | undefined,
+  root: ExecRoot | undefined,
 ): Promise<ExecResult> {
   const [command, ...args] = argv;
-  if (cwd === undefined) {
+  if (root === undefined) {
     return exec(command!, args);
   }
-  await assertExecRoot(argv, cwd);
-  return exec(command!, args, { cwd });
+  await assertExecRoot(argv, root.cwd, root.identity);
+  return exec(command!, args, { cwd: root.cwd });
+}
+
+/**
+ * Validate a project root once (it must be its own real, unlinked
+ * directory) and pin its identity, so every later host command in the same
+ * transaction can prove it still runs in that very directory.
+ *
+ * @throws {Error} When the root is missing, linked or redirected.
+ */
+export async function pinnedExecRoot(root: string): Promise<ExecRoot> {
+  await assertExecRoot(["project", "root", "check"], root);
+  const identity = await directoryIdentity(root);
+  return identity === null ? { cwd: root } : { cwd: root, identity };
+}
+
+/** Whether an argv names a project-scoped host registration. */
+export function isProjectScoped(argv: readonly string[] | null): boolean {
+  if (!argv) {
+    return false;
+  }
+  const flag = argv.indexOf("--scope");
+  return flag !== -1 && argv[flag + 1] === "project";
 }
 
 /**
@@ -120,6 +167,8 @@ export interface RegistrationTarget {
   marketplace?: string;
   /** Recorded project root (project host scope). */
   cwd?: string;
+  /** `dev:ino` of the root when it was validated. */
+  cwdIdentity?: string;
 }
 
 /**
@@ -131,7 +180,7 @@ export async function uninstallCliPlugin(
   args: RegistrationTarget & { agent: string; pluginId: string; exec?: ExecFn },
 ): Promise<void> {
   const op = cliUninstallOp(args.agent, args.pluginId, args);
-  const removed = await runHostCommand(args.exec ?? spawnExec, op.argv, op.cwd);
+  const removed = await runHostCommand(args.exec ?? spawnExec, op.argv, execRootOf(op));
   if (removed.status !== 0 && !isAlreadyAbsent(removed)) {
     throw new Error(`${op.argv[0]} plugin uninstall failed: ${detail(removed)}`);
   }
@@ -155,11 +204,24 @@ export function cliUninstallOp(
   return {
     argv: [cli, "plugin", "uninstall", plugin, ...scope],
     compensate: [cli, "plugin", "install", plugin, ...scope],
-    ...(target.hostScope === "project" ? { cwd: target.cwd! } : {}),
+    ...(target.hostScope === "project"
+      ? {
+          cwd: target.cwd!,
+          ...(target.cwdIdentity === undefined ? {} : { cwdIdentity: target.cwdIdentity }),
+        }
+      : {}),
     kind: "host-exec",
     step: "plugin-uninstall",
     tolerateAlreadyAbsent: true,
   };
+}
+
+/** The recorded root of a host op, if it has one. */
+export function execRootOf(op: Pick<HostExecOp, "cwd" | "cwdIdentity">): ExecRoot | undefined {
+  if (op.cwd === undefined) {
+    return undefined;
+  }
+  return op.cwdIdentity === undefined ? { cwd: op.cwd } : { cwd: op.cwd, identity: op.cwdIdentity };
 }
 
 /** The host registration a plugin install or uninstall argv names. */

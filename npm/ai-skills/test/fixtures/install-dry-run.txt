@@ -35,7 +35,7 @@ op	host-exec	claude plugin install lint@ai-skills --scope user	compensate: claud
 plan	lint	copilot	copilot-cli	native-plugin	user	recovery=compensating	support=unverified
 roots	~/.ai-skills/native/copilot
 op	mkdir	~/.ai-skills/native/copilot/.claude-plugin
-op	write-file	~/.ai-skills/native/copilot/.claude-plugin/marketplace.json	sha256:f6f985af1dce1399160a65d4f44e032cd31a92b5b3a47e517196232cfd7566bc
+op	write-file	~/.ai-skills/native/copilot/.claude-plugin/marketplace.json	<derived>
 op	mkdir	~/.ai-skills/native/copilot/lint/.claude-plugin
 op	write-file	~/.ai-skills/native/copilot/lint/.claude-plugin/plugin.json	sha256:50d06beb46d65b7376be34da20c5a865d0765b334bb431c21e582989eb7112ae
 op	mkdir	~/.ai-skills/native/copilot/lint/skills/lint
@@ -43,4 +43,4 @@ op	write-file	~/.ai-skills/native/copilot/lint/skills/lint/SKILL.md	sha256:c783c
 op	mkdir	~/.ai-skills/native/copilot/lint/skills/test
 op	write-file	~/.ai-skills/native/copilot/lint/skills/test/SKILL.md	sha256:e621bcce928241db8b0609ac56504cd1e81a1d7d9625d6c00eca21d2de76295d
 op	host-exec	copilot plugin marketplace add ~/.ai-skills/native/copilot	irreversible: marketplace-add
-op	host-exec	copilot plugin install lint@ai-skills-9b6d4db2948e	compensate: copilot plugin uninstall lint@ai-skills-9b6d4db2948e
+op	host-exec	copilot plugin install lint@ai-skills-<derived>	compensate: copilot plugin uninstall lint@ai-skills-<derived>

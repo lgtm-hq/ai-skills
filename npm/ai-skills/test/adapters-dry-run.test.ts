@@ -71,8 +71,18 @@ describe("install --dry-run", () => {
         await rm(cwd, { force: true, recursive: true });
       }
     }
-    expect(outputs[1]).toBe(outputs[0]!);
-    expect(`${outputs[0]}\n`).toBe(await readFile(SNAPSHOT, "utf8"));
+    // Derived marketplace names hash the canonical home, which differs per run.
+    const stable = outputs.map((output) =>
+      output
+        .replace(/ai-skills-[0-9a-f]{12}/g, "ai-skills-<derived>")
+        // An index naming a derived marketplace hashes differently per home too.
+        .replace(
+          /(copilot\/\.claude-plugin\/marketplace\.json\t)sha256:[0-9a-f]{64}/g,
+          "$1<derived>",
+        ),
+    );
+    expect(stable[1]).toBe(stable[0]!);
+    expect(`${stable[0]}\n`).toBe(await readFile(SNAPSHOT, "utf8"));
   });
 
   test("needs a named agent", async () => {
