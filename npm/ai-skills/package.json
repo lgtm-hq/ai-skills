@@ -23,7 +23,7 @@
   ],
   "engines": {
     "bun": ">=1.0.0",
-    "node": ">=20"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "test": "bun test --coverage",
@@ -33,6 +33,9 @@
   "type": "module",
   "dependencies": {
     "@clack/prompts": "1.9.0",
+    "@sigstore/bundle": "5.0.1",
+    "@sigstore/protobuf-specs": "0.5.2",
+    "@sigstore/verify": "4.1.5",
     "ajv": "8.20.0",
     "yaml": "2.9.1"
   },

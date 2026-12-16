@@ -2,8 +2,10 @@
 
 The gateway is strict TypeScript. Run `bun install --frozen-lockfile`,
 `bunx tsc --noEmit`, `bun test --coverage`, and `bun run build` in this directory.
-Both npm bins execute `dist/bin/skill.js` with Node. `build:launcher` builds the
-same emitted launcher. No install script or runtime download is required.
+Both npm bins execute `dist/bin/skill.js` with Node. The gateway requires
+Node `^22.22.2 || ^24.15.0 || >=26.0.0` to match its Sigstore dependencies.
+`build:launcher` builds the same emitted launcher. No install script or runtime
+download is required.
 
 `scripts/ci/npm/check_ai_skills_package.sh` is the CI gate. It acquires and checks
 vendor bake data through the existing Python generator before running the offline

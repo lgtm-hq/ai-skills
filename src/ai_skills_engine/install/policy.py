@@ -110,6 +110,23 @@ class Policy:
             doc.get("provenance", {}).get("strict", False) for _, doc in self.sources
         )
 
+    @property
+    def attestation_required(self) -> bool:
+        """Any source can require a signed bundle."""
+        return any(
+            doc.get("attestation", {}).get("required", False) for _, doc in self.sources
+        )
+
+    @property
+    def attestation_rules(self) -> list[Document]:
+        """Every source's signer and root constraints must independently pass."""
+        return [
+            {key: rule[key] for key in ("identities", "trustedRoot") if key in rule}
+            for _, doc in self.sources
+            if (rule := doc.get("attestation"))
+            and ("identities" in rule or "trustedRoot" in rule)
+        ]
+
     def require_transport(self, transport: str) -> None:
         """Require a classified transport allowed by every policy source.
 

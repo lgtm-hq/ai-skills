@@ -28,7 +28,9 @@ export async function readProfilePolicy(path: string): Promise<PolicyDocument | 
   const value = document.toJS() as Record<string, unknown> | null;
   if (!value) throw new Error(`${path}: expected a profile mapping`);
   for (const key of Object.keys(value)) {
-    if (!["apiVersion", "artifacts", "exclude", "deny", "modes", "policy"].includes(key)) {
+    if (
+      !["apiVersion", "artifacts", "exclude", "deny", "modes", "policy", "receipts"].includes(key)
+    ) {
       throw new Error(`${path}: unknown profile key ${key}`);
     }
   }
@@ -50,6 +52,44 @@ export async function readProfilePolicy(path: string): Promise<PolicyDocument | 
     return entry.origin;
   });
   return origins.length ? { ...policy, deny: { origins } } : policy;
+}
+
+/** Engine receipts are committed with their pins in a single profile rename. */
+export async function artifactReceiptLines(path: string): Promise<string[]> {
+  const document = await loadDocument(path);
+  if (!document) return [];
+  const { artifacts: pins, receipts = {} } = document.toJS();
+  // The engine accepts both a bare YAML key and explicit null as no pins.
+  const artifacts = pins ?? {};
+  if (
+    typeof artifacts !== "object" ||
+    Array.isArray(artifacts) ||
+    !receipts ||
+    typeof receipts !== "object" ||
+    Array.isArray(receipts)
+  ) {
+    throw new Error(`${path}: invalid artifact receipts`);
+  }
+  for (const [id, record] of Object.entries(receipts)) {
+    if (
+      !Object.hasOwn(artifacts, id) ||
+      !record ||
+      typeof record !== "object" ||
+      Object.keys(record).length !== 2 ||
+      !("digest" in record) ||
+      record.digest !== artifacts[id] ||
+      !("attestation" in record) ||
+      (record.attestation !== "verified" && record.attestation !== "none")
+    ) {
+      throw new Error(`${path}: invalid artifact receipt for ${id}`);
+    }
+  }
+  return Object.keys(artifacts)
+    .sort()
+    .map(
+      (id) =>
+        `artifact\t${id}\t${artifacts[id]}\tattestation=${receipts[id]?.attestation ?? "unknown"}`,
+    );
 }
 
 /** Profile schema identifier, shared with the engine. */

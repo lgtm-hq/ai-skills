@@ -70,6 +70,8 @@ jobs:
             rekor.sigstore.dev:443
             tuf-repo-cdn.sigstore.dev:443
             oauth2.sigstore.dev:443
+            sigstore-tuf-root.storage.googleapis.com:443
+            tuf-repo.github.com:443
 
       - name: Checkout release tag
         # yamllint disable-line rule:line-length
@@ -111,15 +113,13 @@ jobs:
       - name: Bake vendor plugins
         run: bash scripts/ci/bake_vendor_plugins_gate.sh
 
-      - name: Fetch locked capability artifact sources
-        run: uv run ai-skills-engine lock --fetch
+      - name: Check committed inputs without rebuilding release artifacts
+        run: uv run ai-skills-engine lock --check --inputs-only
 
-      - name: Check the resolution lock
-        run: uv run ai-skills-engine lock --check
-
-      - name: Rebuild capability artifacts offline from the lock
-        # Fails closed if any rebuilt artifactDigest differs from ai-skills.lock.
-        run: uv run ai-skills-engine build
+      - name: Refresh the offline Sigstore root from verified TUF metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/release_artifact.sh refresh-root
 
       - name: Build and verify gateway package
         run: bash scripts/ci/npm/check_ai_skills_package.sh

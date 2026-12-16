@@ -5,7 +5,20 @@ import schema from "../../data/schema/policy.v1.schema.json" with { type: "json"
 import type { Mode, Role } from "../adapters/types.ts";
 
 export type Transport = "npm" | "release-asset" | "git" | "file";
+export interface Identity {
+  origin: string;
+  issuer: string;
+  san: string;
+  trustedRoot?: string;
+}
+
+export interface AttestationRule {
+  identities?: Identity[];
+  trustedRoot?: string;
+}
+
 export interface PolicyDocument {
+  attestation?: AttestationRule & { required?: boolean };
   hosts?: Record<string, { modes: Mode[] }>;
   roles?: { allow: Role[] } | Role[];
   vendors?: { allow?: string[]; deny?: string[] };

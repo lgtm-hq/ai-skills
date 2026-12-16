@@ -76,6 +76,7 @@ import {
   detectPolicyMarkers,
   requireMode,
   requireTransport,
+  requireUnsignedCatalogAllowed,
 } from "./policy/evaluate.ts";
 import { loadPolicy } from "./policy/load.ts";
 import type { PolicyInputs } from "./policy/load.ts";
@@ -158,6 +159,7 @@ export async function updateSkills(
     cwd: environment.cwd,
     home: environment.home,
   });
+  requireUnsignedCatalogAllowed(policy);
   requireTransport(policy, "file");
   return withStateSession(
     {

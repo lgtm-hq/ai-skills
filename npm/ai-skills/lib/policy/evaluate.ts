@@ -76,6 +76,13 @@ export function checkRoles(policy: Policy, roles: Iterable<string>): void {
   }
 }
 
+/** The legacy catalog has no signed package tar to authenticate. */
+export function requireUnsignedCatalogAllowed(policy: Policy): void {
+  if (policy.attestation.required) {
+    throw new Error("policy requires an attestation; missing bundle in legacy catalog");
+  }
+}
+
 /**
  * The legacy catalog's lineage and origin rules, always applied, plus the
  * allowed roles for the roles this delivery actually requests (`skill` for

@@ -7,6 +7,7 @@ import { parse } from "yaml";
 import type { AdapterPlan } from "../lib/adapters/types.ts";
 import { install } from "../lib/install.ts";
 import {
+  artifactReceiptLines,
   defaultProfilePath,
   readProfileModes,
   withProfileLock,
@@ -22,6 +23,16 @@ async function withDir<T>(run: (dir: string) => Promise<T>): Promise<T> {
     await rm(dir, { force: true, recursive: true });
   }
 }
+
+test("doctor accepts empty artifact mappings in existing profiles", async () => {
+  await withDir(async (dir) => {
+    const path = join(dir, "selection.yaml");
+    for (const pins of ["artifacts:", "artifacts: null", "artifacts: {}"]) {
+      await writeFile(path, `apiVersion: ai-skills.dev/selection/v1\n${pins}\n`);
+      expect(await artifactReceiptLines(path)).toEqual([]);
+    }
+  });
+});
 
 describe("consumer profile modes", () => {
   test("follows the engine's location rule", () => {
