@@ -42,6 +42,7 @@ from ai_skills_engine.selection.cycles import strongly_connected
 from ai_skills_engine.selection.load import load_inputs
 from ai_skills_engine.selection.model import SelectionResult
 from ai_skills_engine.selection.state import State
+from ai_skills_engine.trust.surface import EXECUTABLE, extract_surface
 
 
 def installed_engine_version() -> str:
@@ -215,6 +216,19 @@ def write_artifacts(
             )
             origin = capability.lineage[0].lineage[0].origin
             _dialect, metadata = inspect_role(source=sources[key], role=capability.role)
+            delivered = {}
+            executable = {}
+            if capability.role in EXECUTABLE:
+                delivered = json.loads(payload[sources[key].name][0])
+                surface = extract_surface(role=capability.role, data=delivered)
+                trust = document.get("policy", {}).get("trust")
+                if (
+                    isinstance(trust, dict)
+                    and trust.get("forbidUnpinnedLaunchers")
+                    and any(not item["pinned"] for item in surface["launchers"])
+                ):
+                    raise ValueError(f"{key}: unpinned-launcher")
+                executable = {"origin": origin, "execSurface": surface}
             records.append(
                 {
                     "id": key,
@@ -253,11 +267,8 @@ def write_artifacts(
                         }
                         for item in capability.host_attributes
                     ],
-                    "executionSurface": (
-                        json.loads(payload[sources[key].name][0])
-                        if capability.role in {"lifecycle", "integration"}
-                        else {}
-                    ),
+                    "executionSurface": delivered,
+                    **executable,
                     **identity_assertion(record=capability, snapshots=snapshots),
                 }
             )

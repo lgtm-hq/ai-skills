@@ -181,6 +181,17 @@ def collect_package(
             scan_declaration(source)
             payload = payload_files(source)
             dialect, metadata = inspect_role(source=source, role=declaration.role)
+            if declaration.role in {Role.LIFECYCLE, Role.INTEGRATION}:
+                for launcher in metadata.pop("execSurface")["launchers"]:
+                    if not launcher["pinned"]:
+                        diagnostics.append(
+                            Diagnostic(
+                                "unpinned-launcher",
+                                location,
+                                f"Unpinned launcher: {launcher['tool']}",
+                                warning=True,
+                            )
+                        )
             attributes, findings = inspect_attributes(
                 metadata=metadata, location=location
             )

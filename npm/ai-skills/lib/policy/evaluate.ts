@@ -4,6 +4,8 @@ import type { Mode, PolicyMarkers, Scope } from "../adapters/types.ts";
 import { fileModeFor } from "../modes/plan.ts";
 import type { Projector } from "../modes/plan.ts";
 import type { Policy } from "./merge.ts";
+import { allowsOrigin, evaluateTrust } from "../trust/evaluate.ts";
+import type { Decision } from "../trust/evaluate.ts";
 import schema from "../../data/schema/policy.v1.schema.json" with { type: "json" };
 
 export function detectPolicyMarkers(
@@ -102,13 +104,18 @@ export function checkCatalogPackage(
     );
   }
   const origin = repo.split("/").length === 2 ? "github.com/" + repo : repo;
-  const matches = (rule: string) =>
-    rule.endsWith("*") ? origin.startsWith(rule.slice(0, -1)) : origin === rule;
-  checkRoles(policy, roles);
-  if (
-    policy.vendorDenies.some(matches) ||
-    policy.vendorAllows.some((list) => !list.some(matches))
-  ) {
+  const requested = [...roles];
+  checkRoles(policy, requested);
+  if (requested.some((role) => role === "integration" || role === "lifecycle")) {
+    throw new Error("policy-blocked: missing execution surface in legacy catalog");
+  }
+  if (!allowsOrigin(policy, origin)) {
     throw new Error(`policy-blocked: origin ${origin} by ${policy.sources.join(", ")}`);
   }
+}
+
+/** Plan executable approvals before composing any adapter operations. */
+export function planExecutables(policy: Policy, index: unknown): Decision[] {
+  requireTransport(policy, "file");
+  return evaluateTrust(index, policy);
 }

@@ -130,3 +130,14 @@ def test_mapping_rejected_for_real_manifest_vendor(
             ]
         )
     ).is_equal_to(1)
+
+
+def test_vendor_cannot_grant_trust(consumer_and_vendor: tuple[Path, Path]) -> None:
+    """Reject the declaration before stripping upstream policy."""
+    path, vendor = consumer_and_vendor
+    manifest = vendor / "ai-skills.yaml"
+    document = read_document(manifest)
+    document["policy"]["trust"] = {"grants": []}
+    manifest.write_text(dump_document(document))
+    with pytest.raises(ValueError, match="trust is consumer-only"):
+        load_consumer(path, vendor_roots={"upstream": vendor})

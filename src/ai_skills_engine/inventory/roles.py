@@ -8,6 +8,7 @@ from typing import Any
 from ai_skills_engine.frontmatter import read_frontmatter_name, split_frontmatter
 from ai_skills_engine.manifest.identity import Role
 from ai_skills_engine.registry.registry import load_unique_yaml_text
+from ai_skills_engine.trust.surface import extract_surface
 
 
 class Dialect(StrEnum):
@@ -122,7 +123,7 @@ def inspect_role(*, source: Path, role: Role) -> tuple[Dialect, dict[str, Any]]:
         role: Manifest role, or legacy skill/agent role.
 
     Returns:
-        Source dialect and parsed Markdown frontmatter.
+        Source dialect and parsed frontmatter or executable surface.
 
     Raises:
         ValueError: On missing entrypoint, invalid frontmatter or role mismatch.
@@ -159,9 +160,10 @@ def inspect_role(*, source: Path, role: Role) -> tuple[Dialect, dict[str, Any]]:
         check = _hooks_shape if role == Role.LIFECYCLE else _integration_shape
         if not check(data):
             raise ValueError(f"Invalid {role} configuration shape")
-        return (
-            Dialect.CLAUDE_CODE_HOOKS if role == Role.LIFECYCLE else Dialect.MCP
-        ), {}
+        surface = extract_surface(role=role, data=data)
+        return (Dialect.CLAUDE_CODE_HOOKS if role == Role.LIFECYCLE else Dialect.MCP), {
+            "execSurface": surface
+        }
     frontmatter, body = split_frontmatter(entry.read_text(encoding="utf-8"))
     if frontmatter is None:
         if role == Role.INSTRUCTION and body.strip():

@@ -5,8 +5,8 @@ also holds ``docs/**/*.md`` to this catalog's glossary), inventory (including ho
 frontmatter), selection closure and selectors, provenance (``--strict`` fails
 missing lineage), ingest checks on the repository's own content, the ADR 0006
 internal link check, the collision report, export checks, ``lock --check`` and
-``generate --check``. Vendor ``policy``, trust grants and ``overrides`` are
-reported as ignored and never applied. Nothing is fetched or executed: vendor
+``generate --check``. Vendor trust blocks are rejected. Other upstream policy
+and overrides are ignored. Nothing is fetched or executed: vendor
 inputs come from ``--vendor-root`` or the verified source cache (fill it with
 ``ai-skills-engine lock --fetch``). Any error exits non-zero.
 """
@@ -102,8 +102,8 @@ def _schema(
                 Finding(
                     item.code,
                     item.location,
-                    "never applied to this consumer: vendor policy, trust grants "
-                    "and overrides grant nothing downstream",
+                    "never applied to this consumer: vendor policy and overrides "
+                    "grant nothing downstream",
                     Severity.WARNING,
                 )
             )
@@ -168,9 +168,16 @@ def _graph(
         )
         return
     seen: set[tuple[str, str]] = set()
+    trust = document.get("policy", {}).get("trust")
     for item in inventory.diagnostics:
         seen.add((item.code, item.message))
-        if item.code.startswith("provenance."):
+        if (
+            item.code == "unpinned-launcher"
+            and isinstance(trust, dict)
+            and trust.get("forbidUnpinnedLaunchers")
+        ):
+            stages["inventory"].add(Finding(item.code, item.location, item.message))
+        elif item.code.startswith("provenance."):
             stages["provenance"].add(_finding(item, strict=report.strict))
         elif item.code not in {"vendor-authority-ignored", "dangling-export"} and (
             _finding(item) not in stages["schema"].findings

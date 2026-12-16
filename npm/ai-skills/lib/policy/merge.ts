@@ -1,3 +1,5 @@
+import { loadGrants, trustFingerprint } from "../trust/grants.ts";
+import type { Trust } from "../trust/grants.ts";
 import { sha256 } from "../adapters/fs.ts";
 import type { Mode, Role } from "../adapters/types.ts";
 import type { AttestationRule, PolicyDocument, Transport } from "./schema.ts";
@@ -8,6 +10,7 @@ export interface PolicySource {
 }
 
 export interface Policy {
+  trust: Trust;
   sources: string[];
   modes: Map<string, Mode[]>;
   modeSources: Map<string, string[]>;
@@ -29,6 +32,7 @@ function intersect<T extends string>(left: T[] | undefined, right: T[]): T[] {
 /** Neither source order nor an empty allow-list can erase a restriction. */
 export function mergePolicy(inputs: PolicySource[]): Policy {
   const policy: Policy = {
+    trust: loadGrants(inputs),
     modes: new Map(),
     modeSources: new Map(),
     sources: inputs.map(({ path }) => path),
@@ -85,6 +89,7 @@ export function mergePolicy(inputs: PolicySource[]): Policy {
       "sha256:" +
       sha256(
         JSON.stringify({
+          trust: trustFingerprint(policy.trust),
           modes: [...policy.modes].sort(),
           roles: policy.roles,
           transports: policy.transports,

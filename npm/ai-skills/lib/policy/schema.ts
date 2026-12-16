@@ -2,6 +2,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 
 import manifest from "../../data/schema/ai-skills.v1.schema.json" with { type: "json" };
 import schema from "../../data/schema/policy.v1.schema.json" with { type: "json" };
+import type { TrustDocument } from "../trust/grants.ts";
 import type { Mode, Role } from "../adapters/types.ts";
 
 export type Transport = "npm" | "release-asset" | "git" | "file";
@@ -18,6 +19,7 @@ export interface AttestationRule {
 }
 
 export interface PolicyDocument {
+  trust?: TrustDocument;
   network?: "none" | "artifact-only" | "any";
   attestation?: AttestationRule & { required?: boolean };
   hosts?: Record<string, { modes: Mode[] }>;
@@ -31,7 +33,7 @@ export interface PolicyDocument {
   repoMaterialize?: "excluded" | "committed";
 }
 
-const ajv = new Ajv2020({ ownProperties: true, strictRequired: false });
+const ajv = new Ajv2020({ ownProperties: true, strictRequired: false, strictTuples: false });
 const standalone = ajv.compile<PolicyDocument>(schema);
 const embedded = ajv.compile<PolicyDocument>({
   $id: manifest.$id,

@@ -393,7 +393,7 @@ Install and update read the system file (`/etc/ai-skills/policy.yaml` or
 the consumer repository's `ai-skills.yaml` policy block and the profile's
 `policy` block, in that order. Vendor manifests supply no policy. Missing
 defaults impose no restrictions. An unreadable or malformed policy, unknown
-version or key (including `trust`), or missing explicitly named file stops the
+version or key, or missing explicitly named file stops the
 command. The [policy schema](../schemas/policy.v1.schema.json) applies to
 standalone files and profile blocks. The repository block can omit the policy
 version and also accepts existing manifest fields.
@@ -432,6 +432,52 @@ scope. An empty intersection, a forbidden explicit `--mode` or `--projector`,
 or a blocked locked mode fails before adapter planning. Use `sk doctor
 --migrate cursor` to change a locked route. The receipt records the effective
 policy fingerprint, or `null` when no policy applies.
+
+### Approving executable capabilities
+
+Lifecycle hooks and integration servers require explicit consumer approval.
+Rebuild older indexes containing these roles to supply the required
+`origin` and `execSurface` fields. Existing skill-only indexes remain valid.
+Review the local catalog with `sk plan --artifacts DIR`. The command reads
+`index.json` without executing commands or contacting endpoints. It shows
+new entries and a pasteable repository policy for each missing or stale grant.
+Install and update independently check the verified embedded index. Approval
+does not yet project executable roles into host configuration.
+
+```sh
+sk plan --artifacts dist/artifacts
+sk trust grant acme/tools:integration/github --artifacts dist/artifacts --target repo
+sk trust list
+sk trust revoke acme/tools:integration/github --target repo
+```
+
+The packaged catalog or `AI_SKILLS_ARTIFACTS` can supply the directory.
+Grant shows the exact arguments, launcher pins, events, endpoints and names
+of referenced secrets before asking for confirmation. The default target is
+`profile` in the local selection file. Use `--target repo` for the consumer
+manifest or `--target org` for the file named by `AI_SKILLS_POLICY`. Revoke
+removes approvals only from that target. List shows all sources.
+
+```yaml
+policy:
+  trust:
+    forbidUnpinnedLaunchers: true
+    grants:
+      - capability: acme/tools:integration/github
+        origin: github.com/acme/tools
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        commands:
+          - [npx, '@acme/github@1.2.3']
+        endpoints: []
+        events: []
+        secrets: [GITHUB_TOKEN]
+```
+
+Replace the example digest with the delivered capability's `treeDigest`.
+Standalone policy and profile policy use `apiVersion: ai-skills.dev/policy/v1`
+alongside `trust`. Any `trust: forbid`, disallowed role or denied origin
+overrides all grants. A vendor manifest containing a trust block fails
+validation. Keep consumer grants out of published vendor manifests.
 
 ## Host envelopes
 
