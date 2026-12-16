@@ -41,7 +41,7 @@ def checked_path(name: str) -> str:
 
 def skills(
     directory: Path, package: VerifiedPackage, kept: frozenset[str]
-) -> Iterator[tuple[str, str, bytes]]:
+) -> Iterator[tuple[str, str, bytes, int]]:
     """Project complete kept skill trees including their embedded resources.
 
     Args:
@@ -50,7 +50,7 @@ def skills(
         kept: Filtered capability IDs.
 
     Yields:
-        Capability ID, relative skill file path and exact file bytes.
+        Capability ID, relative path, exact bytes and canonical file mode.
 
     Raises:
         InstallError: For changed bytes, unsupported roles or unsafe trees.
@@ -82,6 +82,7 @@ def skills(
                     if stream is None:
                         raise InstallError(f"unreadable payload: {member.name}")
                     seen.add(relative)
-                    yield key, f"{name}/{relative}", stream.read()
+                    mode = 0o755 if member.mode & 0o100 else 0o644
+                    yield key, f"{name}/{relative}", stream.read(), mode
                 if "SKILL.md" not in seen:
                     raise InstallError(f"missing SKILL.md for {key}")

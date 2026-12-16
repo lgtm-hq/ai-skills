@@ -4,7 +4,7 @@ import base64
 import hashlib
 import json
 import os
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +31,17 @@ from ai_skills_engine.install.profile import (
 )
 from ai_skills_engine.install.strict_json import load_object
 
-type Changes = dict[str, tuple[bytes | None, bytes | None]]
+
+@dataclass(frozen=True)
+class _Image:
+    """One regular file, including its permissions even on a mode-only change."""
+
+    data: bytes
+    mode: int = 0o644
+
+
+type Changes = dict[str, tuple[_Image | None, _Image | None]]
+type Receipts = dict[str, dict[str, Any]]
 
 
 def _path(profile: Path, name: str) -> Path:
@@ -43,10 +53,12 @@ def _path(profile: Path, name: str) -> Path:
     return unlinked(Path.home(), name)
 
 
-def _read(path: Path) -> bytes | None:
+def _read(path: Path) -> _Image | None:
     """Distinguish a missing path from an existing empty file."""
     try:
-        return path.read_bytes()
+        with path.open("rb") as stream:
+            mode = os.fstat(stream.fileno()).st_mode & 0o777
+            return _Image(stream.read(), 0o644 if os.name == "nt" else mode)
     except FileNotFoundError:
         return None
 
@@ -56,12 +68,12 @@ def _hash(data: bytes | None) -> str | None:
     return None if data is None else "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def _write(path: Path, data: bytes | None) -> None:
+def _write(path: Path, data: _Image | None) -> None:
     """Apply one already-guarded operation."""
     if data is None:
         path.unlink(missing_ok=True)
     else:
-        atomic_write(path=path, data=data)
+        atomic_write(path=path, data=data.data, mode=data.mode)
 
 
 def _link_restore(
@@ -113,7 +125,18 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
     for name, record in records.items():
         if (
             not isinstance(record, dict)
-            or set(record) != {"before", "after"}
+            or set(record)
+            not in (
+                {"before", "after"},
+                {"before", "after", "beforeMode", "afterMode"},
+            )
+            or any(
+                type(mode) is not int or not 0 <= mode <= 0o777
+                for mode in (
+                    record.get("beforeMode", 0o644),
+                    record.get("afterMode", 0o644),
+                )
+            )
             or not isinstance(record["before"], str | None)
         ):
             raise InstallError("invalid rollback journal")
@@ -121,12 +144,17 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
         before = (
             None
             if record["before"] is None
-            else base64.b64decode(record["before"], validate=True)
+            else _Image(
+                base64.b64decode(record["before"], validate=True),
+                record.get("beforeMode", 0o644),
+            )
         )
         actual = _read(path)
         if partial and actual == before:
             continue
-        if _hash(actual) != record["after"]:
+        if _hash(actual.data if actual else None) != record["after"] or (
+            actual and actual.mode != record.get("afterMode", 0o644)
+        ):
             raise InstallError(f"rollback refused: edited path {path}")
         restore[path] = before
     if not partial:
@@ -168,11 +196,16 @@ def _commit(
     pending = path.with_suffix(".pending")
     if pending.exists():
         raise InstallError("interrupted transaction: run sk rollback before retrying")
-    changes["@profile"] = (_read(path), dump_profile(profile))
+    previous = _read(path)
+    changes["@profile"] = previous, _Image(
+        dump_profile(profile), previous.mode if previous else 0o644
+    )
     records = {
         name: {
-            "before": None if before is None else base64.b64encode(before).decode(),
-            "after": _hash(after),
+            "before": base64.b64encode(before.data).decode() if before else None,
+            "beforeMode": before.mode if before else 0o644,
+            "after": _hash(after.data if after else None),
+            "afterMode": after.mode if after else 0o644,
         }
         for name, (before, after) in changes.items()
         if before != after
@@ -189,16 +222,70 @@ def _commit(
             if not dest.is_symlink() or os.readlink(dest) != str(store):
                 raise InstallError(f"gateway link changed during install: {dest}")
             dest.unlink()
-        for name in records:
+        for name, (before, after) in changes.items():
             target = _path(path, name)
-            before, after = changes[name]
             if _read(target) != before:
                 raise InstallError(f"destination changed during install: {target}")
-            _write(target, after)
+            if before != after:
+                _write(target, after)
         pending.replace(path.with_suffix(".rollback"))
     except BaseException:
         _restore(path, pending, partial=True)
         raise
+
+
+def _claims(receipts: Receipts) -> dict[str, tuple[str, int | None]]:
+    """Coalesce identical claims, including owners outside a targeted operation."""
+    claims: dict[str, tuple[str, int | None]] = {}
+    for record in receipts.values():
+        for name, digest in record.get("paths", {}).items():
+            # Gateway records only tracked bytes. Older managed writes were 0644.
+            mode = (
+                record.get("pathModes", {}).get(name, 0o644)
+                if "transport" in record
+                else None
+            )
+            if name in claims and claims[name] != (digest, mode):
+                raise InstallError(f"destination collision: {name}")
+            claims[name] = digest, mode
+    return claims
+
+
+def _changes(
+    path: Path,
+    previous: Receipts,
+    following: Receipts,
+    touched: set[str],
+    payloads: dict[str, _Image],
+    links: Links,
+) -> Changes:
+    """Validate old ownership and plan one write per path after all claims settle."""
+    old = _claims(previous)
+    new = _claims(following)
+    changes: Changes = {}
+    for name in sorted(touched):
+        # A checked legacy link is detached once, before writing any child.
+        detached = any(name.startswith(link + "/") for link in links)
+        before = None if detached else _read(_path(path, name))
+        if name in old:
+            digest, mode = old[name]
+            if (
+                before is None
+                or _hash(before.data) != digest
+                or (os.name != "nt" and mode is not None and before.mode != mode)
+            ):
+                raise InstallError(f"edited or missing destination: {name}")
+        elif before is not None:
+            raise InstallError(
+                f"unowned destination: move {Path.home() / name} aside first"
+            )
+        # An untouched co-owner keeps its file when a selected package drops it.
+        after = payloads.get(name, before) if name in new else None
+        if after and os.name == "nt":
+            # Windows has no POSIX execute bit. Keep canonical modes in receipts.
+            after = _Image(after.data)
+        changes[name] = before, after
+    return changes
 
 
 def _project(
@@ -214,25 +301,16 @@ def _project(
     """Build the complete operation set without mutating destinations."""
     receipts = dict(result.profile.receipts)
     modes = dict(profile.modes)
-    changes: Changes = {}
-    selected = {package.id for package in result.packages}
-    claimed = {
-        name
-        for key, record in profile.receipts.items()
-        if key not in selected
-        for name in record.get("paths", {})
-    }
-    imported = set(profile.gateway_imports)
-    links: Links = {}
+    previous = dict(profile.receipts)
+    payloads: dict[str, _Image] = {}
+    touched: set[str] = set()
+    legacy, links = ownership(gateway, {item.id for item in result.packages})
     for package in result.packages:
-        old = profile.receipts.get(package.id, {})
-        local_links: Links = {}
-        if package.id in gateway.plugins:
-            old = {**old, **ownership(gateway, package.id, local_links)}
-            if links.keys() & local_links.keys():
-                raise InstallError("conflicting gateway skill ownership")
-            links.update(local_links)
-            imported.add(package.id)
+        old = previous.get(package.id, {})
+        if package.id in legacy:
+            old = {**old, **legacy[package.id]}
+            previous[package.id] = old
+        touched.update(old.get("paths", {}))
         hosts = sorted(set(request.agents) | set(old.get("hosts", [])))
         if not hosts or not set(hosts) <= DIRECTORIES.keys():
             raise InstallError("select a supported agent with -a")
@@ -241,39 +319,19 @@ def _project(
             modes[host] = "user-explode"
         if old.get("attestation") == "verified" and package.attestation != "verified":
             raise InstallError("refusing to downgrade an attested install")
-        files: dict[str, Any] = {}
-        owned = old.get("paths", {})
-        for _, name, data in skills(
+        files: dict[str, str] = {}
+        path_modes: dict[str, int] = {}
+        for _, name, data, mode in skills(
             request.artifacts, package, frozenset(result.result.capabilities)
         ):
+            image = _Image(data, mode)
+            digest = "sha256:" + hashlib.sha256(data).hexdigest()
             for host in hosts:
                 relative = DIRECTORIES[host] + "/" + name
-                if relative in claimed:
+                if payloads.setdefault(relative, image) != image:
                     raise InstallError(f"destination collision: {relative}")
-                claimed.add(relative)
-                skill = DIRECTORIES[host] + "/" + name.split("/", 1)[0]
-                target = Path.home() / relative
-                before = (
-                    None
-                    if skill in local_links
-                    else _read(_path(request.profile_path, relative))
-                )
-                if relative not in owned and before is not None:
-                    raise InstallError(
-                        f"unowned destination: move {target} aside before installing"
-                    )
-                if _hash(before) != owned.get(relative):
-                    raise InstallError(f"edited or unowned destination: {target}")
-                files[relative] = _hash(data)
-                changes[relative] = before, data
-        for relative in owned.keys() - files.keys():
-            if relative in claimed:
-                raise InstallError(f"destination collision: {relative}")
-            claimed.add(relative)
-            before = _read(_path(request.profile_path, relative))
-            if _hash(before) != owned[relative]:
-                raise InstallError(f"edited destination: {relative}")
-            changes[relative] = before, None
+                files[relative] = digest
+                path_modes[relative] = mode
         transport, _, ref = source.partition(":")
         receipts[package.id] = {
             **receipts[package.id],
@@ -284,6 +342,7 @@ def _project(
             "mode": "user-explode",
             "scope": "user",
             "paths": files,
+            "pathModes": path_modes,
             "defaultSource": default,
             "policyFingerprint": _hash(
                 json.dumps(policy.sources, sort_keys=True).encode()
@@ -291,11 +350,15 @@ def _project(
         }
     for name, hashes in links.items():
         check_store(name, hashes)
+    touched.update(payloads)
+    changes = _changes(
+        request.profile_path, previous, receipts, touched, payloads, links
+    )
     following = replace(
         result.profile,
         receipts=receipts,
         modes=modes,
-        gateway_imports=frozenset(imported),
+        gateway_imports=profile.gateway_imports.union(legacy),
     )
     return following, changes, links
 
@@ -369,7 +432,7 @@ def remove(
     profile = load_profile(path)
     receipts = dict(profile.receipts)
     artifacts = dict(profile.artifacts)
-    changes: Changes = {}
+    touched: set[str] = set()
     removed: list[tuple[str, str]] = []
     packages = select_packages(
         packages=[key for key, item in receipts.items() if "transport" in item],
@@ -391,19 +454,18 @@ def remove(
             if not any(name.startswith(DIRECTORIES[host] + "/") for host in selected):
                 retained[name] = expected
                 continue
-            before = _read(_path(path, name))
-            if _hash(before) != expected:
-                raise InstallError(f"edited or missing destination: {name}")
-            changes[name] = before, None
+            touched.add(name)
         if remaining:
             receipts[key] = {**record, "hosts": remaining, "paths": retained}
+            if "pathModes" in record:
+                receipts[key]["pathModes"] = {
+                    name: record["pathModes"][name] for name in retained
+                }
         else:
             del receipts[key], artifacts[key]
     if not removed:
         raise InstallError("no matching managed user installation")
-    for record in receipts.values():
-        if changes.keys() & record.get("paths", {}).keys():
-            raise InstallError("conflicting managed ownership, reconcile receipts")
+    changes = _changes(path, dict(profile.receipts), receipts, touched, {}, {})
     if not dry_run:
         with profile_lock(path):
             if profile != load_profile(path):

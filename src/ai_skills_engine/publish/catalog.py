@@ -42,7 +42,7 @@ def _marketplace(
     index: dict[str, Any],
     packages: tuple[VerifiedPackage, ...],
     policy: Policy,
-) -> dict[str, bytes]:
+) -> tuple[dict[str, bytes], set[str]]:
     """Render only the kept trees and their matching built-layout envelopes."""
     profile = load_profile(default_path(env=os.environ, home=Path.home()))
     filtered = filter_inventory(
@@ -53,6 +53,7 @@ def _marketplace(
     )
     kept = frozenset(filtered.capabilities)
     presentations = []
+    executables: set[str] = set()
     trees: dict[str, bytes] = {}
     for package in packages:
         author, plugin = package.id.split("/")
@@ -66,10 +67,13 @@ def _marketplace(
                 author=author,
             )
         )
-        for key, path, data in skills(directory, package, kept):
+        for key, path, data, mode in skills(directory, package, kept):
             if key.partition(":")[0] == package.id:
-                trees[f"plugins/{plugin}/skills/{path}"] = data
-    return trees | envelopes.generate(
+                name = f"plugins/{plugin}/skills/{path}"
+                trees[name] = data
+                if mode == 0o755:
+                    executables.add(name)
+    manifests = envelopes.generate(
         index=index,
         keep=kept,
         hosts=envelopes.ALL_HOSTS,
@@ -84,6 +88,7 @@ def _marketplace(
         ),
         packages=presentations,
     )
+    return trees | manifests, executables
 
 
 def _digest(path: Path) -> str:
@@ -187,8 +192,9 @@ def publish(
             tag=tag,
         )
     generated: dict[str, bytes] = {}
+    executables: set[str] = set()
     if transport == "git":
-        generated = _marketplace(directory, index, packages, policy)
+        generated, executables = _marketplace(directory, index, packages, policy)
     elif transport == "npm":
         generated["package.json"] = _manifest(tag, pins)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -213,6 +219,8 @@ def publish(
                 f"{digest}  {name}\n" for name, digest in sorted(checks.items())
             ).encode()
         envelopes.write_files(destination=stage, files=generated)
+        for name in executables:
+            (stage / name).chmod(0o755)
         stage.rename(output)
 
 

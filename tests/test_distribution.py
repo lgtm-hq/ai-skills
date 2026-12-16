@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import socket
 import tarfile
 from dataclasses import replace
@@ -10,20 +11,26 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from artifact_helpers import bake_fixture, tar_files
 from assertpy import assert_that
 from install_helpers import GOLDEN_DIGEST, forbid_resolution, profile_path
 
 from ai_skills_engine import cli
+from ai_skills_engine.artifacts.format import canonical_tar
 from ai_skills_engine.install import attestation, transport
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.policy import Policy
 from ai_skills_engine.install.profile import load_profile, write_profile
+from ai_skills_engine.manifest.edit import dump_document
+from ai_skills_engine.manifest.load import read_document
 from ai_skills_engine.publish import catalog
 
-pytest_plugins = ["install_helpers"]
+pytest_plugins = ["artifact_helpers", "install_helpers"]
 API = "apiVersion: ai-skills.dev/policy/v1\n"
 VERSION = "0.0.0-fixture"
 TAR = "fixture--tools.tar"
+HELPER = ".cursor/skills/peer/_shared/fixture/shared/scripts/run.py"
+MEMBER = "packages/fixture/tools/skill/" + HELPER.removeprefix(".cursor/skills/")
 
 
 def test_no_network_and_managed_update_from_second_directory(
@@ -187,6 +194,9 @@ def test_four_transports_share_one_generation(
     assert_that(
         (tmp_path / "git/plugins/tools/skills/peer/SKILL.md").is_file()
     ).is_true()
+    if os.name != "nt":
+        helper = tmp_path / "git/plugins/tools" / HELPER.removeprefix(".cursor/")
+        assert_that(helper.stat().st_mode & 0o777).is_equal_to(0o755)
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode="w:gz") as stream:
         stream.add(tmp_path / "npm", arcname="package")
@@ -340,7 +350,12 @@ def test_targeted_update_preserves_other_sources(consumer: Path, golden: Path) -
     assert_that(cli.main(args)).is_zero()
     path = profile_path(consumer)
     profile = load_profile(path)
-    other = {**profile.receipts["fixture/tools"], "ref": "/other", "paths": {}}
+    other = {
+        **profile.receipts["fixture/tools"],
+        "ref": "/other",
+        "paths": {},
+        "pathModes": {},
+    }
     combined = replace(
         profile,
         artifacts={**profile.artifacts, "another/extra": GOLDEN_DIGEST},
@@ -754,3 +769,290 @@ def test_gateway_import_refuses_unrecorded_store_files(
     assert_that((skill / extra_path).read_text(encoding="utf-8")).is_equal_to(
         "user notes"
     )
+
+
+@pytest.fixture
+def shared_catalog(artifact_repo: Path, tmp_path: Path) -> Path:
+    """Build two real archives that both include the peer skill and its helper."""
+    manifest = artifact_repo / "ai-skills.yaml"
+    document = read_document(manifest)
+    cap = {
+        "id": "extra",
+        "path": "skills/extra",
+        "requires": ["fixture/tools:skill/peer"],
+    }
+    document["packages"].append({"id": "extra", "capabilities": [cap]})
+    document["exports"].append("extra")
+    manifest.write_text(dump_document(document))
+    directory = artifact_repo / "skills/extra"
+    directory.mkdir()
+    (directory / "SKILL.md").write_text(
+        "---\nname: extra\ndescription: Another skill.\n---\n\n# Extra\n"
+    )
+    target = tmp_path / "built"
+    bake_fixture(root=artifact_repo, destination=target)
+    return target
+
+
+def _install(directory: Path, *bundles: str) -> int:
+    """Run the public managed install with an explicit package selection."""
+    flags = [value for bundle in bundles for value in ("--bundle", bundle)]
+    return cli.main(
+        [
+            "install",
+            "--global",
+            "--artifacts",
+            str(directory),
+            "-a",
+            "cursor",
+            "-y",
+            *flags,
+        ]
+    )
+
+
+@pytest.mark.parametrize("together", [True, False])
+def test_shared_skill_lifetime(
+    consumer: Path, shared_catalog: Path, together: bool
+) -> None:
+    """Each owner retains the same skill until its last managed removal."""
+    if together:
+        assert_that(_install(shared_catalog, "tools", "extra")).is_zero()
+    else:
+        assert_that(_install(shared_catalog, "tools")).is_zero()
+        assert_that(_install(shared_catalog, "extra")).is_zero()
+    path = profile_path(consumer)
+    helper = consumer / HELPER
+    original = helper.read_bytes()
+    records = load_profile(path).receipts
+    for package in ("fixture/tools", "fixture/extra"):
+        assert_that(records[package]["paths"][HELPER]).is_equal_to(
+            "sha256:" + hashlib.sha256(original).hexdigest()
+        )
+        assert_that(records[package]["pathModes"][HELPER]).is_equal_to(0o755)
+    assert_that(cli.main(["update", "--global", "--bundle", "tools"])).is_zero()
+    before = path.read_bytes()
+    remove = ["remove", "--global", "--bundle"]
+    assert_that(cli.main([*remove, "tools"])).is_zero()
+    assert_that(helper.read_bytes()).is_equal_to(original)
+    assert_that(load_profile(path).receipts).contains_only("fixture/extra")
+    assert_that(cli.main(["rollback"])).is_zero()
+    assert_that(path.read_bytes()).is_equal_to(before)
+    assert_that(cli.main([*remove, "tools"])).is_zero()
+    last = path.read_bytes()
+    assert_that(cli.main([*remove, "extra"])).is_zero()
+    assert_that(helper.exists()).is_false()
+    assert_that(cli.main(["rollback"])).is_zero()
+    assert_that(path.read_bytes()).is_equal_to(last)
+    assert_that(helper.read_bytes()).is_equal_to(original)
+    if os.name != "nt":
+        assert_that(helper.stat().st_mode & 0o777).is_equal_to(0o755)
+
+
+def test_update_drops_only_one_shared_claim(
+    consumer: Path, artifact_repo: Path, shared_catalog: Path
+) -> None:
+    """Rebuilding one package without its dependency leaves the other owner intact."""
+    assert_that(_install(shared_catalog, "extra", "tools")).is_zero()
+    path = profile_path(consumer)
+    before = path.read_bytes()
+    helper = consumer / HELPER
+    original = helper.read_bytes()
+    manifest = artifact_repo / "ai-skills.yaml"
+    document = read_document(manifest)
+    del document["packages"][1]["capabilities"][0]["requires"]
+    manifest.write_text(dump_document(document))
+    bake_fixture(root=artifact_repo, destination=shared_catalog)
+    assert_that(cli.main(["update", "--global", "--bundle", "extra"])).is_zero()
+    records = load_profile(path).receipts
+    assert_that(records["fixture/extra"]["paths"]).does_not_contain_key(HELPER)
+    assert_that(records["fixture/tools"]["paths"]).contains_key(HELPER)
+    assert_that(helper.read_bytes()).is_equal_to(original)
+    assert_that(cli.main(["rollback"])).is_zero()
+    assert_that(path.read_bytes()).is_equal_to(before)
+
+
+def _replace_helper(archive: Path, data: bytes, mode: int) -> None:
+    """Give the test catalog a new helper and pin its canonical archive."""
+    files = tar_files(archive)
+    files[MEMBER] = data, mode
+    raw = canonical_tar(files)
+    archive.write_bytes(raw)
+    archive.with_suffix(".tar.sha256").write_text(
+        f"{hashlib.sha256(raw).hexdigest()}  {archive.name}\n"
+    )
+
+
+@pytest.mark.parametrize("change", ["bytes", "mode"])
+@pytest.mark.parametrize("operation", ["together", "separate", "update"])
+def test_shared_destination_collision(
+    consumer: Path,
+    shared_catalog: Path,
+    capsys: pytest.CaptureFixture[str],
+    change: str,
+    operation: str,
+) -> None:
+    """An incompatible second projection never changes another owner's files."""
+    path = profile_path(consumer)
+    if operation != "together":
+        assert_that(_install(shared_catalog, "tools")).is_zero()
+    if operation == "update":
+        assert_that(_install(shared_catalog, "extra")).is_zero()
+    before = path.read_bytes() if path.exists() else None
+    archive = shared_catalog / "fixture--extra.tar"
+    data, mode = tar_files(archive)[MEMBER]
+    _replace_helper(
+        archive,
+        data if change == "mode" else b"changed",
+        0o644 if change == "mode" else mode,
+    )
+    if operation == "update":
+        result = cli.main(["update", "--global", "--bundle", "extra"])
+    elif operation == "separate":
+        result = _install(shared_catalog, "extra")
+    else:
+        result = _install(shared_catalog, "extra", "tools")
+    assert_that(result).is_equal_to(1)
+    assert_that(capsys.readouterr().err).contains("destination collision")
+    if before is None:
+        assert_that(path.exists()).is_false()
+        assert_that((consumer / HELPER).exists()).is_false()
+    else:
+        assert_that(path.read_bytes()).is_equal_to(before)
+        assert_that((consumer / HELPER).read_bytes()).is_equal_to(data)
+
+
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_import_shared_gateway_link_once(
+    consumer: Path, shared_catalog: Path, duplicate: bool
+) -> None:
+    """A later-sorted gateway owner authorizes a single reversible detachment."""
+    legacy = _gateway(consumer, receipt=True, linked=True)
+    if duplicate:
+        record = json.loads(legacy.read_bytes())
+        record["plugins"]["extra"] = record["plugins"]["tools"]
+        legacy.write_text(json.dumps(record))
+    skill = consumer / ".cursor/skills/peer"
+    target = skill.readlink()
+    assert_that(_install(shared_catalog, "extra", "tools")).is_zero()
+    assert_that(skill.is_symlink()).is_false()
+    assert_that((consumer / HELPER).is_file()).is_true()
+    assert_that(cli.main(["rollback"])).is_zero()
+    assert_that(skill.readlink()).is_equal_to(target)
+    assert_that((skill / "SKILL.md").read_bytes()).is_equal_to(b"old gateway bytes")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+@pytest.mark.parametrize("new_data", [True, False])
+def test_executable_helper_update_and_rollback(
+    consumer: Path, golden: Path, new_data: bool
+) -> None:
+    """Preserve executable updates and roll back byte and mode-only changes."""
+    assert_that(_install(golden, "tools")).is_zero()
+    helper = consumer / HELPER
+    assert_that(helper.stat().st_mode & 0o777).is_equal_to(0o755)
+    _replace_helper(golden / TAR, b"second version", 0o755)
+    assert_that(cli.main(["update", "--global"])).is_zero()
+    assert_that(helper.read_bytes()).is_equal_to(b"second version")
+    assert_that(helper.stat().st_mode & 0o777).is_equal_to(0o755)
+    previous = profile_path(consumer).read_bytes()
+    _replace_helper(
+        golden / TAR, b"third version" if new_data else b"second version", 0o644
+    )
+    assert_that(cli.main(["update", "--global"])).is_zero()
+    assert_that(helper.stat().st_mode & 0o777).is_equal_to(0o644)
+    assert_that(cli.main(["rollback"])).is_zero()
+    assert_that(profile_path(consumer).read_bytes()).is_equal_to(previous)
+    assert_that(helper.read_bytes()).is_equal_to(b"second version")
+    assert_that(helper.stat().st_mode & 0o777).is_equal_to(0o755)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_legacy_journal_defaults_to_regular_permissions(
+    consumer: Path, golden: Path
+) -> None:
+    """Older journals omitted permissions and always wrote regular 0644 files."""
+    _replace_helper(golden / TAR, b"old helper", 0o644)
+    assert_that(_install(golden, "tools")).is_zero()
+    assert_that(cli.main(["remove", "--global", "-a", "cursor"])).is_zero()
+    journal = profile_path(consumer).with_suffix(".rollback")
+    records = json.loads(journal.read_bytes())
+    for record in records.values():
+        del record["beforeMode"], record["afterMode"]
+    journal.write_text(json.dumps(records))
+    assert_that(cli.main(["rollback"])).is_zero()
+    helper = consumer / HELPER
+    assert_that(helper.read_bytes()).is_equal_to(b"old helper")
+    assert_that(helper.stat().st_mode & 0o777).is_equal_to(0o644)
+
+
+def test_coordinated_shared_update_and_rollback(
+    consumer: Path, artifact_repo: Path, shared_catalog: Path
+) -> None:
+    """All owners may advance together and roll back the file and both receipts."""
+    assert_that(_install(shared_catalog, "tools", "extra")).is_zero()
+    helper = consumer / HELPER
+    original = helper.read_bytes()
+    path = profile_path(consumer)
+    before = path.read_bytes()
+    source = artifact_repo / "shared/scripts/run.py"
+    source.write_bytes(source.read_bytes() + b"\n# new version\n")
+    bake_fixture(root=artifact_repo, destination=shared_catalog)
+    assert_that(cli.main(["update", "--global"])).is_zero()
+    assert_that(helper.read_bytes()).is_not_equal_to(original)
+    expected = "sha256:" + hashlib.sha256(helper.read_bytes()).hexdigest()
+    for receipt in load_profile(path).receipts.values():
+        assert_that(receipt["paths"][HELPER]).is_equal_to(expected)
+    assert_that(cli.main(["rollback"])).is_zero()
+    assert_that(path.read_bytes()).is_equal_to(before)
+    assert_that(helper.read_bytes()).is_equal_to(original)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_legacy_receipt_upgrade_restores_execute_bit(
+    consumer: Path, golden: Path
+) -> None:
+    """Old receipts tracked only digests and their files were installed as 0644."""
+    assert_that(_install(golden, "tools")).is_zero()
+    path = profile_path(consumer)
+    profile = load_profile(path)
+    for record in profile.receipts.values():
+        for name in record["paths"]:
+            (consumer / name).chmod(0o644)
+        del record["pathModes"]
+    write_profile(path, profile)
+    before = path.read_bytes()
+    helper = consumer / HELPER
+    assert_that(cli.main(["update", "--global"])).is_zero()
+    assert_that(helper.stat().st_mode & 0o777).is_equal_to(0o755)
+    helper.chmod(0o600)
+    assert_that(cli.main(["rollback"])).is_equal_to(1)
+    assert_that(helper.stat().st_mode & 0o777).is_equal_to(0o600)
+    helper.chmod(0o755)
+    assert_that(cli.main(["rollback"])).is_zero()
+    assert_that(helper.stat().st_mode & 0o777).is_equal_to(0o644)
+    assert_that(path.read_bytes()).is_equal_to(before)
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_second_gateway_import_uses_current_shared_receipt(
+    consumer: Path, shared_catalog: Path, linked: bool
+) -> None:
+    """A later import cannot re-detach a link or replay a superseded digest."""
+    legacy = _gateway(consumer, receipt=True, linked=linked)
+    record = json.loads(legacy.read_bytes())
+    record["plugins"]["extra"] = record["plugins"]["tools"]
+    legacy.write_text(json.dumps(record))
+    assert_that(_install(shared_catalog, "tools")).is_zero()
+    path = profile_path(consumer)
+    first = path.read_bytes()
+    skill = consumer / ".cursor/skills/peer"
+    installed = (skill / "SKILL.md").read_bytes()
+    assert_that(_install(shared_catalog, "extra")).is_zero()
+    assert_that(load_profile(path).receipts).contains_only(
+        "fixture/tools", "fixture/extra"
+    )
+    assert_that(cli.main(["rollback"])).is_zero()
+    assert_that(path.read_bytes()).is_equal_to(first)
+    assert_that(skill.is_symlink()).is_false()
+    assert_that((skill / "SKILL.md").read_bytes()).is_equal_to(installed)

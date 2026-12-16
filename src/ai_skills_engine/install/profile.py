@@ -165,7 +165,7 @@ def _artifacts(value: object) -> dict[str, str]:
 def _managed(record: dict[str, Any]) -> bool:
     """Require the complete managed receipt before trusting any owned paths."""
     return (
-        set(record)
+        set(record) - {"pathModes"}
         == {
             "digest",
             "attestation",
@@ -193,6 +193,17 @@ def _managed(record: dict[str, Any]) -> bool:
             isinstance(host, str) and host in PROFILE_HOSTS for host in record["hosts"]
         )
         and isinstance(record["paths"], dict)
+        and (
+            "pathModes" not in record
+            or (
+                isinstance(record["pathModes"], dict)
+                and record["pathModes"].keys() == record["paths"].keys()
+                and all(
+                    type(mode) is int and mode in (0o644, 0o755)
+                    for mode in record["pathModes"].values()
+                )
+            )
+        )
         and all(
             isinstance(name, str) and isinstance(pin, str) and DIGEST.fullmatch(pin)
             for name, pin in record["paths"].items()

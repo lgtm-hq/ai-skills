@@ -27,6 +27,7 @@ class Gateway:
 
     plugins: dict[str, dict[str, Any]] = field(default_factory=dict)
     paths: dict[str, Any] = field(default_factory=dict)
+    managed_paths: frozenset[str] = frozenset()
 
 
 def pending_imports(profile: Profile) -> Gateway:
@@ -71,7 +72,12 @@ def pending_imports(profile: Profile) -> Gateway:
                 and "transport" not in profile.receipts.get(key, {})
             ):
                 plugins[key] = plugin
-        return Gateway(plugins, document.get("paths", {}))
+        managed = frozenset(
+            name
+            for record in profile.receipts.values()
+            for name in record.get("paths", {})
+        )
+        return Gateway(plugins, document.get("paths", {}), managed)
     return Gateway()
 
 
@@ -163,29 +169,49 @@ def check_store(name: str, hashes: dict[str, str]) -> tuple[Path, Path]:
     return destination, store
 
 
-def _check_owner(gateway: Gateway, path: Path, owner: str, digest: str) -> None:
-    """Cross-check explicit journal ownership when present (v2 locks lack it)."""
-    if str(path) in gateway.paths:
-        entry = gateway.paths[str(path)]
-        if (
-            not isinstance(entry, dict)
-            or entry.get("owner") != owner
-            or entry.get("hash") != digest
-        ):
-            raise InstallError(f"conflicting gateway ownership: reconcile {path}")
+type _Claims = dict[Path, dict[str, str]]
 
 
-def ownership(gateway: Gateway, key: str, links: Links) -> dict[str, Any]:
-    """Translate a selected explode record without trusting its filesystem roots.
+def ownership(
+    gateway: Gateway, selected: set[str]
+) -> tuple[dict[str, dict[str, Any]], Links]:
+    """Cross-check selected plugin claims against the single gateway path owner.
 
     Args:
         gateway: Parsed global state.
-        key: Verified package identity.
-        links: Store links to detach transactionally, never write through.
+        selected: Verified package identities.
 
     Returns:
-        Hosts and owned regular files for the normal delivery hash guards.
+        Previous projections and the unique links to detach transactionally.
     """
+    claims: _Claims = {}
+    records = {}
+    links: Links = {}
+    for key in sorted(selected & gateway.plugins.keys()):
+        local: Links = {}
+        records[key] = _projection(gateway, key, local, claims)
+        for name, hashes in local.items():
+            if links.setdefault(name, hashes) != hashes:
+                raise InstallError(f"destination collision: {name}")
+    for path, owners in claims.items():
+        if len(set(owners.values())) != 1:
+            raise InstallError(f"destination collision: {path}")
+        if str(path) in gateway.paths:
+            entry = gateway.paths[str(path)]
+            if (
+                not isinstance(entry, dict)
+                or not isinstance(entry.get("owner"), str)
+                or entry["owner"] not in owners
+                or entry.get("hash") != owners[entry["owner"]]
+            ):
+                raise InstallError(f"conflicting gateway ownership: reconcile {path}")
+    return records, links
+
+
+def _projection(
+    gateway: Gateway, key: str, links: Links, claims: _Claims
+) -> dict[str, Any]:
+    """Translate a selected explode record without trusting its filesystem roots."""
     plugin = gateway.plugins[key]
     agents = plugin.get("agents")
     if not isinstance(agents, dict) or not agents:
@@ -217,18 +243,22 @@ def ownership(gateway: Gateway, key: str, links: Links) -> dict[str, Any]:
             ):
                 raise InstallError(f"invalid gateway file or hash: {relative}")
             name = f"{DIRECTORIES[host]}/{skill}"
+            # A prior import may have replaced this shared link or file.
+            # Delivery checks the current receipt and on-disk image instead.
+            if f"{name}/{child}" in gateway.managed_paths:
+                continue
             dest = unlinked(Path.home(), DIRECTORIES[host]) / skill
             if dest.is_symlink():
                 _, store = store_paths(name)
                 if os.readlink(dest) != str(store):
                     raise InstallError(f"unexpected gateway link: restore {dest}")
                 link_hash = hashlib.sha256(f"symlink:{store}".encode()).hexdigest()
-                _check_owner(gateway, dest, owner, link_hash)
-                _check_owner(gateway, store / child, owner, digest)
+                claims.setdefault(dest, {})[owner] = link_hash
+                claims.setdefault(store / child, {})[owner] = digest
                 links.setdefault(name, {})[child] = digest
             else:
                 if str(dest) in gateway.paths:
                     raise InstallError(f"gateway skill link was replaced: {dest}")
-                _check_owner(gateway, dest / child, owner, digest)
+                claims.setdefault(dest / child, {})[owner] = digest
                 paths[f"{name}/{child}"] = "sha256:" + digest
     return {"hosts": sorted(agents), "paths": paths}
