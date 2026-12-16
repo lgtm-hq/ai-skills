@@ -28,7 +28,9 @@ test("lists, reads and extracts a gzipped package through stdin", async () => {
     const archive = join(root, "launcher.tgz");
     const member = "package/package.json";
     const manifest = '{"name":"example"}';
-    await Bun.write(archive, new Bun.Archive({ [member]: manifest }, { compress: "gzip" }));
+    const tar = new Bun.Archive({ [member]: manifest });
+    await Bun.write(archive, Bun.gzipSync(await tar.bytes()));
+    expect(await Bun.file(archive).slice(0, 2).bytes()).toEqual(new Uint8Array([0x1f, 0x8b]));
     expect(runTar(archive, "list").trim().split("\n")).toContain(member);
     expect(runTar(archive, "manifest")).toBe(manifest);
     runTar(archive, { extractTo: root });
