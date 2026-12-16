@@ -1,0 +1,56 @@
+---
+import { getCollection, render } from 'astro:content';
+import MarkdownTools from '../../components/MarkdownTools.astro';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { groupDocs } from '../../lib/docs-nav';
+import { markdownSummary, markdownTitle } from '../../lib/markdown-text';
+import { docRoute, joinBase, markdownRoute, repoPathFromEntry } from '../../lib/routes';
+
+export async function getStaticPaths() {
+  const docs = await getCollection('docs');
+  const groups = groupDocs(docs);
+  return docs.map((doc) => ({
+    params: { slug: doc.id === 'index' ? undefined : doc.id },
+    props: { doc, groups },
+  }));
+}
+
+const { doc, groups } = Astro.props;
+const { Content } = await render(doc);
+const body = doc.body ?? '';
+const title = markdownTitle(body, doc.id);
+const description = markdownSummary(body) || `${title}, from the ai-skills documentation.`;
+const route = docRoute(doc.id);
+const base = import.meta.env.BASE_URL;
+const sourcePath = repoPathFromEntry(doc.filePath ?? `docs/${doc.id}.md`);
+---
+
+<BaseLayout title={title} description={description} markdownPath={markdownRoute(route)}>
+  <div class="doc-layout">
+    <article class="prose">
+      <MarkdownTools markdownPath={markdownRoute(route)} sourcePath={sourcePath} />
+      <Content />
+    </article>
+    <nav class="doc-sidebar" aria-label="Documentation" data-pagefind-ignore="all">
+      {
+        groups.map((group) => (
+          <>
+            <h2>{group.label}</h2>
+            <ul>
+              {group.docs.map((link) => (
+                <li>
+                  <a
+                    href={joinBase(base, docRoute(link.id))}
+                    aria-current={link.id === doc.id ? 'page' : undefined}
+                  >
+                    {link.title}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </>
+        ))
+      }
+    </nav>
+  </div>
+</BaseLayout>

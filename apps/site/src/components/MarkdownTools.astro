@@ -1,0 +1,46 @@
+---
+import { githubUrl, joinBase } from '../lib/routes';
+
+interface Props {
+  /** Raw Markdown mirror, relative to the base. */
+  markdownPath: string;
+  /** Source file, relative to the repository root. */
+  sourcePath: string;
+}
+
+const { markdownPath, sourcePath } = Astro.props;
+const href = joinBase(import.meta.env.BASE_URL, markdownPath);
+---
+
+<div class="page-tools" data-pagefind-ignore="all" data-markdown-tools data-markdown={href}>
+  <button type="button" class="js-only" data-copy-markdown>Copy for AI</button>
+  <a href={href} type="text/markdown">View .md</a>
+  <a href={githubUrl(sourcePath)}>Edit source on GitHub</a>
+  <p role="status" aria-live="polite" data-copy-status></p>
+</div>
+
+<script>
+  /** Copy the page's raw Markdown mirror; plain DOM, no framework island. */
+  function initMarkdownTools(): void {
+    for (const tools of document.querySelectorAll<HTMLElement>('[data-markdown-tools]')) {
+      const button = tools.querySelector<HTMLButtonElement>('[data-copy-markdown]');
+      const status = tools.querySelector<HTMLElement>('[data-copy-status]');
+      const href = tools.dataset.markdown;
+      if (!button || !status || !href || button.dataset.bound) continue;
+      button.dataset.bound = 'true';
+      button.addEventListener('click', async () => {
+        status.textContent = 'Copying Markdown…';
+        try {
+          const response = await fetch(href);
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          await navigator.clipboard.writeText(await response.text());
+          status.textContent = 'Markdown copied to the clipboard.';
+        } catch {
+          status.textContent = 'Copy failed. Use View .md and copy the text instead.';
+        }
+      });
+    }
+  }
+
+  initMarkdownTools();
+</script>

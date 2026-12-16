@@ -1,0 +1,118 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { loadSiteData } from '../../lib/load-site-data';
+import { joinBase, skillRoute } from '../../lib/routes';
+import { namedPackages } from '../../lib/site-data';
+
+const data = await loadSiteData();
+const base = import.meta.env.BASE_URL;
+const named = namedPackages(data).length;
+const total = data.skills.length;
+const sections = data.packages.map((entry) => ({
+  entry,
+  skills: data.skills.filter((skill) => skill.packageId === entry.id),
+}));
+---
+
+<BaseLayout
+  title="Skills catalog"
+  description={`Browse all ${total} first-party ai-skills skills across ${named} installable packages, with what each skill does and when an agent uses it.`}
+>
+  <h1>Skills catalog</h1>
+  <p class="lede">
+    {total} first-party skills in {named} installable packages. Install a whole package with
+    <code>sk install --bundle &lt;id&gt;</code> or a host marketplace.
+  </p>
+
+  <form class="filters js-only" id="skill-filters" role="search" aria-label="Filter skills" hidden>
+    <label>
+      Filter skills
+      <input type="search" id="skill-query" autocomplete="off" placeholder="commit, review, theme…" />
+    </label>
+    <label>
+      Package
+      <select id="skill-package">
+        <option value="">All packages</option>
+        {sections.map(({ entry }) => <option value={entry.id}>{entry.data.name}</option>)}
+      </select>
+    </label>
+  </form>
+  <p id="skill-count" role="status" aria-live="polite" data-skill-count={total}>
+    Showing {total} of {total} skills.
+  </p>
+
+  {
+    sections.map(({ entry, skills }) => (
+      <section
+        class="package"
+        id={`package-${entry.id}`}
+        aria-labelledby={`package-${entry.id}-title`}
+        data-package={entry.id}
+      >
+        <h2 id={`package-${entry.id}-title`}>
+          {entry.data.name}{' '}
+          {entry.data.grouped && <span class="tag">{entry.id}</span>}
+        </h2>
+        <p class="muted">{entry.data.description}</p>
+        <ul class="grid">
+          {skills.map((skill) => (
+            <li
+              class="card"
+              data-skill={skill.id}
+              data-search={`${skill.id} ${skill.description} ${entry.data.name}`.toLowerCase()}
+            >
+              <h3>
+                <a href={joinBase(base, skillRoute(skill.id))}>{skill.name}</a>
+              </h3>
+              <p>{skill.description}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))
+  }
+</BaseLayout>
+
+<script>
+  function initSkillFilter(): void {
+    const form = document.getElementById('skill-filters');
+    const query = document.getElementById('skill-query');
+    const pkg = document.getElementById('skill-package');
+    const count = document.getElementById('skill-count');
+    if (
+      !(form instanceof HTMLFormElement) ||
+      !(query instanceof HTMLInputElement) ||
+      !(pkg instanceof HTMLSelectElement) ||
+      !count
+    )
+      return;
+    form.hidden = false;
+    form.addEventListener('submit', (event) => event.preventDefault());
+    const sections = [...document.querySelectorAll<HTMLElement>('section[data-package]')];
+    const total = Number(count.dataset.skillCount);
+    const apply = (): void => {
+      const terms = query.value.toLowerCase().split(/\s+/).filter(Boolean);
+      let shown = 0;
+      for (const section of sections) {
+        const inPackage = !pkg.value || section.dataset.package === pkg.value;
+        let visible = 0;
+        for (const card of section.querySelectorAll<HTMLElement>('[data-skill]')) {
+          const text = card.dataset.search ?? '';
+          const match = inPackage && terms.every((term) => text.includes(term));
+          card.hidden = !match;
+          if (match) visible++;
+        }
+        section.hidden = visible === 0;
+        shown += visible;
+      }
+      count.textContent =
+        shown === 0
+          ? 'No skills match. Clear the filter to see all skills.'
+          : `Showing ${shown} of ${total} skills.`;
+    };
+    query.addEventListener('input', apply);
+    pkg.addEventListener('change', apply);
+  }
+
+  initSkillFilter();
+</script>

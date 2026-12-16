@@ -1,0 +1,178 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { installRecipes, verifyCommand } from '../lib/install';
+import { loadSiteData } from '../lib/load-site-data';
+import { joinBase } from '../lib/routes';
+import { namedPackages } from '../lib/site-data';
+
+const data = await loadSiteData();
+const base = import.meta.env.BASE_URL;
+const packages = namedPackages(data);
+const { version } = data.provenance;
+const recipes = installRecipes(version, packages[0]?.id ?? 'git-pr');
+const verify = verifyCommand(version);
+
+const sections = [
+  {
+    title: 'Skills catalog',
+    path: 'skills/',
+    text: `Every skill and package, filterable, with what each one does.`,
+  },
+  {
+    title: 'Host parity matrix',
+    path: 'parity/',
+    text: 'Which roles load in Claude Code, Codex and Cursor, per scope and delivery mode.',
+  },
+  {
+    title: 'Security and provenance',
+    path: 'security/',
+    text: 'Pinned artifacts, lineage, and the commit each vendor catalog is pinned to.',
+  },
+  { title: 'Concepts', path: 'docs/glossary/', text: 'One canonical term per concept.' },
+  {
+    title: 'Architecture decisions',
+    path: 'docs/adr/',
+    text: 'The records behind the engine, adapters, delivery modes and trust model.',
+  },
+  {
+    title: 'For AI agents',
+    path: 'llms.txt',
+    text: 'llms.txt, a single-fetch adoption packet, catalog.json and a Markdown copy of every page.',
+  },
+];
+---
+
+<BaseLayout
+  title="ai-skills"
+  description={`Validated agent skills for commits, reviews, pull requests and coding standards: ${data.skills.length} skills in ${packages.length} packages for Claude Code, Cursor, GitHub Copilot and Codex.`}
+>
+  <section aria-labelledby="hero-title">
+    <h1 id="hero-title">Agent skills for real engineering workflows</h1>
+    <p class="lede">
+      ai-skills is a canonical <a href="https://agentskills.io">Agent Skills</a> library. Its skills
+      for commits, reviews, pull requests and language standards ship as plugins for Claude Code,
+      Cursor, GitHub Copilot and Codex. Third-party vendor catalogs ship pinned to a commit.
+    </p>
+    <dl class="stats">
+      <div><dt>skills</dt><dd>{data.skills.length}</dd></div>
+      <div><dt>packages</dt><dd>{packages.length}</dd></div>
+      <div><dt>pinned vendor catalogs</dt><dd>{data.vendors.length}</dd></div>
+      <div><dt>release</dt><dd>{version}</dd></div>
+    </dl>
+  </section>
+
+  <section aria-labelledby="install">
+    <h2 id="install">Install</h2>
+    <p>
+      Pick your host. Commands pin release <code>{version}</code>; the npm version matches the git
+      tag <code>v{version}</code>.
+    </p>
+    <div class="tabs" data-tabs>
+      <div role="tablist" aria-label="Install for" class="js-only" hidden>
+        {
+          recipes.map((recipe, index) => (
+            <button
+              type="button"
+              role="tab"
+              id={`tab-${recipe.id}`}
+              aria-controls={`panel-${recipe.id}`}
+              aria-selected={index === 0 ? 'true' : 'false'}
+              tabindex={index === 0 ? 0 : -1}
+            >
+              {recipe.label}
+            </button>
+          ))
+        }
+      </div>
+      {
+        recipes.map((recipe) => (
+          <section
+            class="tab-panel"
+            id={`panel-${recipe.id}`}
+            aria-labelledby={`heading-${recipe.id}`}
+          >
+            <h3 id={`heading-${recipe.id}`}>{recipe.label}</h3>
+            <p>{recipe.summary}</p>
+            <pre class="command"><code>{recipe.commands.join('\n')}</code></pre>
+            {recipe.note && <p class="muted">{recipe.note.replace(/`/g, '')}</p>}
+          </section>
+        ))
+      }
+    </div>
+    <p>
+      Check the launcher with <code>{verify.command}</code>; it prints <code>{verify.expected}</code>.
+      For npm, private mirrors, git and offline installs, read
+      <a href={joinBase(base, 'docs/artifacts/#installing-a-pinned-distribution')}
+        >installing a pinned distribution</a
+      >.
+    </p>
+  </section>
+
+  <section aria-labelledby="explore">
+    <h2 id="explore">Explore</h2>
+    <ul class="grid">
+      {
+        sections.map((section) => (
+          <li class="card">
+            <h3>
+              <a href={joinBase(base, section.path)}>{section.title}</a>
+            </h3>
+            <p>{section.text}</p>
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+</BaseLayout>
+
+<script>
+  /** WAI-ARIA tabs with automatic activation; without JavaScript every panel shows. */
+  function initTabs(): void {
+    for (const root of document.querySelectorAll<HTMLElement>('[data-tabs]')) {
+      const list = root.querySelector<HTMLElement>('[role="tablist"]');
+      if (!list || root.classList.contains('is-enhanced')) continue;
+      const tabs = [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+      const select = (next: HTMLButtonElement, focus: boolean): void => {
+        for (const tab of tabs) {
+          const selected = tab === next;
+          tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+          tab.tabIndex = selected ? 0 : -1;
+          const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '');
+          if (panel) panel.hidden = !selected;
+        }
+        if (focus) next.focus();
+      };
+      for (const tab of tabs) {
+        const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '');
+        if (panel) {
+          panel.setAttribute('role', 'tabpanel');
+          panel.setAttribute('aria-labelledby', tab.id);
+          panel.tabIndex = 0;
+        }
+        tab.addEventListener('click', () => select(tab, false));
+        tab.addEventListener('keydown', (event) => {
+          const index = tabs.indexOf(tab);
+          const target =
+            event.key === 'ArrowRight'
+              ? tabs[(index + 1) % tabs.length]
+              : event.key === 'ArrowLeft'
+                ? tabs[(index - 1 + tabs.length) % tabs.length]
+                : event.key === 'Home'
+                  ? tabs[0]
+                  : event.key === 'End'
+                    ? tabs[tabs.length - 1]
+                    : undefined;
+          if (!target) return;
+          event.preventDefault();
+          select(target, true);
+        });
+      }
+      list.hidden = false;
+      root.classList.add('is-enhanced');
+      const first = tabs[0];
+      if (first) select(first, false);
+    }
+  }
+
+  initTabs();
+</script>

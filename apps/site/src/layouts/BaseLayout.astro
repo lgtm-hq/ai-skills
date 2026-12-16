@@ -1,0 +1,77 @@
+---
+import '@fontsource-variable/sora/wght.css';
+import '@fontsource-variable/jetbrains-mono/wght.css';
+import soraFont from '@fontsource-variable/sora/files/sora-latin-wght-normal.woff2?url';
+import Footer from '../components/Footer.astro';
+import Header from '../components/Header.astro';
+import { joinBase, PRODUCTION_BASE, SITE_ORIGIN } from '../lib/routes';
+import { SITE_THEMES } from '../lib/theme-tokens';
+import '../styles/global.css';
+
+interface Props {
+  title: string;
+  description: string;
+  /** Raw Markdown mirror of this page, relative to the base. */
+  markdownPath?: string;
+  noindex?: boolean;
+  /** Pagefind indexes only pages that set this. */
+  searchable?: boolean;
+}
+
+const { title, description, markdownPath, noindex = false, searchable = true } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const fullTitle = title === 'ai-skills' ? title : `${title} · ai-skills`;
+const routePath = Astro.url.pathname.startsWith(base)
+  ? Astro.url.pathname.slice(base.length)
+  : Astro.url.pathname.replace(/^\/+/, '');
+const canonical = `${SITE_ORIGIN}${joinBase(PRODUCTION_BASE, routePath)}`;
+const themeIds = SITE_THEMES.map((theme) => theme.id);
+---
+
+<!doctype html>
+<html lang="en" data-theme-ids={themeIds.join(' ')}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    {noindex && <meta name="robots" content="noindex" />}
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" type="image/svg+xml" href={joinBase(base, 'favicon.svg')} />
+    <link rel="sitemap" href={joinBase(base, 'sitemap-index.xml')} />
+    {
+      markdownPath && (
+        <link rel="alternate" type="text/markdown" href={joinBase(base, markdownPath)} />
+      )
+    }
+    <link rel="preload" href={soraFont} as="font" type="font/woff2" crossorigin />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="ai-skills" />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <script is:inline>
+      (function () {
+        var root = document.documentElement;
+        root.classList.add('js');
+        try {
+          var stored = localStorage.getItem('ai-skills-theme');
+          var ids = (root.dataset.themeIds || '').split(' ');
+          if (stored && ids.indexOf(stored) !== -1) root.dataset.theme = stored;
+        } catch (_) {
+          // Storage can be unavailable (private mode); the system theme applies.
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <Header />
+    <main id="main" tabindex="-1" data-pagefind-body={searchable ? '' : undefined}>
+      <div class="container">
+        <slot />
+      </div>
+    </main>
+    <Footer />
+  </body>
+</html>

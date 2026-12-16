@@ -3,7 +3,7 @@
   "version": "0.0.0-dev",
   "description": "Pinned installer gateway for first-party and vendor AI skills.",
   "license": "MIT",
-  "homepage": "https://github.com/lgtm-hq/ai-skills#readme",
+  "homepage": "https://lgtm-hq.github.io/ai-skills/",
   "bugs": {
     "url": "https://github.com/lgtm-hq/ai-skills/issues"
   },

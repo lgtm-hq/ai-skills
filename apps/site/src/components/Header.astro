@@ -1,0 +1,72 @@
+---
+import { joinBase } from '../lib/routes';
+import ThemeToggle from './ThemeToggle.astro';
+
+const base = import.meta.env.BASE_URL;
+const current = Astro.url.pathname;
+
+const items = [
+  { label: 'Start', path: '' },
+  { label: 'Skills', path: 'skills/' },
+  { label: 'Parity', path: 'parity/' },
+  { label: 'Security', path: 'security/' },
+  { label: 'Concepts', path: 'docs/glossary/' },
+  { label: 'ADRs', path: 'docs/adr/' },
+  { label: 'Docs', path: 'docs/' },
+].map((item) => ({ ...item, href: joinBase(base, item.path) }));
+
+/** The longest matching section wins, so /docs/adr/ marks ADRs, not Docs. */
+const active = items
+  .filter((item) => (item.path === '' ? current === item.href : current.startsWith(item.href)))
+  .sort((a, b) => b.href.length - a.href.length)[0];
+---
+
+<header class="site-header" data-pagefind-ignore="all">
+  <div class="container">
+    <a class="brand" href={joinBase(base, '')}>
+      <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+        <rect width="32" height="32" rx="7" fill="var(--site-accent)"></rect>
+        <path
+          d="M9 21.5 16 8l7 13.5M11.6 17h8.8"
+          fill="none"
+          stroke="var(--site-accent-ink)"
+          stroke-width="2.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"></path>
+      </svg>
+      ai-skills
+    </a>
+    <nav class="site-nav" aria-label="Main">
+      <ul>
+        {
+          items.map((item) => (
+            <li>
+              <a href={item.href} aria-current={item === active ? 'page' : undefined}>
+                {item.label}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
+    <div class="header-tools">
+      <form
+        class="header-search"
+        role="search"
+        aria-label="Site"
+        action={joinBase(base, 'search/')}
+        method="get"
+      >
+        <label class="sr-only" for="site-search-query">Search the documentation</label>
+        <input
+          id="site-search-query"
+          name="q"
+          type="search"
+          placeholder="Search docs"
+          autocomplete="off"
+        />
+      </form>
+      <ThemeToggle />
+    </div>
+  </div>
+</header>
