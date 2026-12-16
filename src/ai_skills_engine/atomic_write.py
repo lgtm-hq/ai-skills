@@ -28,7 +28,8 @@ def atomic_write(*, path: Path, data: bytes, mode: int = 0o644) -> None:
     )
     try:
         with os.fdopen(descriptor, "wb") as handle:
-            os.fchmod(handle.fileno(), mode)
+            if os.name != "nt":
+                os.fchmod(handle.fileno(), mode)
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())

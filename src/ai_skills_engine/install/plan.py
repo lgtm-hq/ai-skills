@@ -17,7 +17,7 @@ from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.filter import FilterResult, filter_inventory
 from ai_skills_engine.install.inventory import merge_indexes
 from ai_skills_engine.install.legacy import select_packages
-from ai_skills_engine.install.policy import load_policy
+from ai_skills_engine.install.policy import Policy, load_policy
 from ai_skills_engine.install.profile import MODES, Profile, load_profile
 from ai_skills_engine.install.selectors import DenyRule, Selector, SelectorKind
 from ai_skills_engine.install.verify import (
@@ -42,6 +42,7 @@ class Request:
     """Everything a plan may read.
 
     Attributes:
+        legacy_ids: Legacy packages eligible for a first managed update.
         command: ``install`` or ``update``.
         artifacts: Artifact directory.
         profile_path: Consumer profile path.
@@ -69,6 +70,7 @@ class Request:
     agents: tuple[str, ...] = ()
     mode: str | None = None
     scope: str | None = None
+    legacy_ids: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -111,23 +113,25 @@ def _packages(request: Request, profile: Profile, catalog: Sequence[str]) -> lis
                 vendor=request.vendor,
             )
         )
-    if not profile.artifacts:
+    installed = profile.artifacts.keys() | request.legacy_ids
+    if not installed:
         raise InstallError("update: the profile records no artifacts; run install")
-    stale = sorted(set(profile.artifacts) - set(catalog))
+    selected = list(
+        select_packages(
+            packages=sorted(installed),
+            skills=request.skills,
+            bundle=request.bundle,
+            vendor=request.vendor,
+        )
+    )
+    stale = sorted(set(selected) - set(catalog))
     if stale:
         raise InstallError(
             "stale profile entry: "
             + ", ".join(f"artifacts.{item}" for item in stale)
             + " is not in the artifact"
         )
-    return list(
-        select_packages(
-            packages=sorted(profile.artifacts),
-            skills=request.skills,
-            bundle=request.bundle,
-            vendor=request.vendor,
-        )
-    )
+    return selected
 
 
 def _check_selectors(
@@ -180,11 +184,12 @@ def _check_roots(
             raise InstallError(f"{package.id}: catalog index disagrees with artifact")
 
 
-def plan(request: Request) -> Plan:
+def plan(request: Request, *, effective: Policy | None = None) -> Plan:
     """Verify, filter and compute the next profile without writing.
 
     Args:
         request: Command request.
+        effective: Already authorized transport policy for managed delivery.
 
     Returns:
         Complete plan.
@@ -193,15 +198,14 @@ def plan(request: Request) -> Plan:
         InstallError: For any refused input.
     """
     profile = load_profile(request.profile_path)
-    policy = load_policy(
+    policy = effective or load_policy(
         repo_root=request.repo_root,
         profile_path=request.profile_path,
         profile=profile.policy,
         env=os.environ,
     )
-    # This entry point reads local artifact directories only. Future transports
-    # must pass this same check before opening their source.
-    policy.require_transport("file")
+    if effective is None:
+        policy.require_transport("file")
     candidates = set(MODES)
     if request.scope:
         candidates.discard(
@@ -233,7 +237,19 @@ def plan(request: Request) -> Plan:
     verified = verify_packages(
         directory=request.artifacts, packages=packages, pins=pins, policy=policy
     )
+    if (
+        effective is None
+        and not request.frozen
+        and any("transport" in profile.receipts.get(item.id, {}) for item in verified)
+    ):
+        raise InstallError(
+            "managed receipts require --global, refusing profile-only changes"
+        )
     _check_roots(verified, catalog)
+    if effective is not None and any(
+        item.index["engineVersion"] != catalog["engineVersion"] for item in verified
+    ):
+        raise InstallError("release version mismatch in embedded index")
     rules = [DenyRule(origin=item, source="profile") for item in profile.deny]
     rules += [DenyRule(origin=item, source="--deny-origin") for item in request.denies]
     result = filter_inventory(
@@ -254,6 +270,7 @@ def plan(request: Request) -> Plan:
         exclude=tuple(sorted(set(profile.exclude) | set(request.excludes))),
         deny=tuple(sorted(set(profile.deny) | set(request.denies))),
         modes=dict(profile.modes),
+        gateway_imports=profile.gateway_imports,
         policy=profile.policy,
     )
     current = Profile(
@@ -262,6 +279,7 @@ def plan(request: Request) -> Plan:
         exclude=tuple(sorted(set(profile.exclude))),
         deny=tuple(sorted(set(profile.deny))),
         modes=dict(profile.modes),
+        gateway_imports=profile.gateway_imports,
         policy=profile.policy,
     )
     return Plan(

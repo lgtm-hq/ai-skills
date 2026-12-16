@@ -52,6 +52,9 @@ export function requireTransport(policy: Policy, transport: string): void {
   if (!schema.$defs.transports.properties.allow.items.enum.includes(transport)) {
     throw new Error(`unclassified artifact transport: ${transport}`);
   }
+  if (policy.network === "none" && transport !== "file") {
+    throw new Error(`policy-blocked: network none forbids transport ${transport}`);
+  }
   if (policy.transports && !policy.transports.some((kind) => kind === transport)) {
     throw new Error(`policy-blocked: transport ${transport} by ${policy.sources.join(", ")}`);
   }

@@ -69,6 +69,8 @@ class Policy:
 
     sources: tuple[tuple[str, Document], ...] = ()
 
+    tag: str | None = None
+
     @property
     def denies(self) -> tuple[DenyRule, ...]:
         """Union repository and organization vetoes with their source paths."""
@@ -127,10 +129,22 @@ class Policy:
             and ("identities" in rule or "trustedRoot" in rule)
         ]
 
-    def require_transport(self, transport: str) -> None:
+    @property
+    def network(self) -> str:
+        """Return the narrowest network permission from all consumer sources."""
+        levels = ("none", "artifact-only", "any")
+        return levels[
+            min(
+                (levels.index(doc.get("network", "any")) for _, doc in self.sources),
+                default=2,
+            )
+        ]
+
+    def require_transport(self, transport: str, *, local: bool = False) -> None:
         """Require a classified transport allowed by every policy source.
 
         Args:
+            local: Whether the bytes are already installed locally.
             transport: Transport established by the reader, never artifact data.
 
         Raises:
@@ -139,6 +153,10 @@ class Policy:
         kinds = policy_schema()["$defs"]["transports"]["properties"]["allow"]["items"]
         if transport not in kinds["enum"]:
             raise InstallError(f"unclassified artifact transport: {transport}")
+        if not local and transport != "file" and self.network == "none":
+            raise InstallError(
+                f"policy-blocked: network none forbids transport {transport}"
+            )
         legacy = {"offline": "file", "git-marketplace": "git"}
         for path, doc in self.sources:
             value = doc.get("transports")

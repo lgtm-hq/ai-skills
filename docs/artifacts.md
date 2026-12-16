@@ -263,14 +263,76 @@ mode per host). An optional `policy` block can restrict these preferences.
 Reading is strict, and writes go to a temporary file that is renamed into
 place. An exclude, persisted or new, that matches nothing in the
 catalog fails with its name, and so does a recorded package missing from it.
-Projection into agent directories belongs to the destination adapters (#579).
-For now the commands report the verified packages and the kept set. The npm
-launcher forwards these options to the bundled engine unchanged. Without a
-bundled engine it refuses them and never falls back to TypeScript.
-`tests/fixtures/install/expected-kept.json` records the builder's kept sets for
-the golden artifact. pytest checks the builder and the install entry point
-against it, and `bun test` checks that the launcher reproduces the engine's
-output and exit status.
+
+### Installing a pinned distribution
+
+A global installation of `@lgtm-hq/ai-skills@1.4.0` selects its exact
+`@lgtm-hq/ai-skills-artifacts@1.4.0` dependency and the matching optional
+native package. Use Bun or npm with `--ignore-scripts`. Keep optional
+dependencies enabled. The registry may be an internal mirror.
+
+```sh
+sk list
+sk install --global
+sk install --global -a cursor --bundle git-pr -y
+sk update --global
+sk rollback --global
+```
+
+The picker shows installed and target versions. A default-source update uses
+the installed launcher's pinned version. Upgrade that package to select a new
+release. Explicit sources retain their exact ref, including absolute file
+paths, until an explicit `--from` changes the source. When multiple release
+sources are recorded, update them separately with `--bundle`. The profile
+records host, mode, scope, policy fingerprint and owned file hashes. Local
+edits stop replacement. Rollback restores the previous generation or recovers
+an interrupted transaction. Profile-only pins cannot authorize managed updates.
+
+Managed delivery supports `user-explode` for Cursor, Claude Code, Codex and
+Copilot. On upgrade, `sk update --global` or `sk install --global` imports the
+selected packages from `~/.ai-skills/state/user/receipt.json` (or the user
+receipt under `AI_SKILLS_STATE_DIR`). Only when that receipt is absent does
+the engine read the v2 `~/.ai-skills/lock.json`. It checks host roots and file
+hashes, then replaces owned links to `~/.agents/skills` with host-local copies.
+It leaves the shared store and gateway records intact. The profile records
+completed imports in `gatewayImports` so removal cannot revive a stale claim.
+If a hash differs, save local edits and restore the recorded bytes before
+retrying. Use the previous gateway for native registration, project delivery,
+adoption, repair and unsupported modes. Non-skill roles are unavailable.
+
+Use `sk remove --global -a cursor --bundle git-pr --dry-run` to preview a
+removal. Omit `--dry-run` to commit. Omitting the package selects all managed
+packages for that host. Omitting the host selects every host of the named
+package. Missing or edited files stop the entire operation. Rollback restores
+the prior files and profile, including original gateway links on import.
+Native marketplace consumers use the generated git repository separately.
+
+```sh
+sk install --global -a codex --from npm:@lgtm-hq/ai-skills-artifacts@1.4.0 -y
+sk install --global -a cursor --from release-asset:lgtm-hq/ai-skills@v1.4.0 -y
+sk install --global -a cursor --from git:https://git.example.org/team/skills.git@v1.4.0 -y
+```
+
+For offline use, verify `SHA256SUMS` and the runtime attestation before
+executing the runtime. Extract only the matching platform in a fresh directory.
+On Windows use `package/python/python.exe`. No system Python, uv, Node or Bun
+is needed for direct execution.
+
+```sh
+sha256sum --check SHA256SUMS
+tar -xzf ai-skills-linux-x64.tgz
+package/python/bin/python3 -I -B package/engine/__main__.py install --global -a cursor --from file:. -y
+```
+
+A local npm install is the fallback. Substitute the current platform.
+
+```sh
+npm install --global --ignore-scripts --offline --no-audit --no-fund ./catalog.tgz ./ai-skills-linux-x64.tgz ./launcher.tgz
+```
+
+Bun local archive selection is evidence only
+([upstream issue](https://github.com/oven-sh/bun/issues/47640)).
+Both clients are required for registry installations.
 
 ### Offline attestation
 
@@ -311,14 +373,20 @@ with its pin in one atomic rename. `sk doctor` reports the last recorded state,
 or `unknown` for pre-attestation pins. Receipts never authorize a later install.
 The legacy unsigned catalog cannot satisfy required provenance.
 
-Use the gateway for signed installs. It sets `_AI_SKILLS_JS_RUNTIME` and
-`_AI_SKILLS_VERIFIER` to its own executable and local helper, overriding any
-inherited values. The engine trusts this launcher environment. Do not pass
-those variables from untrusted sources when invoking Python directly.
-A standalone payload uses `verify-artifact` beside its interpreter in preference
-to either variable.
+The native package contains the offline verifier next to its interpreter.
+Registry, git and release downloads require signed subjects matching the
+pinned tag. Local development files without signatures obey the consumer's
+attestation requirement. A managed update cannot discard verified provenance.
 
 ### Organization policy
+
+`network` narrows from `any` through `artifact-only` to `none`.
+`transports.allow` lists intersect. Under `none`, only local bytes are eligible.
+Under `artifact-only`, only the selected artifact transport can use the network.
+The launcher has no update checker, GitHub API client or runtime downloader.
+Explicit npm retrieval uses a configured HTTPS registry URL from `.npmrc` or
+`bunfig.toml` and conventional tarball paths. For authenticated mirrors use
+the client's normal global installation and the local default source.
 
 Install and update read the system file (`/etc/ai-skills/policy.yaml` or
 `%ProgramData%\ai-skills\policy.yaml`), the file named by `AI_SKILLS_POLICY`,

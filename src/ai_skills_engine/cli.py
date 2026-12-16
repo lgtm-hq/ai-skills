@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Callable
+from importlib.metadata import version
 
 from ai_skills_engine import package_sync, validate_skills
 from ai_skills_engine.artifacts import cli as artifact_cli
@@ -16,8 +17,11 @@ from ai_skills_engine.commands import lock as lock_command
 from ai_skills_engine.commands import validate as validate_command
 from ai_skills_engine.generate import agents_md, marketplace, readme, skills_manifest
 from ai_skills_engine.install import cli as install_cli
+from ai_skills_engine.install.managed import maintenance
+from ai_skills_engine.install.plan import Command
 from ai_skills_engine.inventory import cli as inventory_cli
 from ai_skills_engine.manifest import cli as manifest_cli
+from ai_skills_engine.publish import catalog as publish_command
 from ai_skills_engine.selection import cli as selection_cli
 from ai_skills_engine.vendors import manage, repin
 
@@ -58,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         Selected command's exit code.
     """
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=version("ai-skills"))
     parser.add_argument("--repo-root", help="Repository root override")
     commands = parser.add_subparsers(dest="command", required=True)
     routes: dict[str, Callable[[list[str] | None], int]] = {
@@ -68,10 +73,15 @@ def main(argv: list[str] | None = None) -> int:
         "inventory": inventory_cli.main,
         "plan": selection_cli.main,
         "lock": lock_command.main,
+        "publish": publish_command.main,
         "build": build_command.main,
         "init": init_command.main,
         "validate": validate_command.main,
         "add": add_command.main,
+        "list": lambda args: install_cli.run(Command.INSTALL, args, listing=True),
+        "rollback": maintenance,
+        "remove": install_cli.remove_main,
+        "doctor": lambda args: maintenance(args, doctor=True),
         "install": install_cli.install_main,
         "update": install_cli.update_main,
     }

@@ -10,6 +10,7 @@
     "hosts": { "$ref": "#/$defs/hosts" },
     "roles": { "$ref": "#/$defs/roles" },
     "vendors": { "$ref": "#/$defs/vendors" },
+    "network": { "enum": ["none", "artifact-only", "any"] },
     "transports": { "$ref": "#/$defs/transports" },
     "attestation": { "$ref": "#/$defs/attestation" },
     "provenance": {

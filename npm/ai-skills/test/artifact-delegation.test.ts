@@ -76,6 +76,7 @@ async function stageEngine(): Promise<Engine> {
       AI_SKILLS_RUNTIME_ROOT: join(root, "payloads"),
       AI_SKILLS_NO_UPDATE_CHECK: "1",
       PYTHONDONTWRITEBYTECODE: "1",
+      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
       PYTHONPATH: [join(CHECKOUT_ROOT, "src"), purelib].join(delimiter),
     },
   };
@@ -181,7 +182,7 @@ describe("artifact install delegation", () => {
   }, 30000);
 
   test("without a bundled engine the parsed CLI refuses instead of filtering", () => {
-    // No payload override and no packaged data/runtime: the legacy CLI runs.
+    // A missing payload can never invoke an unmanaged gateway.
     const env = Object.fromEntries(
       Object.entries(engine.env).filter(([key]) => key !== "AI_SKILLS_RUNTIME_ROOT"),
     );
@@ -190,7 +191,7 @@ describe("artifact install delegation", () => {
       env,
     );
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("evaluated by the bundled ai-skills engine");
+    expect(result.stderr).toContain("Missing packaged runtime");
     expect(result.stdout).toBe("");
   });
 
@@ -334,4 +335,19 @@ test("the final re-exporter signs an upstream package under its own origin", asy
     if (origin.endsWith("/x")) expect(result.stderr).toContain("missing origin identity");
     else expect(result.status).toBe(0);
   }
+}, 30000);
+
+test("the launcher removes a managed Cursor bundle and restores it on rollback", async () => {
+  const home = join(engine.root, "remove-home");
+  await mkdir(home);
+  const env = { ...engine.env, HOME: home, USERPROFILE: home };
+  const sk = (...args: string[]) =>
+    invoke([process.execPath, join(PACKAGE_ROOT, "bin/skill.ts"), ...args], env);
+  const file = join(home, ".cursor/skills/peer/SKILL.md");
+  expect(sk("install", "--global", "--artifacts", GOLDEN, "-a", "cursor", "-y").status).toBe(0);
+  const before = readFileSync(file, "utf8");
+  expect(sk("remove", "--global", "-a", "cursor", "--bundle", "tools", "-y").status).toBe(0);
+  expect(existsSync(file)).toBe(false);
+  expect(sk("rollback", "--global").status).toBe(0);
+  expect(readFileSync(file, "utf8")).toBe(before);
 }, 30000);

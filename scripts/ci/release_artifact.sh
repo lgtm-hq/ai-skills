@@ -12,6 +12,9 @@ build)
   # unnecessarily build the same artifacts a second time.
   uv run ai-skills-engine build
   ;;
+assemble)
+  cp LICENSE NOTICE.md bundles.yaml dist/runtime/*.tgz dist/artifacts/
+  ;;
 upload)
   : "${BUNDLE:?missing provenance bundle}"
   : "${TAG:?missing release tag}"
@@ -41,6 +44,12 @@ upload)
   assets+=(dist/artifacts/index.json)
   jq -e --argjson count "${#assets[@]}" '
       (.packages | length) * 3 + 1 == $count' ai-skills.lock >/dev/null
+  if [[ -f dist/artifacts/SHA256SUMS ]]; then
+    (cd dist/artifacts && sha256sum --check SHA256SUMS)
+    assets=(dist/artifacts/*.tar* dist/artifacts/*.tgz* dist/artifacts/LICENSE*
+      dist/artifacts/NOTICE.md* dist/artifacts/bundles.yaml* dist/artifacts/SHA256SUMS
+      dist/artifacts/index.json.* dist/artifacts/index.json)
+  fi
   # Reject a partial previous generation before uploading anything. The
   # no-clobber uploader still guards against a concurrent writer after this check.
   gh release view "$TAG" --json assets | jq -e --args '
@@ -62,7 +71,7 @@ refresh-root)
   mv "$root.tmp" "$root"
   ;;
 *)
-  echo 'usage: release_artifact.sh build|upload|refresh-root' >&2
+  echo 'usage: release_artifact.sh build|assemble|upload|refresh-root' >&2
   exit 2
   ;;
 esac

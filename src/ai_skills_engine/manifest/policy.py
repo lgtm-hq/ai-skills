@@ -20,6 +20,7 @@ class Policy(Record):
     into committed ``repo-materialize`` output; absent means excluded output.
     """
 
+    network: Literal["none", "artifact-only", "any"] | None = None
     attestation: Mapping[str, object] | None = None
     provenance: Provenance | None = None
     deny: Deny | None = None

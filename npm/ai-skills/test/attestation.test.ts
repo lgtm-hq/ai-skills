@@ -73,6 +73,8 @@ test("real v0.33.0 release and private timestamped bundle verify without fetch o
       policy: { required: true, rules: [{ identities: [signer] }] },
     };
     expect(verifyAttestation(input)).toBe("verified");
+    expect(verifyAttestation({ ...input, tag: "v0.33.0" })).toBe("verified");
+    expect(verifyAttestation({ ...input, tag: "v0.33.1" })).toContain("identity mismatch");
     // The default release identity cannot be satisfied by the manifest job.
     expect(verifyAttestation({ ...input, policy: { required: true, rules: [] } })).toContain(
       "identity mismatch",

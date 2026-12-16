@@ -1,172 +1,98 @@
-"""Tests for ``scripts/ci/npm/publish_ai_skills_package.sh``."""
+"""Check the seven release archives and the trusted publication boundary."""
 
-from __future__ import annotations
-
+import io
+import json
 import os
-import stat
-import subprocess  # nosec B404 - tests only; run repo script via argv list without shell
+import subprocess  # nosec B404 - fixed repository script with a local npm stub
+import tarfile
 from pathlib import Path
 
+import pytest
 from assertpy import assert_that
 
-_SCRIPT = (
-    Path(__file__).resolve().parents[1]
-    / "scripts"
-    / "ci"
-    / "npm"
-    / "publish_ai_skills_package.sh"
+from ai_skills_engine.publish.catalog import TARGETS
+
+SCRIPT = (
+    Path(__file__).resolve().parents[1] / "scripts/ci/npm/publish_ai_skills_package.sh"
 )
+BASE = "@lgtm-hq/ai-skills"
+REGISTRY = "https://mirror.example/catalog"
+VERSION = "1.2.3"
 
 
-def _write_executable(*, path: Path, body: str) -> None:
-    """Write a shell script and mark it executable.
-
-    Args:
-        path: Destination path.
-        body: Script contents.
-    """
-    path.write_text(body, encoding="utf-8")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+def _pack(path: Path, **fields: object) -> None:
+    """Create a small npm archive containing just the manifest."""
+    data = json.dumps({"version": VERSION, **fields}).encode()
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo("package/package.json")
+        info.size = len(data)
+        archive.addfile(info, io.BytesIO(data))
 
 
-def _prepare_package(*, package_dir: Path, version: str) -> None:
-    """Create a minimal npm package.json for the publish script.
-
-    Args:
-        package_dir: Directory that will hold package.json.
-        version: Package version string.
-    """
-    package_dir.mkdir(parents=True, exist_ok=True)
-    package_dir.joinpath("package.json").write_text(
-        f'{{"name":"@lgtm-hq/ai-skills","version":"{version}"}}\n',
-        encoding="utf-8",
+@pytest.fixture
+def release(tmp_path: Path) -> Path:
+    """Stage a complete generation and a local recording npm client."""
+    output = tmp_path / "dist/publish"
+    files = output / "file"
+    files.mkdir(parents=True)
+    _pack(
+        output / "catalog.tgz",
+        name=BASE + "-artifacts",
+        aiSkills={"packages": {"test/tools": "sha256:" + "a" * 64}},
     )
-
-
-def _install_script_copy(*, repo_root: Path) -> Path:
-    """Copy the publish script into a fake repo so REPO_ROOT resolves there.
-
-    Args:
-        repo_root: Fake repository root.
-
-    Returns:
-        Path to the executable script copy.
-    """
-    script_dir = repo_root / "scripts" / "ci" / "npm"
-    script_dir.mkdir(parents=True)
-    script_path = script_dir / "publish_ai_skills_package.sh"
-    script_path.write_text(_SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
-    script_path.chmod(script_path.stat().st_mode | stat.S_IXUSR)
-    return script_path
-
-
-def _npm_stub(*, published: bool) -> str:
-    """Return a stub ``npm`` script body.
-
-    Args:
-        published: Whether ``npm view`` should report the version as present.
-
-    Returns:
-        Shell script source for the stub.
-    """
-    view_exit = "0" if published else "1"
-    view_echo = '  echo "0.5.4"\n' if published else ""
-    publish_guard = (
-        'echo "npm publish should not run" >&2\nexit 99\n'
-        if published
-        else (
-            'if [[ "$1" == "publish" ]]; then\n'
-            '  echo "publish dry-run ok"\n'
-            '  printf \'%s\\n\' "$@" > "${HOME}/npm-args.txt"\n'
-            "  exit 0\n"
-            "fi\n"
-            "exit 2\n"
-        )
+    for target in TARGETS:
+        _pack(files / f"ai-skills-{target}.tgz", name=f"{BASE}-{target}")
+    _pack(
+        files / "launcher.tgz",
+        name=BASE,
+        dependencies={BASE + "-artifacts": VERSION},
+        optionalDependencies={f"{BASE}-{target}": VERSION for target in TARGETS},
     )
-    return (
-        "#!/usr/bin/env bash\n"
-        'if [[ "$1" == "pack" ]]; then\n'
-        '  echo "pack dry-run ok"\n'
-        "  exit 0\n"
-        "fi\n"
-        'if [[ "$1" == "view" ]]; then\n'
-        f"{view_echo}"
-        f"  exit {view_exit}\n"
-        "fi\n"
-        f"{publish_guard}"
-    )
+    stub = tmp_path / "npm"
+    stub.write_text('#!/bin/sh\necho "$@" >> calls\n')
+    stub.chmod(0o755)
+    return tmp_path
 
 
-def _run_publish_script(
-    *,
-    tmp_path: Path,
-    version: str,
-    published: bool,
-) -> subprocess.CompletedProcess[str]:
-    """Run the publish script against a stubbed npm.
-
-    Args:
-        tmp_path: Temporary repository root.
-        version: Package version to write.
-        published: Whether the stub reports the version as already published.
-
-    Returns:
-        Completed process result.
-    """
-    _prepare_package(
-        package_dir=tmp_path / "npm" / "ai-skills",
-        version=version,
-    )
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    _write_executable(path=bin_dir / "npm", body=_npm_stub(published=published))
-    script_path = _install_script_copy(repo_root=tmp_path)
-    (tmp_path / "home").mkdir(exist_ok=True)
-    env = {
-        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
-        "LIVE": "0",
-        "NPM_DIST_TAG": "latest",
-        "HOME": str(tmp_path / "home"),
-    }
-    return subprocess.run(  # nosec B603 - test-local script copy
-        [str(script_path)],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=10,
+def _run(root: Path, *, live: bool) -> int:
+    """Execute the publisher in a synthetic checkout without registry access."""
+    return subprocess.run(  # nosec B603 - repository script and local test stub
+        [str(SCRIPT)],
+        cwd=root,
+        env={
+            "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+            "LIVE": "1" if live else "0",
+            "NPM_REGISTRY": REGISTRY,
+            "NPM_DIST_TAG": "next",
+            "TAG": "v" + VERSION,
+        },
+        timeout=30,
         check=False,
-    )
+    ).returncode
 
 
-def test_dry_run_exits_zero_when_version_already_published(
-    tmp_path: Path,
-) -> None:
-    """Dry-run succeeds after pack validation when the version exists."""
-
-    result = _run_publish_script(
-        tmp_path=tmp_path,
-        version="0.5.4",
-        published=True,
-    )
-
-    assert_that(result.returncode).is_equal_to(0)
-    assert_that(result.stdout).contains("pack dry-run ok")
-    assert_that(result.stdout).contains("DRY-RUN mode")
-    assert_that(result.stdout).contains("Already published")
-    assert_that(result.stdout).contains("@lgtm-hq/ai-skills@0.5.4")
+def test_dry_run_checks_archives_without_registry_access(release: Path) -> None:
+    """A dry run never needs npm or a registry, even for published versions."""
+    assert_that(_run(release, live=False)).is_zero()
+    assert_that((release / "calls").exists()).is_false()
 
 
-def test_dry_run_publishes_when_version_is_unpublished(tmp_path: Path) -> None:
-    """Dry-run packs, then runs npm publish --dry-run when unpublished."""
+def test_publish_uses_provenance_and_orders_dependencies(release: Path) -> None:
+    """Publish to the configured registry, launcher last."""
+    assert_that(_run(release, live=True)).is_zero()
+    calls = (release / "calls").read_text().splitlines()
+    assert_that(calls).is_length(7)
+    assert_that(calls[0]).contains("catalog.tgz")
+    assert_that(calls[-1]).contains("launcher.tgz")
+    for call in calls:
+        assert_that(call).starts_with("publish ").contains(
+            "--provenance", "--ignore-scripts", "--tag next", "--registry " + REGISTRY
+        )
 
-    result = _run_publish_script(
-        tmp_path=tmp_path,
-        version="9.9.9",
-        published=False,
-    )
 
-    assert_that(result.returncode).is_equal_to(0)
-    assert_that(result.stdout).contains("pack dry-run ok")
-    assert_that(result.stdout).contains("publish dry-run ok")
-    args = (tmp_path / "home" / "npm-args.txt").read_text(encoding="utf-8")
-    assert_that(args).contains("--dry-run")
+@pytest.mark.parametrize("file", ["catalog.tgz", "file/launcher.tgz"])
+def test_failed_preflight_publishes_nothing(release: Path, file: str) -> None:
+    """Even a malformed final archive blocks the first registry write."""
+    _pack(release / "dist/publish" / file, name=BASE, scripts={"install": "exit 0"})
+    assert_that(_run(release, live=True)).is_not_zero()
+    assert_that((release / "calls").exists()).is_false()

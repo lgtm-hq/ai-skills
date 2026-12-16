@@ -14,7 +14,10 @@ packed archive. Generated vendor scripts are upstream assets, not authored gatew
 JavaScript. The source guard checks tracked and new authored package files;
 historical research archives outside this package remain intact.
 
-Host-specific code lives only in `lib/adapters/` (ADR 0010). Each host directory
+## Legacy gateway regression fixtures
+
+The development suite retains the former gateway modules outside the release
+allowlist. Legacy host-specific code lives in `lib/adapters/` (ADR 0010). Each host directory
 (`claude-code/`, `copilot/`, `cursor/`, `codex/`) declares its host table entry
 (skill directory, CLI binary, label, native route) and its adapter;
 `shared/skill-explode.ts` is the multi-host explode engine. `registry.ts`
@@ -54,20 +57,22 @@ failed comparison pass.
 from that same commit. The scenario uses the real catalog reader with those
 paths, independent of current bundle membership, vendor pins, and bake output.
 
-ADR 0008 assigns future engine semantics to Python. If `data/runtime/` exists, the
+## Release launcher
+
+ADR 0008 assigns engine semantics to Python. The
 launcher selects a supported target and invokes its local interpreter with
 `engine/__main__.py`. `AI_SKILLS_RUNTIME_ROOT` supplies an alternate payload root
 for fixtures. Targets are `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`,
 and `windows-x64`. Unix interpreters are `python/bin/python3`; Windows uses
 `python/python.exe`. Arguments, inherited streams, signals, and status pass
 through directly. An explicitly selected missing/incomplete payload fails closed.
-Until #386 ships production bundles using #567, packages without a runtime retain
-the existing gateway commands.
+The release packer pins the catalog and all five optional native packages to
+the same version. Missing packages fail closed.
 
 `bun scripts/launcher-smoke.ts` stages a test interpreter and fixture entry point,
 then launches source and emitted code from an empty cwd with an empty PATH. It
 checks version/list output, literal arguments, stderr, status, child termination,
 stdin, and forwarded SIGINT/SIGTERM/SIGHUP. POSIX tests also check payload deaths
 from SIGPIPE, SIGUSR1, and SIGALRM: they produce nonzero statuses without activating
-a debugger. This certifies the launcher contract only;
-production Python payload packaging and delivery remain #386 work.
+a debugger. The release workflow also runs `scripts/test-distribution.ts` with
+the signed generation on each native platform.

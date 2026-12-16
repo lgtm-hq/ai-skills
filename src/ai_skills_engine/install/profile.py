@@ -14,7 +14,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
 
 import yaml
 
@@ -38,7 +38,16 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 PROFILE_HOSTS = frozenset({"claude-code", "codex", "copilot", "cursor"})
 MODES = frozenset(get_args(Mode.__value__))
 _KEYS = frozenset(
-    {"apiVersion", "artifacts", "exclude", "deny", "modes", "policy", "receipts"}
+    {
+        "apiVersion",
+        "artifacts",
+        "exclude",
+        "deny",
+        "modes",
+        "policy",
+        "receipts",
+        "gatewayImports",
+    }
 )
 
 
@@ -47,6 +56,7 @@ class Profile:
     """Typed consumer profile.
 
     Attributes:
+        gateway_imports: Bundles already migrated, including subsequent removals.
         receipts: Digest-bound attestation state, committed atomically with pins.
         artifacts: Pinned digest per qualified package ID.
         exclude: Persisted capability and package excludes.
@@ -60,7 +70,8 @@ class Profile:
     deny: tuple[str, ...] = ()
     modes: Mapping[str, Mode] = field(default_factory=dict)
     policy: Document | None = None
-    receipts: Mapping[str, dict[str, str]] = field(default_factory=dict)
+    receipts: Mapping[str, dict[str, Any]] = field(default_factory=dict)
+    gateway_imports: frozenset[str] = frozenset()
 
 
 def default_path(*, env: Mapping[str, str], home: Path) -> Path:
@@ -151,7 +162,56 @@ def _artifacts(value: object) -> dict[str, str]:
     return dict(value)
 
 
-def _receipts(value: object, pins: Mapping[str, str]) -> dict[str, dict[str, str]]:
+def _managed(record: dict[str, Any]) -> bool:
+    """Require the complete managed receipt before trusting any owned paths."""
+    return (
+        set(record) - {"pathModes"}
+        == {
+            "digest",
+            "attestation",
+            "hosts",
+            "mode",
+            "scope",
+            "paths",
+            "transport",
+            "ref",
+            "version",
+            "policyFingerprint",
+            "defaultSource",
+        }
+        and record["transport"] in ("npm", "git", "file", "release-asset")
+        and record["scope"] == "user"
+        and record["mode"] == "user-explode"
+        and isinstance(record["defaultSource"], bool)
+        and all(
+            isinstance(record[key], str) and record[key]
+            for key in ("ref", "version", "policyFingerprint")
+        )
+        and isinstance(record["hosts"], list)
+        and bool(record["hosts"])
+        and all(
+            isinstance(host, str) and host in PROFILE_HOSTS for host in record["hosts"]
+        )
+        and isinstance(record["paths"], dict)
+        and (
+            "pathModes" not in record
+            or (
+                isinstance(record["pathModes"], dict)
+                and record["pathModes"].keys() == record["paths"].keys()
+                and all(
+                    type(mode) is int and mode in (0o644, 0o755)
+                    for mode in record["pathModes"].values()
+                )
+            )
+        )
+        and all(
+            isinstance(name, str) and isinstance(pin, str) and DIGEST.fullmatch(pin)
+            for name, pin in record["paths"].items()
+        )
+    )
+
+
+def _receipts(value: object, pins: Mapping[str, str]) -> dict[str, dict[str, Any]]:
     """Reject detached or malformed records without using them as trust inputs."""
     if not isinstance(value, dict):
         raise InstallError("profile receipts must be a mapping")
@@ -159,7 +219,7 @@ def _receipts(value: object, pins: Mapping[str, str]) -> dict[str, dict[str, str
         if (
             package not in pins
             or not isinstance(record, dict)
-            or set(record) != {"digest", "attestation"}
+            or (set(record) != {"digest", "attestation"} and not _managed(record))
             or record["digest"] != pins[package]
             or record["attestation"] not in ("verified", "none")
         ):
@@ -237,7 +297,13 @@ def parse_profile(text: str, *, source: str) -> Profile:
         raise InstallError(f"{source}: apiVersion must be {PROFILE_API_VERSION}")
     try:
         artifacts = _artifacts(_present(document, "artifacts", {}))
+        imported = document.get("gatewayImports", [])
+        if not isinstance(imported, list) or not all(
+            isinstance(key, str) and PACKAGE_ID.fullmatch(key) for key in imported
+        ):
+            raise InstallError("invalid gatewayImports")
         return Profile(
+            gateway_imports=frozenset(imported),
             artifacts=artifacts,
             receipts=_receipts(document.get("receipts", {}), artifacts),
             exclude=_excludes(_present(document, "exclude", [])),
@@ -292,6 +358,8 @@ def dump_profile(profile: Profile) -> bytes:
         "deny": [{"origin": origin} for origin in sorted(set(profile.deny))],
         "modes": dict(sorted(profile.modes.items())),
     }
+    if profile.gateway_imports:
+        document["gatewayImports"] = sorted(profile.gateway_imports)
     if profile.receipts:
         document["receipts"] = dict(sorted(profile.receipts.items()))
     if profile.policy is not None:

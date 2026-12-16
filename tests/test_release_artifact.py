@@ -43,7 +43,9 @@ def test_artifact_workflow_builds_and_attests_one_generation() -> None:
     assert_that(steps.index(sign)).is_less_than(steps.index(publish))
     assert_that(build["run"]).is_equal_to("bash scripts/ci/release_artifact.sh build")
     assert_that(sign["uses"]).starts_with("actions/attest-build-provenance@")
-    assert_that(sign["with"]["subject-path"]).is_equal_to("dist/artifacts/*.tar")
+    assert_that(sign["with"]["subject-path"].splitlines()).contains(
+        "dist/artifacts/*.tar", "dist/artifacts/*.tgz", "dist/artifacts/index.json"
+    )
     assert_that(publish["env"]["BUNDLE"]).contains(
         f"steps.{sign['id']}.outputs.bundle-path"
     )

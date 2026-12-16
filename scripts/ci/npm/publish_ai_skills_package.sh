@@ -1,32 +1,36 @@
 #!/usr/bin/env bash
-# Publish the ai-skills npm package. Default mode verifies the tarball only.
-
+# Only the trusted publication step needs npm's OIDC/provenance implementation.
 set -euo pipefail
+: "${NPM_REGISTRY:?registry URL required}"
+: "${TAG:?release tag required}"
+targets=(darwin-arm64 darwin-x64 linux-arm64 linux-x64 windows-x64)
+archives=(dist/publish/catalog.tgz)
+for target in "${targets[@]}"; do
+  archives+=("dist/publish/file/ai-skills-$target.tgz")
+done
+archives+=(dist/publish/file/launcher.tgz)
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-PACKAGE_DIR="$REPO_ROOT/npm/ai-skills"
+# Validate the entire set before the first irreversible registry write.
+for archive in "${archives[@]}"; do
+  file="${archive##*/}"
+  tar -xOzf "$archive" package/package.json | jq -e --arg version "${TAG#v}" --arg file "$file" '
+    "@lgtm-hq/ai-skills" as $base |
+    .version == $version and (has("scripts") | not) and
+    (if $file == "launcher.tgz" then
+       .name == $base and (.optionalDependencies | length) == 5 and
+       all(.optionalDependencies[]; . == $version) and
+       .dependencies == {($base + "-artifacts"): $version}
+     elif $file == "catalog.tgz" then
+       .name == ($base + "-artifacts") and (has("dependencies") | not) and
+       (.aiSkills.packages | type == "object" and length > 0)
+     else
+       .name == ("@lgtm-hq/" + ($file | rtrimstr(".tgz"))) and (has("dependencies") | not)
+     end)' >/dev/null
+done
 
-package_name="$(cd "$PACKAGE_DIR" && node -p "require('./package.json').name")"
-package_version="$(cd "$PACKAGE_DIR" && node -p "require('./package.json').version")"
-
-# Always validate package contents locally before any registry publish path.
-# npm publish --dry-run fails when the version already exists, so packing is
-# the reliable dry-run content check.
-(cd "$PACKAGE_DIR" && npm pack --dry-run)
-
-publish_flags=(--access public --tag "${NPM_DIST_TAG:-latest}")
-if [[ "${LIVE:-0}" == "1" ]]; then
-  publish_flags+=(--provenance)
-else
-  publish_flags+=(--dry-run)
-  echo "DRY-RUN mode: no package will be published."
-  # npm publish --dry-run still errors when the version already exists on the
-  # registry. After pack validation above, treat that as a successful no-op.
-  if npm view "${package_name}@${package_version}" version >/dev/null 2>&1; then
-    echo "Already published: ${package_name}@${package_version} — nothing to do."
-    exit 0
-  fi
+if [[ "${LIVE:-0}" == 1 ]]; then
+  publish_flags=(--access public --tag "${NPM_DIST_TAG:-latest}" --registry "$NPM_REGISTRY" --provenance --ignore-scripts)
+  for archive in "${archives[@]}"; do
+    npm publish "$archive" "${publish_flags[@]}"
+  done
 fi
-
-(cd "$PACKAGE_DIR" && npm publish "${publish_flags[@]}")
