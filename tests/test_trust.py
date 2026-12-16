@@ -202,6 +202,40 @@ def test_confirm_list_and_revoke(
     )
 
 
+def test_grant_eof_leaves_policy_unchanged(
+    executable_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """EOF at confirmation is a quiet refusal, just like answering no."""
+    directory = tmp_path / "artifacts"
+    bake_fixture(root=executable_repo, destination=directory)
+    policy = tmp_path / "org.yaml"
+    policy.write_text("apiVersion: ai-skills.dev/policy/v1\n")
+    before = policy.read_bytes()
+    monkeypatch.setenv("AI_SKILLS_POLICY", str(policy))
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    args = [
+        "trust",
+        "grant",
+        CAP,
+        "--target",
+        "org",
+        "--repo-root",
+        str(executable_repo),
+        "--profile",
+        str(tmp_path / "profile.yaml"),
+        "--artifacts",
+        str(directory),
+    ]
+    assert_that(cli.main(args)).is_equal_to(1)
+    captured = capsys.readouterr()
+    assert_that(captured.out).contains("Grant in")
+    assert_that(captured.err).is_empty()
+    assert_that(policy.read_bytes()).is_equal_to(before)
+
+
 def test_unapproved_executables_never_reach_host(
     executable_repo: Path,
     consumer: Path,

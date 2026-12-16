@@ -287,7 +287,11 @@ def run(argv: list[str] | None = None, *, planning: bool = False) -> int:
             return 0
         review = _review(root=root, path=path, directory=args.artifacts, key=args.id)
         print(json.dumps(review, indent=2))
-        if input(f"Grant in {target}? [y/N] ").strip().lower() not in {"y", "yes"}:
+        try:
+            answer = input(f"Grant in {target}? [y/N] ")
+        except EOFError:
+            return 1
+        if answer.strip().lower() not in {"y", "yes"}:
             return 1
         with profile_lock(target):
             if review != _review(
