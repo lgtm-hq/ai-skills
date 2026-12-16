@@ -123,9 +123,9 @@ async function planRollback(
   const txn = await loadGeneration(dir, receipt);
   const ops: PlannedOp[] = [];
   const kept: string[] = [];
-  // Shared-file text as the inverses planned so far leave it, so a later
-  // inverse on the same path builds on it instead of re-reading the disk.
-  const texts = new Map<string, string | null>();
+  // Shared-file bytes as the inverses planned so far leave them, so a later
+  // inverse on the same path builds on them without decoding exact-byte restores.
+  const contents = new Map<string, Uint8Array | null>();
   const remaining: string[] = [];
   const simulated = new Map<string, string | null>();
   const occupied = new Set<string>();
@@ -219,25 +219,22 @@ async function planRollback(
             current,
             label,
             keep,
-            texts.get(op.path),
+            contents.get(op.path),
           );
           if (undone !== null) {
-            push(undone.op);
-            simulated.set(op.path, undone.op.kind === "write-file" ? undone.op.hash : null);
-            texts.set(op.path, undone.text);
+            push(undone);
+            simulated.set(op.path, undone.kind === "write-file" ? undone.hash : null);
+            contents.set(op.path, undone.kind === "write-file" ? undone.content : null);
           }
           removeCreated(begin.missing, base);
           break;
         }
         if (current === resultHash(op)) {
-          if (op.kind === "write-file" && op.shared) {
-            texts.set(
-              op.path,
-              pre.kind === "file" ? decodeShared(await txn.readObject("pre", pre.hash)) : null,
-            );
-          }
           if (pre.kind === "file") {
             const content = await txn.readObject("pre", pre.hash);
+            if (op.kind === "write-file" && op.shared) {
+              contents.set(op.path, content);
+            }
             push({
               content,
               hash: pre.hash,
@@ -255,6 +252,9 @@ async function planRollback(
                 : {}),
             });
           } else {
+            if (op.kind === "write-file" && op.shared) {
+              contents.set(op.path, null);
+            }
             push({ expectHash: current!, kind: "remove-owned", path: op.path });
             // Executor ops replace only files or absent paths today; restore
             // any other preimage kind the same way a removal is restored.
@@ -369,8 +369,8 @@ async function undoMarkerBlocks(
   current: string,
   label: string,
   keep: (path: string, why: string) => void,
-  simulated?: string | null,
-): Promise<{ op: JournalOp; text: string | null } | null> {
+  simulated?: Uint8Array | null,
+): Promise<JournalOp | null> {
   const decode = decodeShared;
   let written: string;
   let before: string;
@@ -378,8 +378,8 @@ async function undoMarkerBlocks(
   try {
     written = decode(await txn.readObject("post", op.hash));
     before = pre.kind === "file" ? decode(await txn.readObject("pre", pre.hash)) : "";
-    // The text an earlier-planned inverse on this path leaves, else the disk.
-    text = typeof simulated === "string" ? simulated : decode(await readFile(op.path));
+    // The bytes an earlier-planned inverse on this path leaves, else the disk.
+    text = simulated instanceof Uint8Array ? decode(simulated) : decode(await readFile(op.path));
   } catch {
     keep(op.path, `edited locally since ${label}`);
     return null;
@@ -426,21 +426,18 @@ async function undoMarkerBlocks(
     return null;
   }
   if (text === "" && pre.kind === "absent") {
-    return { op: { expectHash: current, kind: "remove-owned", path: op.path }, text: null };
+    return { expectHash: current, kind: "remove-owned", path: op.path };
   }
   const content = new TextEncoder().encode(text);
   return {
-    op: {
-      ...(op.confined ? { confined: true as const } : {}),
-      content,
-      expectHash: current,
-      hash: sha256(content),
-      kind: "write-file",
-      ...(op.mode === undefined ? {} : { mode: op.mode }),
-      path: op.path,
-      shared: true,
-    },
-    text,
+    ...(op.confined ? { confined: true as const } : {}),
+    content,
+    expectHash: current,
+    hash: sha256(content),
+    kind: "write-file",
+    ...(op.mode === undefined ? {} : { mode: op.mode }),
+    path: op.path,
+    shared: true,
   };
 }
 

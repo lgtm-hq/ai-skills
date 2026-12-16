@@ -604,7 +604,7 @@ async function planSharedFile(
   const created = input.options?.createdShared?.includes(consentKey) ?? false;
   if (items.length === 0) {
     // A complete inventory without this role retires its block.
-    if (recorded === undefined) {
+    if (input.kept.items === undefined || recorded === undefined) {
       return { notes: [], ops: [], roots: [] };
     }
     const repo = input.mode === "repo-materialize" ? (input.options?.repo ?? null) : null;

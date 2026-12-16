@@ -598,6 +598,49 @@ describe("round 7 edges", () => {
       await rm(root, { force: true, recursive: true });
     }
   });
+
+  test("rollback restores a valid .git/info/exclude containing non-UTF-8 bytes", async () => {
+    await withWorld({}, async (world) => {
+      const exclude = join(world.repo, ".git", "info", "exclude");
+      const original = new Uint8Array([0x23, 0x20, 0xff, 0xfe, 0x0a, 0x66, 0x6f, 0x6f, 0x0a]);
+      await mkdir(dirname(exclude), { recursive: true });
+      await writeFile(exclude, original);
+      await installWith(world, { agents: ["codex"], items: [RULE] });
+      const result = await rollbackGeneration({
+        env: env(world),
+        report: () => {},
+        scope: "project",
+      });
+      expect(result.kept).toEqual([]);
+      expect(new Uint8Array(await readFile(exclude))).toEqual(original);
+    });
+  });
+
+  test("omitted inventory does not retire a recorded shared-file marker block", async () => {
+    await withWorld({}, async (world) => {
+      const agents = join(world.repo, "AGENTS.md");
+      const plan = await ADAPTERS.forHost("codex", "repo-materialize")!.plan({
+        env: env(world),
+        fs: nodeReadOnlyFs,
+        host: "codex",
+        kept: {
+          description: "",
+          pluginId: PLUGIN,
+          skills: [],
+          version: "1",
+        },
+        mode: "repo-materialize",
+        options: {
+          markerBlocks: { [`${agents}#${PLUGIN}`]: "deadbeef" },
+        },
+        owned: [],
+        role: "instruction",
+        scope: "project",
+      });
+      expect(plan.ops).toEqual([]);
+      expect(plan.materialize).toBeUndefined();
+    });
+  });
 });
 
 describe("organization policy and role-only installs", () => {
