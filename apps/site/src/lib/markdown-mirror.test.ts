@@ -7,6 +7,7 @@ import {
   artifactLinkProblems,
   resolveSiteLink,
 } from "../../scripts/verify-agent-artifacts";
+import { markdownTitle } from "./markdown-text";
 import { closesFence, inlineDestinations, maskMarkdownCode, openingFence } from "./markdown-code";
 import { rewriteMirrorLinks, siteRepoRoot } from "./markdown-mirror";
 import { resolveRepoHref } from "./rehype-repo-links";
@@ -264,5 +265,34 @@ describe("fences and link destinations", () => {
     expect(artifactLinkProblems(brokenBare, [], files, "/ai-skills/")).toEqual([
       "docs.md: https://lgtm-hq.github.io/ai-skills/docs/missing.md does not resolve to a built file",
     ]);
+  });
+
+  it("rewrites quoted HTML attributes without Markdown escaping, supports single quotes, masks indented code, and keeps C# titles", () => {
+    expect(rewriteMirrorLinks('<a href="guide)v2.md">Guide</a>', source, options)).toBe(
+      '<a href="/ai-skills/docs/guide)v2.md">Guide</a>',
+    );
+    expect(rewriteMirrorLinks("<a href='glossary.md'>Glossary</a>", source, options)).toBe(
+      "<a href='/ai-skills/docs/glossary.md'>Glossary</a>",
+    );
+    expect(artifactHrefs('<a href="/ai-skills/docs/guide)v2.md">G</a>')).toEqual([
+      "/ai-skills/docs/guide)v2.md",
+    ]);
+    expect(artifactHrefs("<a href='/ai-skills/docs/glossary.md'>G</a>")).toEqual([
+      "/ai-skills/docs/glossary.md",
+    ]);
+    const htmlArtifacts = new Map<string, string>([
+      ["docs.md", '<a href="/ai-skills/docs/guide)v2.md">Guide</a>'],
+    ]);
+    expect(
+      artifactLinkProblems(htmlArtifacts, [], ["docs.md", "docs/guide)v2.md"], "/ai-skills/"),
+    ).toEqual([]);
+    const indented = "Intro\n\n    [example](glossary.md)\n\n[real](glossary.md)";
+    expect(rewriteMirrorLinks(indented, source, options)).toBe(
+      "Intro\n\n    [example](glossary.md)\n\n[real](/ai-skills/docs/glossary.md)",
+    );
+    expect(artifactHrefs(indented)).toEqual(["glossary.md"]);
+    expect(markdownTitle("# C#", "fallback")).toBe("C#");
+    expect(markdownTitle("# Topic#", "fallback")).toBe("Topic#");
+    expect(markdownTitle("# Topic ###", "fallback")).toBe("Topic");
   });
 });

@@ -115,6 +115,26 @@ export function maskMarkdownCode(markdown: string): MaskedMarkdown {
       index = end;
       continue;
     }
+    if (paragraph.length === 0 && /^(?: {4}|\t)/.test(line) && line.trim() !== "") {
+      const block = [line];
+      let end = index;
+      while (end + 1 < lines.length) {
+        const next = lines[end + 1] ?? "";
+        if (next.trim() === "" || /^(?: {4}|\t)/.test(next)) {
+          block.push(next);
+          end += 1;
+        } else {
+          break;
+        }
+      }
+      while (block.length > 1 && (block[block.length - 1] ?? "").trim() === "") {
+        block.pop();
+        end -= 1;
+      }
+      out.push(store(block.join("\n")));
+      index = end;
+      continue;
+    }
     if (line.trim() === "") {
       flush();
       out.push(line);

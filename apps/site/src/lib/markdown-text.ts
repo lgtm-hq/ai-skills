@@ -17,7 +17,7 @@ export function stripInlineMarkdown(text: string): string {
 
 /** First level-one ATX heading of a Markdown body, as plain text. */
 export function markdownTitle(body: string, fallback: string): string {
-  const heading = /^#[ \t]+(.+?)[ \t#]*$/m.exec(body)?.[1];
+  const heading = /^#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/m.exec(body)?.[1];
   return heading ? stripInlineMarkdown(heading) : fallback;
 }
 

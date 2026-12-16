@@ -411,7 +411,7 @@ export function artifactHrefs(text: string): string[] {
       parsedRanges.push({ start: match.index, end: match.index + match[0].length });
     }
   }
-  const htmlMatches = [...prose.matchAll(/\b(?:href|src)="([^"]+)"/g)];
+  const htmlMatches = [...prose.matchAll(/\b(?:href|src)=(["'])([^"']+)\1/g)];
   for (const match of htmlMatches) {
     if (match.index !== undefined) {
       parsedRanges.push({ start: match.index, end: match.index + match[0].length });
@@ -421,7 +421,7 @@ export function artifactHrefs(text: string): string[] {
   const hrefs = [
     ...inline.map(({ raw }) => unescapeMarkdownDestination(raw)),
     ...referenceMatches.map((match) => unescapeMarkdownDestination(match[1] ?? "")),
-    ...htmlMatches.map((match) => match[1] ?? ""),
+    ...htmlMatches.map((match) => match[2] ?? ""),
     ...[...bareScanText.matchAll(/https:\/\/lgtm-hq\.github\.io\/ai-skills\/[^\s)>"'`]*/g)].map(
       (match) => match[0].replace(/[.,;:]+$/, ""),
     ),

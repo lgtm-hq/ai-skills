@@ -24,6 +24,7 @@ name: Quality - Documentation Site
       - 'scripts/ci/site/**'
       - '.github/workflows/site-quality.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - 'apps/site/**'
