@@ -428,6 +428,9 @@
       "type": "object",
       "properties": {
         "apiVersion": { "$ref": "policy.v1.schema.json#/properties/apiVersion" },
+        "trust": {
+          "$ref": "policy.v1.schema.json#/$defs/trust"
+        },
         "network": { "$ref": "policy.v1.schema.json#/properties/network" },
         "attestation": { "$ref": "policy.v1.schema.json#/$defs/attestation" },
         "hosts": { "$ref": "policy.v1.schema.json#/$defs/hosts" },

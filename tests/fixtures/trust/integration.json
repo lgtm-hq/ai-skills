@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "remote": { "url": "https://example.org/mcp", "headers": { "Authorization": "${env:TOKEN}" } },
+    "local": { "command": "npx", "args": ["-y", "@acme/server@1.2.3", "a b", ""], "env": { "KEY": "${env:API_KEY}" } },
+    "other": { "command": "bunx", "args": ["tool"] },
+    "duplicate": { "command": "bunx", "args": ["tool"] }
+  }
+}

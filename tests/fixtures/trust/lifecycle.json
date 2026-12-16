@@ -1,0 +1,6 @@
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "echo 'a  b' && run" }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "echo 'a  b' && run" }] }]
+  }
+}

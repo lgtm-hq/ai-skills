@@ -23,6 +23,7 @@ from ai_skills_engine.inventory import cli as inventory_cli
 from ai_skills_engine.manifest import cli as manifest_cli
 from ai_skills_engine.publish import catalog as publish_command
 from ai_skills_engine.selection import cli as selection_cli
+from ai_skills_engine.trust import cli as trust_cli
 from ai_skills_engine.vendors import manage, repin
 
 
@@ -71,7 +72,12 @@ def main(argv: list[str] | None = None) -> int:
         "repin": repin.main,
         "package-sync": package_sync.main,
         "inventory": inventory_cli.main,
-        "plan": selection_cli.main,
+        "plan": lambda args: (
+            trust_cli.run(args, planning=True)
+            if trust_cli.artifact_plan(args or [])
+            else selection_cli.main(args)
+        ),
+        "trust": trust_cli.run,
         "lock": lock_command.main,
         "publish": publish_command.main,
         "build": build_command.main,

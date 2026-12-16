@@ -1,0 +1,16 @@
+{
+  "integration": {
+    "commands": [["bunx", "tool"], ["npx", "-y", "@acme/server@1.2.3", "a b", ""]],
+    "endpoints": ["https://example.org/mcp"],
+    "events": [],
+    "secrets": ["API_KEY", "TOKEN"],
+    "launchers": [{"tool":"bunx","pinned":false},{"tool":"npx","pinned":true}]
+  },
+  "lifecycle": {
+    "commands": [["sh", "-c", "echo 'a  b' && run"]],
+    "endpoints": [],
+    "events": ["PostToolUse", "SessionStart"],
+    "secrets": [],
+    "launchers": [{"tool":"sh","pinned":false}]
+  }
+}

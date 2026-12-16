@@ -156,6 +156,20 @@ def load_manifest(path: Path) -> Manifest:
     return cast(Manifest, decode(data, Manifest))
 
 
+def reject_vendor_trust(document: Mapping[str, Any]) -> None:
+    """Reject self-authorization before stripping other upstream policy.
+
+    Args:
+        document: Vendor manifest.
+
+    Raises:
+        ValueError: When a vendor declares a trust block.
+    """
+    policy = document.get("policy")
+    if "trust" in document or isinstance(policy, dict) and "trust" in policy:
+        raise ValueError("Invalid vendor manifest: trust is consumer-only")
+
+
 def load_consumer(
     path: Path,
     *,
@@ -183,6 +197,7 @@ def load_consumer(
 
     data = read_document(path)
     if ignore_authority:
+        reject_vendor_trust(data)
         data = {
             key: value
             for key, value in data.items()
@@ -199,6 +214,7 @@ def load_consumer(
         if root is None or not (root / "ai-skills.yaml").is_file():
             continue
         document = read_document(root / "ai-skills.yaml")
+        reject_vendor_trust(document)
         for key in tuple(document):
             if key in {"policy", "overrides"} or key.startswith("x-"):
                 diagnostics.append(
@@ -226,6 +242,7 @@ def load_consumer(
 
                 source_path(root=nested_root, relative="ai-skills.yaml")
                 nested_document = read_document(nested_root / "ai-skills.yaml")
+                reject_vendor_trust(nested_document)
                 nested_document = {
                     key: value
                     for key, value in nested_document.items()

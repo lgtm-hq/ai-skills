@@ -121,11 +121,28 @@ An artifact can arrive through a git marketplace repository, npm (including
 private mirrors), a release asset or an offline file. Restricted policy permits
 no install-time network bootstrap. Verify attestations when policy requires it.
 
-Executable content is denied by default. Trust grants are specific to capability,
-origin, digest, command, endpoint and event; new execution surface invalidates a
-grant. Nothing from a vendor runs during fetch, build or install. Flag unpinned
-`npx`, `uvx` and `docker` commands; policy can forbid them. Secrets are referenced
-externally.
+Lifecycle and integration capabilities are denied by default. The artifact
+index keeps the delivered JSON in `executionSurface` for compatibility and adds
+`origin` (the first lineage hop) and a deterministic `execSurface`. This contains
+`commands` as whole argv arrays, `endpoints`, `events`, `secrets` as variable
+names and `launchers` as tool and pinned pairs. Environment and header values
+must be `${env:NAME}` references. Hook strings become opaque `sh -c` arguments.
+Nothing from a vendor runs during fetch, build, planning or trust evaluation.
+
+Each [consumer grant](../artifacts.md#approving-executable-capabilities) under
+`policy.trust.grants` binds `capability`, `origin` and `digest` (the delivered
+`treeDigest`). One grant must cover every command, endpoint, event and secret
+name. Omitted sets are empty. Argument order, whitespace and empty strings
+matter. Missing grants, changed origins, changed bytes and additions yield
+`trust-missing`, `trust-origin-changed`, `trust-digest-changed` and
+`trust-new-surface` respectively. Unknown schemas or missing metadata fail
+closed. Any origin or role veto or `trust: forbid` wins. Vendor trust blocks
+are errors.
+
+Validation flags floating `npx`, `bunx`, `uvx`, `pipx run`, `docker run`
+and opaque shell commands as `unpinned-launcher`. Pin packages to exact versions
+and images to SHA-256 digests. Shell text requires approval in full.
+`trust.forbidUnpinnedLaunchers: true` rejects these launches even with a grant.
 
 ### Commands
 
@@ -137,7 +154,8 @@ externally.
 | `lock`                        | Record resolved selection in the lock.                                                           |
 | `build`                       | Build the artifact offline from locked, locally available inputs.                                |
 | `repin`                       | Update pins with a bake diff and advisory SemVer.                                                |
-| `plan`                        | Explain the build-plane resolution and policy trace.                                             |
+| `plan`                        | Explain author selection or show artifact trust decisions and proposed grants.                   |
+| `trust list/grant/revoke`     | Review and manage consumer grants.                                                               |
 | `install --dry-run`           | Show the install-plane filter result and adapter plan.                                           |
 | `install`, `update`, `remove` | Apply adapter plans under ADR 0010.                                                              |
 | `doctor`, `doctor --report`   | Inspect evidence and recorded state; report as in [ADR 0004](./0004-doctor-capability-probe.md). |

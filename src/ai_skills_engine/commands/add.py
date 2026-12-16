@@ -30,7 +30,7 @@ from ai_skills_engine.commands.mapping_scaffold import (
 from ai_skills_engine.lockfile import LOCK_FILENAME
 from ai_skills_engine.manifest.edit import ManifestDumper, patch_document
 from ai_skills_engine.manifest.identity import SEGMENT, matches, parse_id
-from ai_skills_engine.manifest.load import read_document
+from ai_skills_engine.manifest.load import read_document, reject_vendor_trust
 from ai_skills_engine.manifest.transaction import restore_files, snapshot_files
 from ai_skills_engine.manifest.validate import validate_document
 from ai_skills_engine.registry.ingest_checks import safe_diagnostic, validate_input_tree
@@ -161,6 +161,7 @@ def _upstream_entry(
         ValueError: If the upstream manifest is invalid or exports nothing.
     """
     upstream = read_document(tree / "ai-skills.yaml")
+    reject_vendor_trust(upstream)
     authority = {
         key: upstream.pop(key)
         for key in tuple(upstream)
