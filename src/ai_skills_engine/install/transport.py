@@ -34,10 +34,13 @@ def _registry(scope: str) -> str:
             default = (
                 registry.get("url") if isinstance(registry, dict) else registry
             ) or default
-            special = install.get("scopes", {}).get(scope)
-            scoped = (
-                special.get("url") if isinstance(special, dict) else special
-            ) or scoped
+            scopes = install.get("scopes")
+            if isinstance(scopes, dict):
+                bare = scope.lstrip("@")
+                special = scopes.get(bare) or scopes.get(f"@{bare}")
+                scoped = (
+                    special.get("url") if isinstance(special, dict) else special
+                ) or scoped
     for path in (
         Path(os.environ.get("NPM_CONFIG_USERCONFIG", home / ".npmrc")),
         Path(".npmrc"),

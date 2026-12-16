@@ -108,6 +108,11 @@ def store_paths(name: str) -> tuple[Path, Path]:
     return unlinked(home, parent) / skill, unlinked(home, ".agents/skills/" + skill)
 
 
+def _fail_walk(error: OSError) -> None:
+    """Reject unreadable gateway store directories instead of skipping them."""
+    raise InstallError(f"unreadable gateway store: {error.filename}") from error
+
+
 def check_store(name: str, hashes: dict[str, str]) -> tuple[Path, Path]:
     """Verify the original shared files before detaching or restoring a link.
 
@@ -121,6 +126,33 @@ def check_store(name: str, hashes: dict[str, str]) -> tuple[Path, Path]:
     destination, store = store_paths(name)
     if not isinstance(hashes, dict) or not hashes:
         raise InstallError(f"missing gateway hashes for {name}")
+    if not store.is_dir():
+        raise InstallError(f"edited gateway store: restore {store} before retrying")
+    expected = {checked_path(child) for child in hashes}
+    expected_dirs = {
+        parent
+        for child in expected
+        for parent in Path(child).parents
+        if parent != Path()
+    }
+    for root, dirs, files in os.walk(store, followlinks=False, onerror=_fail_walk):
+        root_path = Path(root)
+        for entry in dirs:
+            candidate = root_path / entry
+            if candidate.is_symlink() or candidate.is_junction():
+                raise InstallError(f"refusing linked destination: {candidate}")
+            if candidate.relative_to(store) not in expected_dirs:
+                raise InstallError(
+                    f"unowned path in gateway store: move {candidate} before retrying"
+                )
+        for entry in files:
+            candidate = root_path / entry
+            if candidate.is_symlink() or candidate.is_junction():
+                raise InstallError(f"refusing linked destination: {candidate}")
+            if candidate.relative_to(store).as_posix() not in expected:
+                raise InstallError(
+                    f"unowned path in gateway store: move {candidate} before retrying"
+                )
     for child, digest in hashes.items():
         path = unlinked(store, child)
         if (

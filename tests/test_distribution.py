@@ -383,6 +383,70 @@ def test_registry_environment_overrides_file_defaults(
     assert_that(transport._registry("@org")).is_equal_to("https://scoped.example")
 
 
+@pytest.mark.parametrize(
+    "entry",
+    [
+        'lgtm-hq = "https://mirror.example/"',
+        'lgtm-hq = { url = "https://mirror.example/" }',
+        '"@lgtm-hq" = "https://mirror.example/"',
+    ],
+)
+def test_registry_reads_bunfig_bare_and_prefixed_scopes(
+    consumer: Path, monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
+    """Bun's [install.scopes] works with or without a leading @."""
+    monkeypatch.delenv("npm_config_registry", raising=False)
+    monkeypatch.delenv("NPM_CONFIG_REGISTRY", raising=False)
+    monkeypatch.setenv("NPM_CONFIG_USERCONFIG", str(consumer / ".npmrc"))
+    (consumer / ".bunfig.toml").write_text(
+        '[install.scopes]\n"@lgtm-hq" = "https://home.example/"\n',
+        encoding="utf-8",
+    )
+    Path("bunfig.toml").write_text(
+        f"[install.scopes]\n{entry}\n",
+        encoding="utf-8",
+    )
+    assert_that(transport._registry("@lgtm-hq")).is_equal_to("https://mirror.example")
+
+
+def test_managed_source_honors_request_bundle(consumer: Path) -> None:
+    """Direct Request(bundle=...) updates narrow source selection to that bundle."""
+    from ai_skills_engine.install.managed import _source
+    from ai_skills_engine.install.plan import Command, Request
+    from ai_skills_engine.install.profile import Profile
+
+    tools_ref = str(consumer / "tools-catalog")
+    other_ref = str(consumer / "other-catalog")
+    profile = Profile(
+        artifacts={
+            "fixture/tools": "sha256:" + "a" * 64,
+            "fixture/other": "sha256:" + "b" * 64,
+        },
+        receipts={
+            "fixture/tools": {
+                "transport": "file",
+                "ref": tools_ref,
+                "defaultSource": False,
+            },
+            "fixture/other": {
+                "transport": "file",
+                "ref": other_ref,
+                "defaultSource": False,
+            },
+        },
+    )
+    request = Request(
+        command=Command.UPDATE,
+        artifacts=consumer,
+        profile_path=profile_path(consumer),
+        repo_root=consumer,
+        bundle="tools",
+    )
+    source, default = _source(request, profile, explicit=None)
+    assert_that(source).is_equal_to(f"file:{tools_ref}")
+    assert_that(default).is_false()
+
+
 def test_remove_selected_host_and_last_bundle(consumer: Path, golden: Path) -> None:
     """Narrow ownership on partial removal and restore the final pin on rollback."""
     install = ["install", "--global", "--artifacts", str(golden), "-y"]
@@ -620,3 +684,24 @@ def test_gateway_link_rollback_protects_new_files(consumer: Path, golden: Path) 
     assert_that((skill / "new.md").read_text()).is_equal_to("keep")
     assert_that((skill / "SKILL.md").exists()).is_true()
     assert_that(profile_path(consumer).with_suffix(".rollback").exists()).is_true()
+
+
+@pytest.mark.parametrize("extra_path", ["notes.md", "extra/notes.md"])
+def test_gateway_import_refuses_unrecorded_store_files(
+    consumer: Path, golden: Path, extra_path: str
+) -> None:
+    """Refuse to detach a gateway skill link when the store holds user-added files."""
+    _gateway(consumer, receipt=True, linked=True)
+    skill = consumer / ".cursor/skills/peer"
+    store = consumer / ".agents/skills/peer"
+    extra = store / extra_path
+    extra.parent.mkdir(parents=True, exist_ok=True)
+    extra.write_text("user notes", encoding="utf-8")
+    assert_that(
+        cli.main(["update", "--global", "--artifacts", str(golden)])
+    ).is_equal_to(1)
+    assert_that(profile_path(consumer).exists()).is_false()
+    assert_that(skill.is_symlink()).is_true()
+    assert_that((skill / extra_path).read_text(encoding="utf-8")).is_equal_to(
+        "user notes"
+    )

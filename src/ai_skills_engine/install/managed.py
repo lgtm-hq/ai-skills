@@ -27,7 +27,7 @@ def _source(
     default = not explicit
     if request.command is Command.UPDATE:
         selected = profile.artifacts.keys() | request.legacy_ids
-        if request.skills or request.vendor:
+        if request.skills or request.vendor or request.bundle:
             from ai_skills_engine.install.legacy import select_packages
 
             selected = set(
@@ -35,7 +35,7 @@ def _source(
                     packages=sorted(selected),
                     skills=request.skills,
                     vendor=request.vendor,
-                    bundle=None,
+                    bundle=request.bundle,
                 )
             )
         importing = selected & request.legacy_ids
