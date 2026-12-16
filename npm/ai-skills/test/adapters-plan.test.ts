@@ -3,6 +3,7 @@ import * as childProcess from "node:child_process";
 import * as fsPromises from "node:fs/promises";
 
 import { claudeCliAdapter } from "../lib/adapters/claude-code/cli.ts";
+import { envelopeTarget } from "../lib/adapters/envelope.ts";
 import { copilotCliAdapter } from "../lib/adapters/copilot/cli.ts";
 import { cursorDropAdapter } from "../lib/adapters/cursor/drop-adapter.ts";
 import { assertBuiltinPlan } from "../lib/adapters/index.ts";
@@ -194,13 +195,21 @@ describe("plan() purity", () => {
       const plan = await adapter.plan(input(host, { mode: "native-plugin" }));
       assertBuiltinPlan(plan);
       const envelope = `${HOME}/.ai-skills/native/${host}`;
+      // Claude keeps the name earlier installs registered; Copilot's is
+      // derived from its directory, so "already exists" can only be it.
+      const name = envelopeTarget(host, "user", { home: HOME }).marketplace;
+      expect(name).toBe(host === "claude-code" ? "ai-skills" : name);
+      expect(name === "ai-skills").toBe(host === "claude-code");
       expect(plan.roots).toEqual([envelope]);
-      expect(plan.hostScope).toBe("user");
+      expect(plan.registration).toMatchObject({ hostScope: "user", marketplace: name });
+      expect(plan.registration?.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
       const execs = plan.ops.filter((op) => op.kind === "host-exec");
       expect(execs.map((op) => op.argv)).toEqual([
         [binary, "plugin", "marketplace", "add", envelope, ...scope],
-        [binary, "plugin", "install", "review@ai-skills", ...scope],
+        [binary, "plugin", "install", `review@${name}`, ...scope],
       ]);
+      // A user registration does not depend on the working directory.
+      expect(execs.map((op) => op.cwd)).toEqual([undefined, undefined]);
       // No marketplace argument names a remote owner/repo source.
       for (const op of execs) {
         for (const argument of op.argv.slice(3)) {
@@ -226,58 +235,63 @@ describe("plan() purity", () => {
           ),
         ),
       ).toEqual({
-        name: "ai-skills",
+        name,
         owner: { name: "lgtm-hq" },
-        plugins: [{ description: "Review", name: "review", source: "./review", version: "1.2.3" }],
+        plugins: [
+          {
+            description: "Review",
+            name: "review",
+            source: "./review",
+            version: `1.2.3+sha256.${plan.registration!.digest.slice(7, 19)}`,
+          },
+        ],
       });
     },
   );
 
-  test("Claude Code passes --scope project to marketplace add, install and uninstall", async () => {
-    const plan = await claudeCliAdapter.plan(
-      input("claude-code", { mode: "native-plugin", scope: "project" }),
+  test("the published version binds the plugin to its content digest", async () => {
+    const one = await claudeCliAdapter.plan(input("claude-code", { mode: "native-plugin" }));
+    const other = await claudeCliAdapter.plan(
+      input(
+        "claude-code",
+        { mode: "native-plugin" },
+        { [`${CATALOG}/lint/SKILL.md`]: "# changed\n" },
+      ),
     );
-    expect(plan.hostScope).toBe("project");
-    const execs = plan.ops.filter((op) => op.kind === "host-exec");
-    expect(execs.map((op) => [op.argv, op.compensate])).toEqual([
-      [
-        [
-          "claude",
-          "plugin",
-          "marketplace",
-          "add",
-          `${HOME}/.ai-skills/native/claude-code`,
-          "--scope",
-          "project",
-        ],
-        null,
-      ],
-      [
-        ["claude", "plugin", "install", "review@ai-skills", "--scope", "project"],
-        ["claude", "plugin", "uninstall", "review@ai-skills", "--scope", "project"],
-      ],
-    ]);
+    // Same package version, different bytes: different pins.
+    expect(one.registration!.digest).not.toBe(other.registration!.digest);
+    const again = await claudeCliAdapter.plan(input("claude-code", { mode: "native-plugin" }));
+    expect(again.registration!.digest).toBe(one.registration!.digest);
   });
 
-  test("Claude Code reuses a recorded host scope instead of the request scope", async () => {
-    // A legacy project record has no host scope: its host CLI installed user-wide.
+  test("Claude Code project plans use the project's own envelope, scope and root", async () => {
+    const project = { [`${CWD}/.keep`]: "" };
     const plan = await claudeCliAdapter.plan(
-      input("claude-code", {
-        mode: "native-plugin",
-        options: { hostScope: "user" },
-        scope: "project",
-      }),
+      input("claude-code", { mode: "native-plugin", scope: "project" }, project),
     );
-    expect(plan.hostScope).toBe("user");
-    const install = plan.ops.find((op) => op.kind === "host-exec" && op.step === "plugin-install");
-    expect(install?.kind === "host-exec" ? install.compensate : null).toEqual([
-      "claude",
-      "plugin",
-      "uninstall",
-      "review@ai-skills",
-      "--scope",
-      "user",
+    const { marketplace, root } = envelopeTarget("claude-code", "project", { home: HOME }, CWD);
+    // Never the user's envelope or its shared name.
+    expect(root.startsWith(`${HOME}/.ai-skills/native/projects/`)).toBe(true);
+    expect(marketplace).not.toBe("ai-skills");
+    expect(plan.roots).toEqual([root]);
+    expect(plan.registration).toMatchObject({
+      hostScope: "project",
+      marketplace,
+      projectRoot: CWD,
+    });
+    const execs = plan.ops.filter((op) => op.kind === "host-exec");
+    expect(execs.map((op) => [op.argv, op.compensate, op.cwd])).toEqual([
+      [["claude", "plugin", "marketplace", "add", root, "--scope", "project"], null, CWD],
+      [
+        ["claude", "plugin", "install", `review@${marketplace}`, "--scope", "project"],
+        ["claude", "plugin", "uninstall", `review@${marketplace}`, "--scope", "project"],
+        CWD,
+      ],
     ]);
+    // Another project gets another envelope and name.
+    const other = envelopeTarget("claude-code", "project", { home: HOME }, "/virtual/other");
+    expect(other.root).not.toBe(root);
+    expect(other.marketplace).not.toBe(marketplace);
   });
 
   test.each([
@@ -414,11 +428,11 @@ describe("support reports", () => {
   const ids = (adapter: typeof claudeCliAdapter, req: SupportRequest) =>
     adapter.support(req).deviations.map((deviation) => deviation.id);
 
-  test("record only the remaining marketplace deviation (#584 removed scope and tag)", () => {
-    expect(ids(claudeCliAdapter, request("claude-code", { scope: "project" }))).toEqual([
-      "existing-marketplace-kept",
-    ]);
-    expect(ids(copilotCliAdapter, request("copilot"))).toEqual(["existing-marketplace-kept"]);
+  test("record the shared-name deviation only where the fixed user name is kept (#584)", () => {
+    expect(ids(claudeCliAdapter, request("claude-code"))).toEqual(["existing-marketplace-kept"]);
+    // Project and Copilot envelopes have names derived from their directory.
+    expect(ids(claudeCliAdapter, request("claude-code", { scope: "project" }))).toEqual([]);
+    expect(ids(copilotCliAdapter, request("copilot"))).toEqual([]);
   });
 
   test.each([

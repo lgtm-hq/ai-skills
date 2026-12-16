@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { runDoctor } from "../lib/doctor.ts";
@@ -12,14 +12,16 @@ import {
   deliveredTree,
   fakeHostExec,
   hostPlugins,
+  normalizeWorld,
   orphanPaths,
+  WORLD_MARKETPLACE,
   WORLD_PLUGIN,
   writeCatalog,
 } from "./fixtures/journal-world.ts";
 import type { World } from "./fixtures/journal-world.ts";
 
 const CHILD = join(PACKAGE_ROOT, "test/fixtures/journal-child.ts");
-const HOST_PLUGIN = `claude:${WORLD_PLUGIN}@ai-skills`;
+const HOST_PLUGIN = `claude:${WORLD_PLUGIN}@${WORLD_MARKETPLACE}`;
 
 /** Run one gateway command in a child; `crashAt` SIGKILLs it after or inside that op. */
 function runChild(
@@ -95,7 +97,9 @@ async function observe(world: World) {
     tree: await deliveredTree(world),
   };
   // Worlds differ only by their temporary root.
-  return JSON.parse(JSON.stringify(observed).replaceAll(world.root, "<root>")) as typeof observed;
+  return JSON.parse(
+    normalizeWorld(JSON.stringify(observed).replaceAll(world.root, "<root>")),
+  ) as typeof observed;
 }
 
 /** Run a crash at every op index in parallel batches. */
@@ -171,6 +175,36 @@ describe("crash injection", () => {
       );
     }, 240_000);
   }
+
+  test("recovery from another directory runs project commands in the recorded root", async () => {
+    await withWorld(async (world) => {
+      // Killed after the first op: the project-scoped host steps are still pending.
+      const crashed = await runChild(world, "install", 0);
+      expect(crashed.signal).toBe("SIGKILL");
+      const elsewhere = join(world.root, "elsewhere");
+      await mkdir(elsewhere, { recursive: true });
+      const host = fakeHostExec(world.registry);
+      const seen: Array<{ argv: string[]; cwd?: string }> = [];
+      await recoverState(
+        { cwd: elsewhere, home: world.home },
+        {
+          exec: async (command, args, options) => {
+            seen.push({ argv: [command, ...args], ...options });
+            return host(command, args);
+          },
+        },
+      );
+      const scoped = seen.filter((call) => call.argv.includes("--scope"));
+      expect(scoped.length).toBeGreaterThan(0);
+      const real = await realpath(world.cwd);
+      for (const call of scoped) {
+        expect(call.argv.slice(-2)).toEqual(["--scope", "project"]);
+        expect(call.cwd).toBe(real);
+      }
+      expect((await readReceipt("project", environment(world)))?.generation).toBe(1);
+      expect(await hostPlugins(world)).toEqual([HOST_PLUGIN]);
+    });
+  });
 
   test("doctor --repair finishes an interrupted install and reports it", async () => {
     await withWorld(async (world) => {

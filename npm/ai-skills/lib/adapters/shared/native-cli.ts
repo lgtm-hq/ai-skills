@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { lstat, realpath } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 
 import { HOST_DEFINITIONS, nativeRoute } from "../hosts.ts";
 import type { HostExecOp, Scope } from "../types.ts";
@@ -19,12 +21,32 @@ export const CLI_BY_AGENT: Readonly<Record<string, string>> = Object.fromEntries
  */
 export const FIRST_PARTY_MARKETPLACE = "ai-skills";
 
+/** Options a host command runs with. */
+export interface ExecOptions {
+  /** Working directory: the recorded project root of a project-scoped registration. */
+  cwd?: string;
+}
+
+/** Host CLI runner. */
+export type ExecFn = (
+  command: string,
+  args: string[],
+  options?: ExecOptions,
+) => Promise<ExecResult>;
+
 /**
- * Run a CLI plugin command.
+ * Run a CLI plugin command, in `options.cwd` when given.
  */
-export function spawnExec(command: string, args: string[]): Promise<ExecResult> {
+export function spawnExec(
+  command: string,
+  args: string[],
+  options: ExecOptions = {},
+): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => {
@@ -41,6 +63,48 @@ export function spawnExec(command: string, args: string[]): Promise<ExecResult> 
 }
 
 /**
+ * Refuse a recorded project root that is missing, not a directory, a symlink
+ * or no longer its own real path: a project-scoped host command run there
+ * would act on another project's settings.
+ *
+ * @throws {Error} Naming the command and the root.
+ */
+export async function assertExecRoot(argv: readonly string[], cwd: string): Promise<void> {
+  const refuse = (why: string) =>
+    new Error(`Refusing to run ${argv.slice(0, 3).join(" ")} in ${cwd}: ${why}`);
+  if (!isAbsolute(cwd)) {
+    throw refuse("the recorded project root is not absolute");
+  }
+  const info = await lstat(cwd).catch(() => null);
+  if (!info) {
+    throw refuse("the recorded project root is missing");
+  }
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw refuse("the recorded project root is not a real directory");
+  }
+  if ((await realpath(cwd)) !== cwd) {
+    throw refuse("the recorded project root is redirected");
+  }
+}
+
+/**
+ * Run `argv` through `exec`, in the recorded project root when one is given
+ * (checked first; never the process directory).
+ */
+export async function runHostCommand(
+  exec: ExecFn,
+  argv: readonly string[],
+  cwd: string | undefined,
+): Promise<ExecResult> {
+  const [command, ...args] = argv;
+  if (cwd === undefined) {
+    return exec(command!, args);
+  }
+  await assertExecRoot(argv, cwd);
+  return exec(command!, args, { cwd });
+}
+
+/**
  * `--scope <scope>` for a host CLI that takes it, else nothing (the host
  * registers user-wide and its adapter refuses other scopes).
  */
@@ -49,45 +113,87 @@ export function cliScopeArgs(agent: string, hostScope: Scope): string[] {
   return route?.kind === "cli" && route.scopeFlag ? ["--scope", hostScope] : [];
 }
 
-/**
- * Uninstall one plugin through a host CLI, at the host scope its install
- * record registered (legacy records: `user`).
- */
-export async function uninstallCliPlugin(args: {
-  agent: string;
-  pluginId: string;
+/** Where a recorded CLI registration lives. */
+export interface RegistrationTarget {
   hostScope: Scope;
+  /** Marketplace the plugin was installed from (legacy records: `ai-skills`). */
   marketplace?: string;
-  exec?: (command: string, cliArgs: string[]) => Promise<ExecResult>;
-}): Promise<void> {
-  const cli = cliForAgent(args.agent);
-  const exec = args.exec ?? spawnExec;
-  const marketplace = args.marketplace ?? FIRST_PARTY_MARKETPLACE;
-  const removed = await exec(cli, [
-    "plugin",
-    "uninstall",
-    `${args.pluginId}@${marketplace}`,
-    ...cliScopeArgs(args.agent, args.hostScope),
-  ]);
+  /** Recorded project root (project host scope). */
+  cwd?: string;
+}
+
+/**
+ * Uninstall one plugin through a host CLI, at the host scope, marketplace and
+ * project root its install record registered (legacy records: `user`,
+ * `ai-skills`).
+ */
+export async function uninstallCliPlugin(
+  args: RegistrationTarget & { agent: string; pluginId: string; exec?: ExecFn },
+): Promise<void> {
+  const op = cliUninstallOp(args.agent, args.pluginId, args);
+  const removed = await runHostCommand(args.exec ?? spawnExec, op.argv, op.cwd);
   if (removed.status !== 0 && !isAlreadyAbsent(removed)) {
-    throw new Error(`${cli} plugin uninstall failed: ${detail(removed)}`);
+    throw new Error(`${op.argv[0]} plugin uninstall failed: ${detail(removed)}`);
   }
 }
 
 /**
- * Host step that unregisters a first-party plugin at its recorded host
- * scope; compensated by reinstalling it at that same scope.
+ * Host step that unregisters a first-party plugin where its record says it
+ * was registered; compensated by reinstalling it there.
  */
-export function cliUninstallOp(agent: string, pluginId: string, hostScope: Scope): HostExecOp {
+export function cliUninstallOp(
+  agent: string,
+  pluginId: string,
+  target: RegistrationTarget,
+): HostExecOp {
   const cli = cliForAgent(agent);
-  const plugin = `${pluginId}@${FIRST_PARTY_MARKETPLACE}`;
-  const scope = cliScopeArgs(agent, hostScope);
+  const plugin = `${pluginId}@${target.marketplace ?? FIRST_PARTY_MARKETPLACE}`;
+  const scope = cliScopeArgs(agent, target.hostScope);
+  if (target.hostScope === "project" && target.cwd === undefined) {
+    throw new Error(`${agent} ${plugin}: a project-scoped registration needs its project root`);
+  }
   return {
     argv: [cli, "plugin", "uninstall", plugin, ...scope],
     compensate: [cli, "plugin", "install", plugin, ...scope],
+    ...(target.hostScope === "project" ? { cwd: target.cwd! } : {}),
     kind: "host-exec",
     step: "plugin-uninstall",
     tolerateAlreadyAbsent: true,
+  };
+}
+
+/** The host registration a plugin install or uninstall argv names. */
+export interface ParsedRegistration {
+  agent: string;
+  pluginId: string;
+  marketplace: string;
+  hostScope: Scope;
+}
+
+/**
+ * Parse `<cli> plugin install|uninstall <plugin>@<marketplace> [--scope s]`,
+ * or null for any other command.
+ */
+export function parseCliRegistration(argv: readonly string[]): ParsedRegistration | null {
+  const [cli, word, verb, target, ...rest] = argv;
+  const agent = Object.entries(CLI_BY_AGENT).find(([, binary]) => binary === cli)?.[0];
+  if (!agent || word !== "plugin" || (verb !== "install" && verb !== "uninstall") || !target) {
+    return null;
+  }
+  const at = target.lastIndexOf("@");
+  if (at <= 0) {
+    return null;
+  }
+  const flag = rest.indexOf("--scope");
+  const hostScope = flag === -1 ? "user" : rest[flag + 1];
+  if (hostScope !== "user" && hostScope !== "project") {
+    return null;
+  }
+  return {
+    agent,
+    hostScope,
+    marketplace: target.slice(at + 1),
+    pluginId: target.slice(0, at),
   };
 }
 

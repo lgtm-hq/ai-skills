@@ -1,4 +1,4 @@
-import { lstat, readdir, readlink, rmdir, unlink } from "node:fs/promises";
+import { lstat, readdir, readlink, realpath, rmdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
@@ -32,7 +32,7 @@ import {
 } from "./lockfile.ts";
 import { resolveScope } from "./options.ts";
 import { getPackageVersion } from "./package-version.ts";
-import { nativeRoute, recordedHostScope } from "./adapters/hosts.ts";
+import { nativeRoute, recordedMarketplace } from "./adapters/hosts.ts";
 import {
   nativeRoleEntryRoles,
   recordedFileRoles,
@@ -41,7 +41,11 @@ import {
 } from "./adapters/roles.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
-import { otherScopeHoldsCliRegistration } from "./adapters/shared/cli-registrations.ts";
+import {
+  assertDeliverableRecords,
+  otherScopeHoldsCliRegistration,
+  registeredHostScope,
+} from "./adapters/shared/cli-registrations.ts";
 import { cliUninstallOp } from "./adapters/shared/native-cli.ts";
 import {
   defaultStoreRoot,
@@ -131,10 +135,8 @@ export async function updateSkills(
     keepGenerations?: number | null;
   },
   dependencies: {
-    exec?: (
-      command: string,
-      args: string[],
-    ) => Promise<{ status: number; stderr: string; stdout: string }>;
+    /** Host CLI runner; `options.cwd` is a project registration's recorded root. */
+    exec?: import("./adapters/shared/native-cli.ts").ExecFn;
     hash?: typeof import("./lockfile.ts").hashFile;
     isInstalled?: Parameters<typeof pruneMissingLockEntries>[1];
     policyInputs?: PolicyInputs;
@@ -162,6 +164,17 @@ export async function updateSkills(
   });
   requireUnsignedCatalogAllowed(policy);
   requireTransport(policy, "file");
+  // Read-only pass (#584): a selected native record that cannot be delivered
+  // again at this scope is refused before the state lock, recovery or any
+  // write, whether or not it is stale. It is checked again under the lock.
+  const deliverable = (plugins: Record<string, import("./lockfile.ts").PluginLockEntry>) =>
+    assertDeliverableRecords(
+      plugins,
+      Object.keys(options.skills.length > 0 ? pickPlugins(plugins, options.skills) : plugins),
+      null,
+      scopeFromState(scope),
+    );
+  deliverable((await readInstallState(scope, environment)).plugins);
   return withStateSession(
     {
       env: environment,
@@ -186,6 +199,7 @@ export async function updateSkills(
             ? dependencies.isInstalled(pluginId, entry, lockScope)
             : isPluginInstalled(pluginId, entry, lockScope)),
       );
+      deliverable(session.view.plugins);
       const selected = await selectPlugins(prunedLock.plugins, options.skills, "update");
       const { vendors } = await loadVendors();
       const updated = [];
@@ -501,10 +515,8 @@ export async function removeSkills(
     keepGenerations?: number | null;
   },
   dependencies: {
-    exec?: (
-      command: string,
-      args: string[],
-    ) => Promise<{ status: number; stderr: string; stdout: string }>;
+    /** Host CLI runner; `options.cwd` is a project registration's recorded root. */
+    exec?: import("./adapters/shared/native-cli.ts").ExecFn;
     hash?: typeof hashFile;
     journal?: JournalHooks;
     lockEnvironment?: Parameters<typeof reconcileLock>[1];
@@ -1033,14 +1045,18 @@ async function removePlugin(
     }
   }
   for (const agent of lanes.cliNative) {
-    // The record's own host scope (legacy records: user) picks the
-    // registration; another scope still using it keeps it.
-    const hostScope = recordedHostScope(entry.agents[agent]!);
+    // The record's own registration (legacy records: user, `ai-skills`) is
+    // the one removed; another scope still using it keeps it. A project
+    // registration runs in this project's real root.
+    const install = entry.agents[agent]!;
+    const hostScope = registeredHostScope(agent, install);
+    const marketplace = recordedMarketplace(install);
     if (
       await otherScopeHoldsCliRegistration({
         agent,
         hostScope,
         lockEnvironment: context.environment,
+        marketplace,
         pluginId,
         scope: context.scope,
         warn: context.warn,
@@ -1048,7 +1064,11 @@ async function removePlugin(
     ) {
       continue;
     }
-    await ops.exec(cliUninstallOp(agent, pluginId, hostScope), {
+    const cwd =
+      hostScope === "project"
+        ? await realpath(resolve(context.environment?.cwd ?? process.cwd()))
+        : undefined;
+    await ops.exec(cliUninstallOp(agent, pluginId, { cwd, hostScope, marketplace }), {
       adapter: "gateway",
       host: agent,
       owner: pluginId,
@@ -1164,6 +1184,18 @@ async function selectPlugins(
     throw new Error(unknownBundleMessage(missing, await loadBundles(), command));
   }
   return Object.fromEntries(names.map((name) => [name, plugins[name]!]));
+}
+
+/**
+ * The named plugins that are recorded (unknown names are reported later).
+ */
+function pickPlugins(
+  plugins: Record<string, import("./lockfile.ts").PluginLockEntry>,
+  names: string[],
+): Record<string, import("./lockfile.ts").PluginLockEntry> {
+  return Object.fromEntries(
+    names.filter((name) => Object.hasOwn(plugins, name)).map((name) => [name, plugins[name]!]),
+  );
 }
 
 /** Registry fields the update path reads for a vendor. */

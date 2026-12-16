@@ -1877,7 +1877,8 @@ describe("runDoctor", () => {
           home,
           installExtras: {
             sourceSkills: reviewSources,
-            warn: () => {},
+            // The install performs the cutover (once, under its state lock).
+            warn: (message) => warnings.push(message),
             exec: async (command, args) => {
               execCalls.push([command, ...args]);
               const error: NodeJS.ErrnoException = new Error("not found");

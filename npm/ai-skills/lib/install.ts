@@ -48,11 +48,18 @@ import {
   removeLockedAgentProjection,
 } from "./doctor.ts";
 import { assertProjectorSupported, resolveProjector } from "./adapters/defaults.ts";
-import { assertNativeScope, hostIds, hostPluginsRoot, nativeRoute } from "./adapters/hosts.ts";
+import {
+  assertNativeScope,
+  hostIds,
+  hostPluginsRoot,
+  nativeRoute,
+  nativeScopeRejection,
+} from "./adapters/hosts.ts";
+import { assertDeliverableRecords } from "./adapters/shared/cli-registrations.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
 import { nodeReadOnlyFs } from "./adapters/fs.ts";
-import type { AdapterPlan, KeptItem, Mode, Scope } from "./adapters/types.ts";
+import type { AdapterPlan, CliRegistration, KeptItem, Mode } from "./adapters/types.ts";
 import { defaultStoreRoot, resolveExplodeSourceSkills } from "./adapters/shared/skill-explode.ts";
 import {
   adapterFingerprints,
@@ -818,10 +825,8 @@ export async function install(
   now: () => Date = () => new Date(),
   lockEnvironment: LockEnvironment | null = {},
   extras: {
-    exec?: (
-      command: string,
-      args: string[],
-    ) => Promise<{ status: number; stderr: string; stdout: string }>;
+    /** Host CLI runner; `options.cwd` is a project registration's recorded root. */
+    exec?: import("./adapters/shared/native-cli.ts").ExecFn;
     /** Compose and report the adapter plans instead of applying them. */
     /**
      * Compose and report instead of applying: receives the adapter plans, or,
@@ -878,14 +883,27 @@ export async function install(
   requireTransport(policy, options.unmanaged ? "git" : "file");
   const markerFor = (agent: string) => detectPolicyMarkers(agent, extras.policyInputs?.env);
   const deliveryScope = scopeFromState(resolveScope(options));
+  // Read-only pass (#584): every selected host and every locked record it
+  // would deliver again is judged before any host probe, doctor cache,
+  // state lock, recovery or write. The same checks run again under the lock.
+  if (options.projector === PROJECTOR_NATIVE) {
+    for (const agent of options.agents) {
+      assertNativeScope(agent, deliveryScope);
+    }
+  }
+  if (!options.unmanaged && options.projector !== PROJECTOR_EXPLODE) {
+    const recorded = await readInstallState(resolveScope(options), lockEnvironment);
+    assertDeliverableRecords(
+      recorded.plugins,
+      [options.bundle ?? options.vendor ?? options.skills[0] ?? "plugin"],
+      options.agents,
+      deliveryScope,
+    );
+  }
   for (const agent of options.agents) {
     const requested = options.projector
       ? modeFromProjector(options.projector, deliveryScope)
       : undefined;
-    if (requested === "native-plugin") {
-      // A scope the host route cannot serve is refused before anything runs.
-      assertNativeScope(agent, deliveryScope);
-    }
     const markers = markerFor(agent);
     if (policy.modes.has(agent) || markers.removes.length) {
       requireMode(
@@ -1045,6 +1063,10 @@ export async function install(
     // The repository policy is read first: an install is only current when
     // its output already has the form the policy asks for.
     const projectRepo = scope === "project" ? await readRepoContext(env.cwd, extras.git) : null;
+    if (existing && scopedOptions.projector !== PROJECTOR_EXPLODE) {
+      // Recheck under the lock: the state may have changed since the read-only pass.
+      assertDeliverableRecords(lock.plugins, [pluginId], scopedOptions.agents, deliveryScope);
+    }
     for (const agent of scopedOptions.agents) {
       if (!scopedOptions.projector && existing?.agents[agent]) {
         const locked = agentProjector(existing, agent);
@@ -1098,12 +1120,15 @@ export async function install(
       vendor || scopedOptions.projector
         ? {}
         : await profileProjectorsFor(agentsToInstall, existing, profilePath);
-    // A profile preference cannot supply evidence of native support.
+    // A profile preference cannot supply evidence of native support. A host
+    // with no native route at this scope is never probed: its file mode is
+    // the only candidate, whatever the probe would say (#584).
     const probed = agentsToInstall.filter(
       (agent) =>
-        !profileProjectors[agent] ||
-        policy.modes.has(agent) ||
-        profileProjectors[agent] === "native",
+        !nativeScopeRejection(agent, deliveryScope) &&
+        (!profileProjectors[agent] ||
+          policy.modes.has(agent) ||
+          profileProjectors[agent] === "native"),
     );
     const doctorCapabilities =
       vendor || scopedOptions.projector
@@ -1237,7 +1262,7 @@ export async function install(
       ownedByAgent(plans),
       bakedPlugin,
       roleHostsOf(plans),
-      hostScopesOf(plans),
+      registrationsOf(plans),
     );
     if (Object.keys(entries).length === 0) {
       return { alreadyPresent: 0, installed: 0, repaired: 0 };
@@ -1285,18 +1310,6 @@ export async function install(
     });
     return { alreadyPresent, installed, repaired };
   };
-  if (!scopedOptions.projector) {
-    // A locked native record at a scope its host cannot serve is refused
-    // before the state session opens: nothing is executed or written.
-    const locked = (await readInstallState(scope, lockEnvironment)).plugins[
-      resolvePluginId(scopedOptions, vendor)
-    ];
-    for (const agent of scopedOptions.agents) {
-      if (locked?.agents[agent] && agentProjector(locked, agent) === PROJECTOR_NATIVE) {
-        assertNativeScope(agent, deliveryScope);
-      }
-    }
-  }
   if (extras.dryRun) {
     // A dry run never takes the lock, recovers or writes, but it plans against
     // the same receipt (ownership, aliases, blocks) the install would.
@@ -1433,12 +1446,12 @@ function roleHostsOf(plans: AdapterPlan[]): Set<string> {
 }
 
 /**
- * Host scope each CLI lane's plan registers at, keyed by host.
+ * Host registration each CLI lane's plan makes, keyed by host.
  */
-function hostScopesOf(plans: AdapterPlan[]): Record<string, Scope> {
+function registrationsOf(plans: AdapterPlan[]): Record<string, CliRegistration> {
   return Object.fromEntries(
     plans.flatMap((plan) =>
-      plan.role === "skill" && plan.hostScope ? [[plan.host, plan.hostScope]] : [],
+      plan.role === "skill" && plan.registration ? [[plan.host, plan.registration]] : [],
     ),
   );
 }
@@ -1481,7 +1494,7 @@ function createLockEntries(
   owned: Record<string, { root: string; files: Record<string, string> }>,
   bakedPlugin: import("./catalog.ts").BakedPlugin | null = null,
   roleHosts: ReadonlySet<string> = new Set(),
-  hostScopes: Record<string, Scope> = {},
+  registrations: Record<string, CliRegistration> = {},
 ): Record<string, import("./lockfile.ts").PluginLockEntry> {
   lockEnvironment = lockEnvironment ?? {};
   const installedAt = now().toISOString();
@@ -1514,13 +1527,19 @@ function createLockEntries(
       continue;
     }
     if (projector === PROJECTOR_NATIVE) {
-      // The host scope the plan registered at: remove and rollback reuse it.
-      const hostScope = hostScopes[agent] ?? existing?.agents[agent]?.hostScope;
+      // The registration the plan made: remove and rollback reuse it.
+      const registration = registrations[agent];
       agents[agent] = {
         files: Object.fromEntries(options.skills.map((name) => [`${name}/SKILL.md`, ""])),
         projector,
         root: `cli:${agent}`,
-        ...(hostScope ? { hostScope } : {}),
+        ...(registration
+          ? {
+              digest: registration.digest,
+              hostScope: registration.hostScope,
+              marketplace: registration.marketplace,
+            }
+          : {}),
       };
       continue;
     }

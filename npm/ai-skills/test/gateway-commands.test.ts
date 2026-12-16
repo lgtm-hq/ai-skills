@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-
 import { createHash } from "node:crypto";
 import {
   access,
@@ -9,6 +8,7 @@ import {
   readdir,
   readFile,
   readlink,
+  realpath,
   rename,
   rm,
   rmdir,
@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { envelopeTarget } from "../lib/adapters/envelope.ts";
 import { listSkills, removeSkills, updateSkills } from "../lib/gateway-commands.ts";
 import { readReceipt } from "../lib/journal/receipts.ts";
 import { hashFile } from "../lib/lockfile.ts";
@@ -1024,6 +1025,7 @@ describe("gateway maintenance commands", () => {
             },
             "claude-code": {
               files: { "lint/SKILL.md": "", "retired/SKILL.md": "" },
+              hostScope: "project" as const,
               projector: "native" as const,
               root: "cli:claude-code",
             },
@@ -1149,6 +1151,7 @@ describe("gateway maintenance commands", () => {
           agents: {
             "claude-code": {
               files: { "lint/SKILL.md": "" },
+              hostScope: "project" as const,
               projector: "native" as const,
               root: "cli:claude-code",
             },
@@ -1163,9 +1166,11 @@ describe("gateway maintenance commands", () => {
     };
     await withProject(nativeLock, async (project) => {
       const execCalls: string[][] = [];
+      const cwds: Array<string | undefined> = [];
       await updateSkills(options, {
-        exec: async (command, args) => {
+        exec: async (command, args, execOptions) => {
           execCalls.push([command, ...args]);
+          cwds.push(execOptions?.cwd);
           return { status: 0, stderr: "", stdout: "" };
         },
         isInstalled: async () => true,
@@ -1174,12 +1179,20 @@ describe("gateway maintenance commands", () => {
         run: forbidSkillsCli,
         warn: () => {},
       });
-      // Native delivery registers the locally rendered envelope, never a remote repo.
-      const envelope = join(project.home, ".ai-skills/native/claude-code");
+      // Native delivery registers the project's own locally rendered envelope,
+      // never a remote repo, and runs in the project's real root.
+      const real = await realpath(project.cwd);
+      const { marketplace: name, root: envelope } = envelopeTarget(
+        "claude-code",
+        "project",
+        { home: project.home },
+        real,
+      );
       expect(execCalls).toEqual([
-        ["claude", "plugin", "marketplace", "add", envelope, "--scope", "user"],
-        ["claude", "plugin", "install", "review@ai-skills", "--scope", "user"],
+        ["claude", "plugin", "marketplace", "add", envelope, "--scope", "project"],
+        ["claude", "plugin", "install", `review@${name}`, "--scope", "project"],
       ]);
+      expect(cwds).toEqual([real, real]);
       const marketplace = JSON.parse(
         await readFile(join(envelope, ".claude-plugin/marketplace.json"), "utf8"),
       );

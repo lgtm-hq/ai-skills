@@ -7,6 +7,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   readlink,
   rm,
   writeFile,
@@ -14,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { envelopeTarget } from "../lib/adapters/envelope.ts";
 import { loadVendorIndex } from "../lib/catalog.ts";
 import { writeDoctorCache, runDoctor } from "../lib/doctor.ts";
 import { batchesFromCliOptions, install } from "../lib/install.ts";
@@ -24,6 +26,11 @@ import vendorCatalog from "../data/vendors.json" with { type: "json" };
 import { editState, readState, skillSources, writeLegacyLock } from "./fixtures/state.ts";
 
 const claudeCode = vendorCatalog.vendors.find((vendor) => vendor.id === "anthropics-claude-code");
+
+/** The Claude Code project envelope of a temp project whose home is itself. */
+async function projectEnvelope(cwd: string) {
+  return envelopeTarget("claude-code", "project", { home: cwd }, await realpath(cwd));
+}
 
 const unattendedOptions = {
   agents: ["cursor"],
@@ -1277,17 +1284,11 @@ describe("native projectors", () => {
           },
         },
       );
+      // The project's own envelope, under its own marketplace name (#584).
+      const envelope = await projectEnvelope(cwd);
       expect(calls).toEqual([
-        [
-          "claude",
-          "plugin",
-          "marketplace",
-          "add",
-          join(cwd, ".ai-skills/native/claude-code"),
-          "--scope",
-          "project",
-        ],
-        ["claude", "plugin", "install", "review@ai-skills", "--scope", "project"],
+        ["claude", "plugin", "marketplace", "add", envelope.root, "--scope", "project"],
+        ["claude", "plugin", "install", `review@${envelope.marketplace}`, "--scope", "project"],
       ]);
       const lock = await readState("project", { cwd, home: cwd });
       expect(lock.plugins.review.projector).toBe("native");
@@ -1393,17 +1394,11 @@ describe("native projectors", () => {
           },
         ),
       ).rejects.toThrow("claude plugin install failed: boom");
+      // The project's own envelope, under its own marketplace name (#584).
+      const envelope = await projectEnvelope(cwd);
       expect(calls).toEqual([
-        [
-          "claude",
-          "plugin",
-          "marketplace",
-          "add",
-          join(cwd, ".ai-skills/native/claude-code"),
-          "--scope",
-          "project",
-        ],
-        ["claude", "plugin", "install", "review@ai-skills", "--scope", "project"],
+        ["claude", "plugin", "marketplace", "add", envelope.root, "--scope", "project"],
+        ["claude", "plugin", "install", `review@${envelope.marketplace}`, "--scope", "project"],
       ]);
       expect(calls.some((argv) => argv.includes("uninstall"))).toBe(false);
     } finally {
@@ -1867,18 +1862,12 @@ describe("native projectors", () => {
           },
         ),
       ).rejects.toThrow("rolled back");
+      // The project's own envelope, under its own marketplace name (#584).
+      const envelope = await projectEnvelope(cwd);
       expect(calls).toEqual([
-        [
-          "claude",
-          "plugin",
-          "marketplace",
-          "add",
-          join(cwd, ".ai-skills/native/claude-code"),
-          "--scope",
-          "project",
-        ],
-        ["claude", "plugin", "install", "review@ai-skills", "--scope", "project"],
-        ["claude", "plugin", "uninstall", "review@ai-skills", "--scope", "project"],
+        ["claude", "plugin", "marketplace", "add", envelope.root, "--scope", "project"],
+        ["claude", "plugin", "install", `review@${envelope.marketplace}`, "--scope", "project"],
+        ["claude", "plugin", "uninstall", `review@${envelope.marketplace}`, "--scope", "project"],
       ]);
     } finally {
       await rm(cwd, { force: true, recursive: true });

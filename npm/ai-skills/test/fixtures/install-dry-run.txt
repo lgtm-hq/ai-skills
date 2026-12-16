@@ -21,11 +21,11 @@ op	mkdir	~/.cursor/plugins/local/lint/.claude-plugin
 op	write-file	~/.cursor/plugins/local/lint/.claude-plugin/plugin.json	sha256:b10cd781d4cddc99dc41faf5e62d55068ce9ac0222527a1e44846b5be2135e45
 plan	lint	claude-code	claude-cli	native-plugin	user	recovery=compensating	support=unverified
 roots	~/.ai-skills/native/claude-code
-deviation	existing-marketplace-kept	#584	An already registered "ai-skills" marketplace is accepted as is (already exists), so the host may still resolve plugins from that registration
+deviation	existing-marketplace-kept	#584	An already registered "ai-skills" user marketplace is accepted as is (already exists), so the host may still resolve plugins from that registration
 op	mkdir	~/.ai-skills/native/claude-code/.claude-plugin
-op	write-file	~/.ai-skills/native/claude-code/.claude-plugin/marketplace.json	sha256:16609fa450a8d7c0b80c959bf41a8df027ab9bc5a446c83a989eb5b5a2bba91a
+op	write-file	~/.ai-skills/native/claude-code/.claude-plugin/marketplace.json	sha256:0e0296d3ddad53e4d99462a1600600556061c9995c1473f343b8d572386af306
 op	mkdir	~/.ai-skills/native/claude-code/lint/.claude-plugin
-op	write-file	~/.ai-skills/native/claude-code/lint/.claude-plugin/plugin.json	sha256:b10cd781d4cddc99dc41faf5e62d55068ce9ac0222527a1e44846b5be2135e45
+op	write-file	~/.ai-skills/native/claude-code/lint/.claude-plugin/plugin.json	sha256:50d06beb46d65b7376be34da20c5a865d0765b334bb431c21e582989eb7112ae
 op	mkdir	~/.ai-skills/native/claude-code/lint/skills/lint
 op	write-file	~/.ai-skills/native/claude-code/lint/skills/lint/SKILL.md	sha256:c783c773ea19d6042f3f2beb6e58743710adbf48a7d75846ecdd975c6b824425
 op	mkdir	~/.ai-skills/native/claude-code/lint/skills/test
@@ -34,14 +34,13 @@ op	host-exec	claude plugin marketplace add ~/.ai-skills/native/claude-code --sco
 op	host-exec	claude plugin install lint@ai-skills --scope user	compensate: claude plugin uninstall lint@ai-skills --scope user
 plan	lint	copilot	copilot-cli	native-plugin	user	recovery=compensating	support=unverified
 roots	~/.ai-skills/native/copilot
-deviation	existing-marketplace-kept	#584	An already registered "ai-skills" marketplace is accepted as is (already exists), so the host may still resolve plugins from that registration
 op	mkdir	~/.ai-skills/native/copilot/.claude-plugin
-op	write-file	~/.ai-skills/native/copilot/.claude-plugin/marketplace.json	sha256:16609fa450a8d7c0b80c959bf41a8df027ab9bc5a446c83a989eb5b5a2bba91a
+op	write-file	~/.ai-skills/native/copilot/.claude-plugin/marketplace.json	sha256:f6f985af1dce1399160a65d4f44e032cd31a92b5b3a47e517196232cfd7566bc
 op	mkdir	~/.ai-skills/native/copilot/lint/.claude-plugin
-op	write-file	~/.ai-skills/native/copilot/lint/.claude-plugin/plugin.json	sha256:b10cd781d4cddc99dc41faf5e62d55068ce9ac0222527a1e44846b5be2135e45
+op	write-file	~/.ai-skills/native/copilot/lint/.claude-plugin/plugin.json	sha256:50d06beb46d65b7376be34da20c5a865d0765b334bb431c21e582989eb7112ae
 op	mkdir	~/.ai-skills/native/copilot/lint/skills/lint
 op	write-file	~/.ai-skills/native/copilot/lint/skills/lint/SKILL.md	sha256:c783c773ea19d6042f3f2beb6e58743710adbf48a7d75846ecdd975c6b824425
 op	mkdir	~/.ai-skills/native/copilot/lint/skills/test
 op	write-file	~/.ai-skills/native/copilot/lint/skills/test/SKILL.md	sha256:e621bcce928241db8b0609ac56504cd1e81a1d7d9625d6c00eca21d2de76295d
 op	host-exec	copilot plugin marketplace add ~/.ai-skills/native/copilot	irreversible: marketplace-add
-op	host-exec	copilot plugin install lint@ai-skills	compensate: copilot plugin uninstall lint@ai-skills
+op	host-exec	copilot plugin install lint@ai-skills-9b6d4db2948e	compensate: copilot plugin uninstall lint@ai-skills-9b6d4db2948e

@@ -16,6 +16,8 @@ export const CLAUDE_CODE_HOST: HostDefinition = {
     // Claude Code 2.1.310 takes `-s, --scope <user|project|local>` on plugin
     // install, uninstall and marketplace add (R019–R028, R054, R080–R093).
     scopeFlag: true,
+    // Earlier gateways registered the user envelope under this name.
+    userMarketplace: "ai-skills",
     scopes: {
       project: {
         supported: true,

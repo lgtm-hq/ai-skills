@@ -3,7 +3,7 @@ import { access, lstat, readdir, readFile, readlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { hostSkillPaths } from "./adapters/hosts.ts";
+import { hostSkillPaths, nativeScopeSupport } from "./adapters/hosts.ts";
 import type { Mode, Scope } from "./adapters/types.ts";
 import { isMode, isScope, modeFromProjector, scopeFromState } from "./modes/plan.ts";
 import { getPackageVersion } from "./package-version.ts";
@@ -470,13 +470,15 @@ function isValidPluginEntry(entry: unknown): boolean {
   if (typeof record.agents !== "object" || record.agents === null || Array.isArray(record.agents)) {
     return false;
   }
-  return Object.values(record.agents).every((install) => isValidAgentInstall(install));
+  return Object.entries(record.agents).every(([agent, install]) =>
+    isValidAgentInstall(install, agent),
+  );
 }
 
 /**
  * Whether a per-agent install record is structurally valid.
  */
-function isValidAgentInstall(install: unknown): boolean {
+function isValidAgentInstall(install: unknown, agent?: string): boolean {
   if (typeof install !== "object" || install === null) {
     return false;
   }
@@ -506,14 +508,43 @@ function isValidAgentInstall(install: unknown): boolean {
   ) {
     return false;
   }
-  // Only CLI-native records carry a host scope (#584); older ones are user.
+  return isValidCliRegistration(record, agent);
+}
+
+/**
+ * Registration fields of a CLI-native record (#584): only `cli:<agent>`
+ * records carry them, the host scope must be one that host's native route
+ * registers at, and the marketplace and digest must be well formed. Older
+ * records carry none.
+ */
+function isValidCliRegistration(
+  record: Record<string, unknown>,
+  agent: string | undefined,
+): boolean {
+  const { digest, hostScope, marketplace } = record;
+  if (hostScope === undefined && marketplace === undefined && digest === undefined) {
+    return true;
+  }
+  const root = record.root as string;
+  if (!root.startsWith("cli:") || (agent !== undefined && root !== `cli:${agent}`)) {
+    return false;
+  }
+  const host = root.slice("cli:".length);
   if (
-    record.hostScope !== undefined &&
-    !(isScope(record.hostScope) && record.root.startsWith("cli:"))
+    hostScope !== undefined &&
+    !(isScope(hostScope) && nativeScopeSupport(host, hostScope)?.supported === true)
   ) {
     return false;
   }
-  return true;
+  if (
+    marketplace !== undefined &&
+    !(typeof marketplace === "string" && /^[a-z0-9][a-z0-9-]*$/.test(marketplace))
+  ) {
+    return false;
+  }
+  return (
+    digest === undefined || (typeof digest === "string" && /^sha256:[0-9a-f]{64}$/.test(digest))
+  );
 }
 
 /**
@@ -657,16 +688,31 @@ function mergeAgentInstalls(previous: AgentInstall, incoming: AgentInstall): Age
       previous.projector !== incoming.projector);
   const mode = incoming.mode ?? previous.mode;
   const scope = incoming.scope ?? previous.scope;
-  // The host registration's scope stays with the same CLI-native record.
-  const hostScope = incoming.root.startsWith("cli:")
-    ? (incoming.hostScope ?? (previous.root === incoming.root ? previous.hostScope : undefined))
-    : undefined;
+  // The host registration stays with the same CLI-native record: a new
+  // registration replaces it whole, never field by field.
+  const registration = !incoming.root.startsWith("cli:")
+    ? {}
+    : incoming.hostScope !== undefined || incoming.marketplace !== undefined
+      ? pickRegistration(incoming)
+      : previous.root === incoming.root
+        ? pickRegistration(previous)
+        : {};
   return {
     files: replaceFiles ? { ...incoming.files } : { ...previous.files, ...incoming.files },
     root: incoming.root,
     ...(projector === PROJECTOR_NATIVE || projector === PROJECTOR_EXPLODE ? { projector } : {}),
     ...(mode && scope ? { mode, scope } : {}),
-    ...(hostScope ? { hostScope } : {}),
+    ...registration,
+  };
+}
+
+function pickRegistration(
+  install: AgentInstall,
+): Pick<AgentInstall, "digest" | "hostScope" | "marketplace"> {
+  return {
+    ...(install.digest === undefined ? {} : { digest: install.digest }),
+    ...(install.hostScope === undefined ? {} : { hostScope: install.hostScope }),
+    ...(install.marketplace === undefined ? {} : { marketplace: install.marketplace }),
   };
 }
 
@@ -726,6 +772,10 @@ export interface AgentInstall {
    * CLI always installed user-wide (see `recordedHostScope`).
    */
   hostScope?: Scope;
+  /** CLI-native records: marketplace the plugin was installed from (absent: `ai-skills`). */
+  marketplace?: string;
+  /** CLI-native records: `sha256:<hex>` of the rendered plugin content (#584). */
+  digest?: string;
 }
 
 export interface PluginLockEntry {

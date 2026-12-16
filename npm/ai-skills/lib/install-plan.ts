@@ -2,7 +2,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { readDoctorCache } from "./doctor.ts";
 import { ADAPTERS, adapterFor, assertBuiltinPlan } from "./adapters/index.ts";
-import { recordedHostScope } from "./adapters/hosts.ts";
+import { nativeRecordRefusal } from "./adapters/shared/cli-registrations.ts";
 import { nodeReadOnlyFs, sha256 } from "./adapters/fs.ts";
 import { ENVELOPE_ROLE_DIRS, recordedFileRoles } from "./adapters/roles.ts";
 import { isProjectedRole } from "./roles/cells.ts";
@@ -25,7 +25,6 @@ import {
   agentSkillsRoot,
   PROJECTOR_EXPLODE,
   PROJECTOR_NATIVE,
-  isCliOwnedNativeInstall,
   skillNamesFromFiles,
 } from "./lockfile.ts";
 import type { PluginLockEntry } from "./lockfile.ts";
@@ -508,14 +507,15 @@ async function planLane(
   const mode: Mode = projector === PROJECTOR_EXPLODE ? fileModeFor(scope) : "native-plugin";
   const sources =
     projector === PROJECTOR_EXPLODE ? composition.sources.explode : composition.sources.native;
-  // A CLI-native record keeps the host scope it registered at (#584).
-  const locked = composition.existing?.agents?.[agent];
-  const hostScope =
-    mode === "native-plugin" &&
-    locked &&
-    isCliOwnedNativeInstall(locked, composition.existing!.projector)
-      ? recordedHostScope(locked)
-      : undefined;
+  // A locked native record whose registration cannot be delivered again at
+  // this scope (legacy user-wide project record, unpinned shared
+  // marketplace) is refused, never widened (#584).
+  if (mode === "native-plugin" && composition.existing) {
+    const refusal = nativeRecordRefusal(composition.pluginId, agent, composition.existing, scope);
+    if (refusal) {
+      throw new Error(refusal);
+    }
+  }
   const plan = await adapterFor(agent, mode).plan({
     env: composition.env,
     fs,
@@ -526,7 +526,6 @@ async function planLane(
       ...options,
       ...receiptOptions(composition),
       ...(mode === "repo-materialize" ? { repo: composition.repo ?? null } : {}),
-      ...(hostScope ? { hostScope } : {}),
     },
     owned: role === "skill" ? ownedSkills(composition.existing, agent) : [],
     role,

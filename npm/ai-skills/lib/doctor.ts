@@ -1,6 +1,6 @@
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 
 import { loadBundles } from "./catalog.ts";
@@ -22,10 +22,13 @@ import {
   isKnownHost,
   nativeRoute,
   nativeScopeRejection,
-  recordedHostScope,
+  recordedMarketplace,
   treeHostIds,
 } from "./adapters/hosts.ts";
-import { otherScopeHoldsCliRegistration } from "./adapters/shared/cli-registrations.ts";
+import {
+  otherScopeHoldsCliRegistration,
+  registeredHostScope,
+} from "./adapters/shared/cli-registrations.ts";
 import { removeCursorPlugin } from "./adapters/cursor/drop.ts";
 import { spawnExec, uninstallCliPlugin } from "./adapters/shared/native-cli.ts";
 import { removeExplodedFiles } from "./adapters/shared/skill-explode.ts";
@@ -715,7 +718,6 @@ async function migrateHost(
       warn(`skipping vendor plugin ${pluginId}: native migrate is first-party only`);
       continue;
     }
-    const snapshot = entry.agents[host];
     const identity = await installIdentity(pluginId, entry);
     try {
       await install(
@@ -742,25 +744,9 @@ async function migrateHost(
       failed.push(pluginId);
       continue;
     }
-    try {
-      await removeLockedAgentProjection(
-        pluginId,
-        { ...entry, agents: { [host]: snapshot! } },
-        host,
-        {
-          ...dependencies,
-          force: true,
-          scope,
-        },
-      );
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      warn(
-        `migrate installed ${pluginId} on ${host} but could not remove the old projection: ${detail}`,
-      );
-      failed.push(pluginId);
-      continue;
-    }
+    // The install removed the old projection itself, under the same state
+    // lock as its ownership check: a second, unlocked cleanup here could
+    // uninstall a registration another scope took over in between (#584).
     migrated.push(pluginId);
   }
   if (failed.length > 0) {
@@ -870,13 +856,16 @@ export async function removeLockedAgentProjection(
   }
   const scope = dependencies.scope ?? "global";
   const warn = dependencies.warn ?? ((message) => console.warn(message));
-  // The record's own host scope (legacy records: user) picks the registration.
-  const hostScope = recordedHostScope(install);
+  // The record's own registration (legacy records: user, `ai-skills`) is
+  // the one removed, in the project's real root when it is project-scoped.
+  const hostScope = registeredHostScope(agent, install);
+  const marketplace = recordedMarketplace(install);
   if (
     await otherScopeHoldsCliRegistration({
       agent,
       hostScope,
       lockEnvironment: dependencies.lockEnvironment,
+      marketplace,
       pluginId,
       readLock: dependencies.readLock,
       scope,
@@ -886,7 +875,18 @@ export async function removeLockedAgentProjection(
     warn(`skipping ${agent} CLI uninstall; another scope still owns ${pluginId}`);
     return;
   }
-  await uninstallCliPlugin({ agent, exec: dependencies.exec, hostScope, pluginId });
+  const cwd =
+    hostScope === "project"
+      ? await realpath(resolve(dependencies.lockEnvironment?.cwd ?? process.cwd()))
+      : undefined;
+  await uninstallCliPlugin({
+    agent,
+    cwd,
+    exec: dependencies.exec,
+    hostScope,
+    marketplace,
+    pluginId,
+  });
 }
 
 async function forceRemoveExplodeSkillDirs(

@@ -9,6 +9,7 @@ import { assertProjectorSupported, resolveProjector } from "../lib/adapters/defa
 import { applyPlan } from "../lib/adapters/execute.ts";
 import type { Transaction } from "../lib/adapters/execute.ts";
 import { nodeReadOnlyFs } from "../lib/adapters/fs.ts";
+import { envelopeTarget } from "../lib/adapters/envelope.ts";
 import { adapterFor } from "../lib/adapters/index.ts";
 import { CLI_BY_AGENT, uninstallCliPlugin } from "../lib/adapters/shared/native-cli.ts";
 import type { ExecResult } from "../lib/adapters/shared/native-cli.ts";
@@ -528,9 +529,11 @@ describe("native CLI projector", () => {
     const calls: string[][] = [];
     const { home } = await installThroughPort("copilot", okExec(calls));
     try {
+      // Copilot's marketplace name is derived from its directory (#584).
+      const { marketplace } = envelopeTarget("copilot", "user", { home });
       expect(calls).toEqual([
         ["copilot", "plugin", "marketplace", "add", join(home, ".ai-skills/native/copilot")],
-        ["copilot", "plugin", "install", "review@ai-skills"],
+        ["copilot", "plugin", "install", `review@${marketplace}`],
       ]);
     } finally {
       await rm(home, { force: true, recursive: true });
@@ -547,9 +550,11 @@ describe("native CLI projector", () => {
       return { status: 0, stderr: "", stdout: "ok" };
     });
     try {
+      // Copilot's marketplace name is derived from its directory (#584).
+      const { marketplace } = envelopeTarget("copilot", "user", { home });
       expect(calls).toEqual([
         ["copilot", "plugin", "marketplace", "add", join(home, ".ai-skills/native/copilot")],
-        ["copilot", "plugin", "install", "review@ai-skills"],
+        ["copilot", "plugin", "install", `review@${marketplace}`],
       ]);
       // The local marketplace is the only source: no owner/repo slug reaches the CLI.
       expect(calls.flat().some((argument) => /^[\w-]+\/[\w.-]+(@.+)?$/.test(argument))).toBe(false);

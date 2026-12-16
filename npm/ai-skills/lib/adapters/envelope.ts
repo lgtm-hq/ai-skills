@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import {
   assertSkillSource,
@@ -9,10 +9,11 @@ import {
   sha256,
   walkTree,
 } from "./fs.ts";
+import { nativeRoute } from "./hosts.ts";
 import { ENVELOPE_ROLE_DIRS } from "./roles.ts";
 import { FIRST_PARTY_MARKETPLACE } from "./shared/native-cli.ts";
 import { assertInsideRoot, assertSafeSkillName } from "./shared/skill-explode.ts";
-import type { KeptSet, Op, ReadOnlyFs } from "./types.ts";
+import type { KeptSet, Op, ReadOnlyFs, Scope } from "./types.ts";
 
 /**
  * Marketplace name the local envelope registers. It matches the published
@@ -33,6 +34,82 @@ export function envelopeRoot(host: string, env: { home: string }): string {
   return join(env.home, ".ai-skills", "native", host);
 }
 
+/** A local marketplace directory and the name it registers under. */
+export interface EnvelopeTarget {
+  root: string;
+  marketplace: string;
+}
+
+/**
+ * The marketplace a host's envelope for one scope lives in (#584).
+ *
+ * User scope keeps `~/.ai-skills/native/<host>`. Each project gets its own
+ * directory, keyed by its real root, so a project render never rewrites the
+ * user's filtered source and a user rollback never deletes a source a
+ * project still registers. Every name is derived from its directory, except
+ * the user marketplace a host's earlier installs already registered: an
+ * "already exists" answer for a derived name can only be that directory.
+ */
+export function envelopeTarget(
+  host: string,
+  scope: Scope,
+  env: { home: string },
+  projectRoot?: string,
+): EnvelopeTarget {
+  if (scope === "user") {
+    const root = envelopeRoot(host, env);
+    const route = nativeRoute(host);
+    const fixed = route?.kind === "cli" ? route.userMarketplace : undefined;
+    return { marketplace: fixed ?? derivedMarketplace(env.home, root), root };
+  }
+  if (projectRoot === undefined) {
+    throw new Error(`${host}: a project envelope needs the project's real root`);
+  }
+  const key = sha256(projectRoot);
+  const root = join(env.home, ".ai-skills", "native", "projects", key, host);
+  return { marketplace: derivedMarketplace(env.home, root), root };
+}
+
+/**
+ * Name bound to an envelope directory (relative to the home, so the same
+ * directory keeps its name across machines).
+ */
+function derivedMarketplace(home: string, root: string): string {
+  const path = relative(home, root).split(sep).join("/");
+  return `${ENVELOPE_MARKETPLACE}-${sha256(path).slice(0, 12)}`;
+}
+
+/**
+ * `sha256:<hex>` of the plugin content a render writes (paths relative to
+ * the plugin directory, with their hashes): two sources with different bytes
+ * never share a pin, whatever their package version says.
+ */
+export function contentDigest(pluginDir: string, ops: readonly Op[]): string {
+  const lines: string[] = [];
+  for (const op of ops) {
+    if (op.kind === "write-file" || op.kind === "symlink") {
+      const path = relative(pluginDir, op.path).split(sep).join("/");
+      if (path.startsWith("..") || path === ".claude-plugin/plugin.json") {
+        continue;
+      }
+      lines.push(
+        op.kind === "write-file" ? `file\t${path}\t${op.hash}` : `link\t${path}\t${op.target}`,
+      );
+    }
+  }
+  return `sha256:${sha256(lines.sort().join("\n"))}`;
+}
+
+/**
+ * The plugin version a render publishes: the package version with the
+ * content digest as semver build metadata, so the host never serves stale
+ * content cached under an unchanged version.
+ */
+export function pinnedVersion(version: string, digest: string): string {
+  const hex = digest.replace(/^sha256:/, "").slice(0, 12);
+  return `${version}${version.includes("+") ? "." : "+"}sha256.${hex}`;
+}
+
 /**
  * Ops that render the kept set as a local plugin marketplace.
  *
@@ -50,37 +127,43 @@ export async function renderEnvelopeOps(
   kept: KeptSet,
   marketplace: string = ENVELOPE_MARKETPLACE,
   roleOps: readonly Op[] = [],
-): Promise<Op[]> {
+): Promise<{ ops: Op[]; digest: string; version: string }> {
   assertSafeSkillName(kept.pluginId);
   const pluginDir = join(root, kept.pluginId);
   assertInsideRoot(root, pluginDir);
-  const content: Op[] = [
-    { kind: "mkdir", path: join(root, ".claude-plugin") },
-    writeJson(join(root, MARKETPLACE_FILE), {
-      name: marketplace,
-      owner: { name: "lgtm-hq" },
-      plugins: await mergedPluginEntries(fs, join(root, MARKETPLACE_FILE), kept),
-    }),
-    { kind: "mkdir", path: join(pluginDir, ".claude-plugin") },
-    writeJson(join(pluginDir, PLUGIN_FILE), {
-      description: kept.description,
-      name: kept.pluginId,
-      version: kept.version,
-    }),
-  ];
+  const payload: Op[] = [];
   for (const skill of kept.skills) {
     assertSafeSkillName(skill.name);
     await assertSkillSource(fs, skill.name, skill.source);
     const dest = join(pluginDir, "skills", skill.name);
     assertInsideRoot(join(pluginDir, "skills"), dest);
-    content.push(...(await copyTreeOps(fs, skill.source, dest)));
+    payload.push(...(await copyTreeOps(fs, skill.source, dest)));
   }
   for (const op of roleOps) {
     if (op.kind !== "host-exec") {
       assertInsideRoot(pluginDir, op.path);
     }
   }
-  content.push(...roleOps);
+  payload.push(...roleOps);
+  // The pin binds the plugin to the bytes it serves, not to a version string.
+  const digest = contentDigest(pluginDir, payload);
+  const version = pinnedVersion(kept.version, digest);
+  const pinned = { ...kept, version };
+  const content: Op[] = [
+    { kind: "mkdir", path: join(root, ".claude-plugin") },
+    writeJson(join(root, MARKETPLACE_FILE), {
+      name: marketplace,
+      owner: { name: "lgtm-hq" },
+      plugins: await mergedPluginEntries(fs, join(root, MARKETPLACE_FILE), pinned),
+    }),
+    { kind: "mkdir", path: join(pluginDir, ".claude-plugin") },
+    writeJson(join(pluginDir, PLUGIN_FILE), {
+      description: kept.description,
+      name: kept.pluginId,
+      version,
+    }),
+    ...payload,
+  ];
   const written = new Set(content.flatMap((op) => (op.kind === "write-file" ? [op.path] : [])));
   const removals: Op[] = [];
   for (const entry of await walkTree(fs, pluginDir)) {
@@ -96,7 +179,7 @@ export async function renderEnvelopeOps(
     }
     removals.push({ kind: "remove-owned", path, expectHash: await ownedPathHash(fs, path) });
   }
-  return [...removals, ...content];
+  return { digest, ops: [...removals, ...content], version };
 }
 
 /**

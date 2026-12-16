@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { envelopeTarget } from "../../lib/adapters/envelope.ts";
 import type { ExecResult } from "../../lib/adapters/shared/native-cli.ts";
 import { removeSkills, updateSkills } from "../../lib/gateway-commands.ts";
 import { install } from "../../lib/install.ts";
@@ -139,9 +140,36 @@ export function fakeHostExec(
   };
 }
 
-/** Registered plugins in the fake host registry. */
+/**
+ * Marketplace name of the world's project envelope after `normalizeWorld`:
+ * project envelopes are keyed by the project's real root, which differs
+ * between worlds (#584).
+ */
+export const WORLD_MARKETPLACE = "ai-skills-<project>";
+
+/** The host registry key of the world's plugin, before normalization. */
+export async function worldHostPlugin(world: World): Promise<string> {
+  const { marketplace } = envelopeTarget(
+    "claude-code",
+    "project",
+    { home: world.home },
+    await realpath(world.cwd),
+  );
+  return `claude:${WORLD_PLUGIN}@${marketplace}`;
+}
+
+/** Replace a world's project envelope key and derived marketplace names. */
+export function normalizeWorld(text: string): string {
+  return text
+    .replace(/\/native\/projects\/[0-9a-f]{64}(?=\/|$|")/g, "/native/projects/<project>")
+    .replace(/\bai-skills-[0-9a-f]{12}\b/g, WORLD_MARKETPLACE);
+}
+
+/** Registered plugins in the fake host registry (normalized). */
 export async function hostPlugins(world: World): Promise<string[]> {
-  return (JSON.parse(await readFile(world.registry, "utf8")) as { plugins: string[] }).plugins;
+  return (JSON.parse(await readFile(world.registry, "utf8")) as { plugins: string[] }).plugins.map(
+    normalizeWorld,
+  );
 }
 
 /**
@@ -187,7 +215,7 @@ export async function deliveredTree(world: World): Promise<Record<string, string
       ) {
         continue;
       }
-      tree[`${label}/${path}`] = value;
+      tree[normalizeWorld(`${label}/${path}`)] = normalizeWorld(value);
     }
   }
   return tree;

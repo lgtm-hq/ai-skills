@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { nodeReadOnlyFs, sha256 } from "../adapters/fs.ts";
+import { otherScopeHoldsCliRegistration } from "../adapters/shared/cli-registrations.ts";
+import { parseCliRegistration } from "../adapters/shared/native-cli.ts";
 import type { StateScope as Scope } from "../adapters/types.ts";
 import type { LockEnvironment } from "../lockfile.ts";
 import {
@@ -309,11 +311,14 @@ async function planRollback(
           remaining.push(`${op.argv.join(" ")} (${op.step}; irreversible)`);
           break;
         }
+        // Inverses run where the original ran: the recorded project root.
+        const cwd = op.cwd === undefined ? {} : { cwd: op.cwd };
         if (op.tolerateAlreadyAbsent) {
           // Undo an unregistration by registering again.
           push({
             argv: op.compensate,
             compensate: op.argv,
+            ...cwd,
             kind: "host-exec",
             step: "rollback",
             tolerateAlreadyPresent: true,
@@ -328,9 +333,26 @@ async function planRollback(
           remaining.push(`${op.argv.join(" ")} (not recorded as created by ${label}; left as is)`);
           break;
         }
+        // Another scope that still records the same registration keeps it:
+        // the inverse uninstall is retained and reported, not run (#584).
+        const registration = parseCliRegistration(op.compensate);
+        if (
+          registration &&
+          (await otherScopeHoldsCliRegistration({
+            ...registration,
+            lockEnvironment: env,
+            scope,
+          }))
+        ) {
+          remaining.push(
+            `${op.compensate.join(" ")} (kept: another scope still records this registration)`,
+          );
+          break;
+        }
         push({
           argv: op.compensate,
           compensate: op.argv,
+          ...cwd,
           kind: "host-exec",
           step: "rollback",
           tolerateAlreadyAbsent: true,

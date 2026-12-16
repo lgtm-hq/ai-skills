@@ -24,9 +24,10 @@ import {
   detail,
   isAlreadyAbsent,
   isAlreadyPresent,
+  runHostCommand,
   spawnExec,
 } from "../adapters/shared/native-cli.ts";
-import type { ExecResult } from "../adapters/shared/native-cli.ts";
+import type { ExecFn as NativeExecFn, ExecResult } from "../adapters/shared/native-cli.ts";
 import type { FsStat, Op, StateScope as Scope, WriteFileOp } from "../adapters/types.ts";
 import type { PluginLockEntry } from "../lockfile.ts";
 import {
@@ -152,8 +153,8 @@ export interface JournalIo {
   writeFile: typeof writeFile;
 }
 
-/** Host CLI runner. */
-export type ExecFn = (command: string, args: string[]) => Promise<ExecResult>;
+/** Host CLI runner (`options.cwd`: the recorded project root). */
+export type ExecFn = NativeExecFn;
 
 /** Hooks a transaction applies with: host runner, io and the op-index injectors. */
 export interface ApplyHooks {
@@ -774,8 +775,9 @@ export class JournalTxn {
         }
         case "host-exec": {
           await begin({});
-          const [command, ...args] = op.argv;
-          const result = await exec(command!, args);
+          // A project-scoped command runs in its recorded project root, never
+          // in whatever directory this process (or a recovery) started in.
+          const result = await runHostCommand(exec, op.argv, op.cwd);
           const tolerated =
             (op.tolerateAlreadyPresent === true && isAlreadyPresent(result)) ||
             (op.tolerateAlreadyAbsent === true && isAlreadyAbsent(result));
@@ -897,8 +899,7 @@ export class JournalTxn {
           report.remaining.push(`${op.argv.join(" ")} (${op.step})`);
           return;
         }
-        const [command, ...args] = op.compensate;
-        const undone = await exec(command!, args);
+        const undone = await runHostCommand(exec, op.compensate, op.cwd);
         const settled = op.tolerateAlreadyAbsent
           ? isAlreadyPresent(undone)
           : isAlreadyAbsent(undone);
@@ -1387,6 +1388,7 @@ function isStoredOp(value: unknown): value is StoredOp {
         typeof value.step === "string" &&
         isStringArray(value.argv) &&
         value.argv.length > 0 &&
+        (value.cwd === undefined || (typeof value.cwd === "string" && isAbsolute(value.cwd))) &&
         (value.compensate === null ||
           (isStringArray(value.compensate) && value.compensate.length > 0))
       );

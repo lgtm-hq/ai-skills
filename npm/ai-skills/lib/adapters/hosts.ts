@@ -142,6 +142,14 @@ export function recordedHostScope(install: { hostScope?: Scope }): Scope {
 }
 
 /**
+ * Marketplace a CLI-native record installed from. Records written before
+ * #584 carry none: they always used the shared `ai-skills` name.
+ */
+export function recordedMarketplace(install: { marketplace?: string }): string {
+  return install.marketplace ?? "ai-skills";
+}
+
+/**
  * Hosts that can receive a native plugin, sorted.
  */
 export function nativeHostIds(): string[] {

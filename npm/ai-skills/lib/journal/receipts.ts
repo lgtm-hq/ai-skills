@@ -210,8 +210,10 @@ export function parseReceipt(text: string, path: string, scope?: Scope): Receipt
 
 /**
  * Every project scope this machine has committed a receipt for, read from
- * `<state>/projects/<key>/receipt.json`. Unreadable receipts are listed by
- * path rather than skipped, so a caller can fail closed.
+ * `<state>/projects/<key>/receipt.json`. Only a receipt that is really
+ * absent is skipped: a symlink (dangling or not), a non-directory key or a
+ * receipt that cannot be read or parsed is listed as unreadable, so a
+ * caller can fail closed.
  *
  * @throws {Error} When the projects directory exists but cannot be listed.
  */
@@ -231,11 +233,32 @@ export async function readProjectReceipts(
   const receipts: Receipt[] = [];
   const unreadable: string[] = [];
   for (const key of keys.sort()) {
-    const path = join(projects, key, "receipt.json");
+    const dir = join(projects, key);
+    const path = join(dir, "receipt.json");
     try {
+      const entry = await lstat(dir);
+      if (entry.isSymbolicLink() || !entry.isDirectory()) {
+        unreadable.push(dir);
+        continue;
+      }
+      const info = await lstat(path).catch((error: unknown) => {
+        if (isCode(error, "ENOENT")) {
+          return null;
+        }
+        throw error;
+      });
+      if (!info) {
+        continue;
+      }
+      if (!info.isFile()) {
+        unreadable.push(path);
+        continue;
+      }
       const receipt = await readReceiptFile(path, "project");
       if (receipt) {
         receipts.push(receipt);
+      } else {
+        unreadable.push(path);
       }
     } catch {
       unreadable.push(path);

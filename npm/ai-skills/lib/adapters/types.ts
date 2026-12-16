@@ -128,6 +128,12 @@ export interface HostExecOp {
   step: string;
   argv: string[];
   compensate: string[] | null;
+  /**
+   * Real directory the command (and its compensation) runs in: the recorded
+   * project root of a project-scoped host registration (#584). Absent: the
+   * command does not depend on its working directory.
+   */
+  cwd?: string;
   /** Treat "already present" output as success that needs no compensation. */
   tolerateAlreadyPresent?: boolean;
   /** Treat "already absent" output as success (unregistering steps). */
@@ -146,6 +152,18 @@ export interface HostExecStep {
   compensated: boolean;
   /** Required when `compensated` is false: what remains after recovery. */
   irreversible?: string;
+}
+
+/** A host CLI plugin registration a CLI-native plan makes (#584). */
+export interface CliRegistration {
+  /** Scope the host registers the plugin at. */
+  hostScope: Scope;
+  /** Marketplace name the plugin is installed from (`<plugin>@<marketplace>`). */
+  marketplace: string;
+  /** `sha256:<hex>` of the rendered plugin content the marketplace serves. */
+  digest: string;
+  /** Real project root the host commands run in (project host scope only). */
+  projectRoot?: string;
 }
 
 /** A behavior that differs from the contract, recorded as data (#584 fixes). */
@@ -406,11 +424,6 @@ export interface PlanInput {
     storeSkills?: string[];
     /** Destination aliases from the receipt, keyed by `aliasKey()`. */
     aliases?: Record<string, string>;
-    /**
-     * CLI routes: host scope an existing install record already registered
-     * at, reused instead of the request scope (a legacy record is `user`).
-     */
-    hostScope?: Scope;
     /** Shared single files may receive a managed marker block. */
     allowMarkerBlock?: boolean;
     /**
@@ -457,10 +470,10 @@ export interface AdapterPlan {
   /** Destination aliases this plan establishes, keyed by `aliasKey()`. */
   aliases?: Record<string, string>;
   /**
-   * CLI routes: scope the host registration lives at. The install record
+   * CLI routes: the host registration this plan makes. The install record
    * keeps it so remove and rollback act on the same registration (#584).
    */
-  hostScope?: Scope;
+  registration?: CliRegistration;
   /** Semantic losses this plan delivers (accepted or narrowing), for the receipt. */
   projections?: ProjectionRecord[];
   /**
@@ -550,6 +563,13 @@ export type NativeRoute =
        * uninstall` take `--scope user|project` (Claude Code does, #563).
        */
       scopeFlag: boolean;
+      /**
+       * Marketplace name of the user-scope envelope, kept for hosts whose
+       * earlier installs registered it. Without one, every envelope gets a
+       * name derived from its directory, so an existing registration of the
+       * same name can only be that directory (#584).
+       */
+      userMarketplace?: string;
       scopes: NativeScopes;
     }
   | {

@@ -11,8 +11,7 @@ import {
   staleRoleEntryOps,
   withProjections,
 } from "../roles.ts";
-import { ENVELOPE_MARKETPLACE, envelopeRoot, renderEnvelopeOps } from "../envelope.ts";
-import { assertNativeScope } from "../hosts.ts";
+import { ENVELOPE_MARKETPLACE, envelopeTarget, renderEnvelopeOps } from "../envelope.ts";
 import { nativeScopeGate, routeGate, supportReport, withScopes } from "../support.ts";
 import type {
   AdapterId,
@@ -21,6 +20,7 @@ import type {
   DestinationAdapter,
   HostDefinition,
   PlanInput,
+  Scope,
   SupportReport,
   SupportRequest,
 } from "../types.ts";
@@ -29,7 +29,7 @@ import { cliScopeArgs } from "./native-cli.ts";
 const MARKETPLACE_REUSED: Deviation = {
   id: "existing-marketplace-kept",
   detail:
-    `An already registered "${ENVELOPE_MARKETPLACE}" marketplace is accepted as is ` +
+    `An already registered "${ENVELOPE_MARKETPLACE}" user marketplace is accepted as is ` +
     "(already exists), so the host may still resolve plugins from that registration",
   issue: "#584",
 };
@@ -37,15 +37,17 @@ const MARKETPLACE_REUSED: Deviation = {
 /**
  * Native plugin delivery through a host's plugin CLI.
  *
- * The plan renders the kept, pinned set as a local marketplace envelope under
- * `~/.ai-skills/native/<host>` and registers that directory. It never passes
- * a remote repository or strips a ref: with no local source the support
- * report makes native unavailable. Scope follows the host evidence (#584): a
- * host CLI with a scope flag (Claude Code) gets `--scope` on marketplace add,
- * install and uninstall; a scope the host cannot serve (Copilot project) is
- * refused before any op exists. The marketplace registration is disclosed as
- * irreversible (v1 never removed it); the plugin install is compensated by
- * uninstall at the same scope unless the host reported it already present.
+ * The plan renders the kept set as a local marketplace envelope and
+ * registers that directory: `~/.ai-skills/native/<host>` for user scope, a
+ * directory of its own for each project (`envelopeTarget`). It never passes a
+ * remote repository or strips a ref, and the published version carries the
+ * content digest. Scope follows the host evidence (#584): a host CLI with a
+ * scope flag (Claude Code) gets `--scope` on marketplace add, install and
+ * uninstall, and project-scoped commands run in the recorded project root; a
+ * scope the host cannot serve (Copilot project) is refused before any op
+ * exists. The marketplace registration is disclosed as irreversible (v1
+ * never removed it); the plugin install is compensated by uninstall at the
+ * same scope unless the host reported it already present.
  */
 export function createCliAdapter(host: HostDefinition): DestinationAdapter {
   const route = host.native;
@@ -54,7 +56,9 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
   }
   const id: AdapterId = route.adapter;
   const hosts = [host.id];
-  const deviations = [MARKETPLACE_REUSED];
+  // Only the fixed user marketplace name can collide with another source.
+  const deviationsFor = (scope: Scope) =>
+    scope === "user" && route.userMarketplace !== undefined ? [MARKETPLACE_REUSED] : [];
   const support = (request: SupportRequest): SupportReport => {
     const reason = routeGate(request, {
       hosts,
@@ -70,7 +74,11 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
       roleSupport(
         id,
         request,
-        supportReport(id, request, reason ? { route: "unavailable", reason } : { deviations }),
+        supportReport(
+          id,
+          request,
+          reason ? { route: "unavailable", reason } : { deviations: deviationsFor(request.scope) },
+        ),
       ),
     );
   };
@@ -103,13 +111,15 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
             "host would track a moving source",
         );
       }
-      // An existing record keeps the host scope it registered at (a legacy
-      // record: user), so a reinstall replaces that same registration.
-      const hostScope = input.options?.hostScope ?? input.scope;
-      assertNativeScope(input.host, hostScope);
-      const root = envelopeRoot(input.host, input.env);
-      const plugin = `${input.kept.pluginId}@${ENVELOPE_MARKETPLACE}`;
+      // The host registers where the request asks: a project registration
+      // runs in the project's real root and serves its own marketplace.
+      const hostScope = input.scope;
+      const projectRoot =
+        hostScope === "project" ? await input.fs.realpath(input.env.cwd) : undefined;
+      const { marketplace, root } = envelopeTarget(input.host, hostScope, input.env, projectRoot);
+      const plugin = `${input.kept.pluginId}@${marketplace}`;
       const scope = cliScopeArgs(input.host, hostScope);
+      const cwd = projectRoot === undefined ? {} : { cwd: projectRoot };
       // Role entries and skill restrictions are judged before any op exists,
       // against the scope the host registration really reaches.
       const effective = { effectiveScope: hostScope };
@@ -123,6 +133,13 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
         await walkTree(input.fs, pluginDir),
         roleEntries.written,
       );
+      const rendered = await renderEnvelopeOps(
+        input.fs,
+        root,
+        input.kept,
+        marketplace,
+        roleEntries.ops,
+      );
       return withProjections(
         {
           adapter: id,
@@ -130,25 +147,27 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
           role: input.role,
           mode: input.mode,
           scope: input.scope,
-          hostScope,
+          registration: {
+            digest: rendered.digest,
+            hostScope,
+            marketplace,
+            ...(projectRoot === undefined ? {} : { projectRoot }),
+          },
           pluginId: input.kept.pluginId,
           recovery: "compensating",
           roots: [root],
           ...(Object.keys(roleEntries.aliases).length > 0 ? { aliases: roleEntries.aliases } : {}),
           ops: [
             ...stale.ops,
-            ...(await renderEnvelopeOps(
-              input.fs,
-              root,
-              input.kept,
-              ENVELOPE_MARKETPLACE,
-              roleEntries.ops,
-            )),
+            ...rendered.ops,
             {
               kind: "host-exec",
               step: "marketplace-add",
               argv: [route.binary, "plugin", "marketplace", "add", root, ...scope],
               compensate: null,
+              ...cwd,
+              // A derived name can only be this directory; the fixed user
+              // name is the recorded `existing-marketplace-kept` deviation.
               tolerateAlreadyPresent: true,
             },
             {
@@ -156,6 +175,7 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
               step: "plugin-install",
               argv: [route.binary, "plugin", "install", plugin, ...scope],
               compensate: [route.binary, "plugin", "uninstall", plugin, ...scope],
+              ...cwd,
               tolerateAlreadyPresent: true,
             },
           ],
