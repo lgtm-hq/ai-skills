@@ -1,0 +1,6 @@
+---
+description: Database migration guidance
+alwaysApply: false
+---
+
+Write reversible migrations.

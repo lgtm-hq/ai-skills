@@ -55,10 +55,12 @@ export interface DynamicOps {
    * Remove a file or symlink like `unlink` (an absent path throws `ENOENT`),
    * journaling its preimage first. With `expectHash`, a file whose content
    * no longer matches is left alone and the call throws `ECHANGED`.
+   * `base` overrides the transaction's trusted directory for this op (and
+   * its inverse): every directory below it down to the path must be real.
    */
-  removeFile(path: string, expectHash?: string): Promise<void>;
+  removeFile(path: string, expectHash?: string, base?: string): Promise<void>;
   /** Remove an empty directory like `rmdir` (a non-empty one throws). */
-  removeDir(path: string): Promise<void>;
+  removeDir(path: string, base?: string): Promise<void>;
   /** Run a host step; resolves to whether it changed host state. */
   exec(op: Extract<JournalOp, { kind: "host-exec" }>, origin: OpOrigin): Promise<boolean>;
   /**
@@ -72,6 +74,7 @@ export interface DynamicOps {
     content: Uint8Array,
     expectHash: string | null,
     confined?: boolean,
+    base?: string,
   ): Promise<void>;
 }
 
@@ -471,12 +474,25 @@ export function buildReceipt(txn: JournalTxn, base: Receipt | null): Receipt {
     generation: intent.base.generation + 1,
     paths: Object.fromEntries(Object.entries(paths).filter(([, value]) => owners.has(value.owner))),
     plugins: intent.next.plugins,
+    ...projectionsFor(intent.next.projections ?? base?.projections, owners),
     registrations: registrations.filter((registration) => owners.has(registration.owner)),
     root: intent.root,
     scope: intent.scope,
     txn: intent.txn,
     version: 1,
   };
+}
+
+/**
+ * Semantic-loss records of the remaining plugins; omitted when none remain,
+ * so a receipt without losses keeps its earlier shape.
+ */
+function projectionsFor(
+  records: Receipt["projections"],
+  owners: ReadonlySet<string>,
+): Pick<Receipt, "projections"> {
+  const kept = Object.entries(records ?? {}).filter(([, record]) => owners.has(record.owner));
+  return kept.length > 0 ? { projections: Object.fromEntries(kept) } : {};
 }
 
 /**
@@ -517,7 +533,7 @@ function dynamicOps(
   const roots = owner?.roots ?? [];
   const base = owner?.base;
   return {
-    async removeFile(path, expectHash) {
+    async removeFile(path, expectHash, opBase) {
       const hash = await currentHash(path);
       if (hash === null) {
         throw Object.assign(new Error(`ENOENT: no such file or directory, unlink '${path}'`), {
@@ -543,11 +559,17 @@ function dynamicOps(
         origin,
         roots,
         hooks,
-        base,
+        opBase ?? base,
       );
     },
-    async removeDir(path) {
-      const done = await txn.applyDynamic({ kind: "rmdir", path }, origin, roots, hooks, base);
+    async removeDir(path, opBase) {
+      const done = await txn.applyDynamic(
+        { kind: "rmdir", path },
+        origin,
+        roots,
+        hooks,
+        opBase ?? base,
+      );
       if (done.kept) {
         throw Object.assign(new Error(`ENOTEMPTY: directory not removed, rmdir '${path}'`), {
           code: "ENOTEMPTY",
@@ -558,7 +580,7 @@ function dynamicOps(
       const done = await txn.applyDynamic(op, opOrigin, [], hooks);
       return Boolean(done.effective);
     },
-    async writeShared(path, content, expectHash, confined) {
+    async writeShared(path, content, expectHash, confined, opBase) {
       await txn.applyDynamic(
         {
           content,
@@ -572,8 +594,8 @@ function dynamicOps(
         { ...origin, owner: "" },
         [path],
         hooks,
-        // A marker file inside the project keeps the project base.
-        confined ? base : undefined,
+        // A marker file inside the project (or home) keeps the trusted base.
+        confined ? (opBase ?? base) : undefined,
       );
     },
   };

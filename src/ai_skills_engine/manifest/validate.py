@@ -269,6 +269,7 @@ def _semantic(
         "migrations": ("from", "to"),
         "attestations": ("capability",),
         "collisions": ("capability",),
+        "projection": ("capability",),
     }.items():
         for index, override in enumerate(data.get("overrides", {}).get(category, [])):
             for key in keys:

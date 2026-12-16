@@ -9,6 +9,7 @@ import {
   sha256,
   walkTree,
 } from "./fs.ts";
+import { ENVELOPE_ROLE_DIRS } from "./roles.ts";
 import { FIRST_PARTY_MARKETPLACE } from "./shared/native-cli.ts";
 import { assertInsideRoot, assertSafeSkillName } from "./shared/skill-explode.ts";
 import type { KeptSet, Op, ReadOnlyFs } from "./types.ts";
@@ -38,15 +39,17 @@ export function envelopeRoot(host: string, env: { home: string }): string {
  * Layout follows the recorded local-marketplace probe fixture
  * (`tests/fixtures/host-probe`): `<root>/.claude-plugin/marketplace.json`
  * listing `./<plugin>` and `<root>/<plugin>/.claude-plugin/plugin.json` with
- * `skills/<name>/`. Only kept skills are written; files a previous render left
- * under this plugin are removed (hash-checked). Other plugins' entries in the
- * marketplace stay listed.
+ * `skills/<name>/`, plus the role entries (`agents/`, `commands/`, `rules/`)
+ * the adapter rendered for the host into `roleOps`. Only kept content is
+ * written; files a previous render left under this plugin are removed
+ * (hash-checked). Other plugins' entries in the marketplace stay listed.
  */
 export async function renderEnvelopeOps(
   fs: ReadOnlyFs,
   root: string,
   kept: KeptSet,
   marketplace: string = ENVELOPE_MARKETPLACE,
+  roleOps: readonly Op[] = [],
 ): Promise<Op[]> {
   assertSafeSkillName(kept.pluginId);
   const pluginDir = join(root, kept.pluginId);
@@ -72,11 +75,23 @@ export async function renderEnvelopeOps(
     assertInsideRoot(join(pluginDir, "skills"), dest);
     content.push(...(await copyTreeOps(fs, skill.source, dest)));
   }
+  for (const op of roleOps) {
+    if (op.kind !== "host-exec") {
+      assertInsideRoot(pluginDir, op.path);
+    }
+  }
+  content.push(...roleOps);
   const written = new Set(content.flatMap((op) => (op.kind === "write-file" ? [op.path] : [])));
   const removals: Op[] = [];
   for (const entry of await walkTree(fs, pluginDir)) {
     const path = join(pluginDir, entry.relative);
     if (entry.kind === "dir" || (entry.kind === "file" && written.has(path))) {
+      continue;
+    }
+    // Role entries retire only through their owner-aware cleanup
+    // (`staleRoleEntryOps`): an unavailable inventory, an unowned or an
+    // edited entry is never swept with the rest of the tree.
+    if ((ENVELOPE_ROLE_DIRS as readonly string[]).includes(entry.relative.split("/")[0]!)) {
       continue;
     }
     removals.push({ kind: "remove-owned", path, expectHash: await ownedPathHash(fs, path) });

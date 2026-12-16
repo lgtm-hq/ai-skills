@@ -1,4 +1,15 @@
+import { join } from "node:path";
+
+import { PROJECTED_ROLES } from "../../roles/cells.ts";
 import { verifyPlanOps } from "../execute.ts";
+import { walkTree } from "../fs.ts";
+import {
+  envelopeRoleOps,
+  gatePlanSkills,
+  roleSupport,
+  staleRoleEntryOps,
+  withProjections,
+} from "../roles.ts";
 import { ENVELOPE_MARKETPLACE, envelopeRoot, renderEnvelopeOps } from "../envelope.ts";
 import { routeGate, supportReport } from "../support.ts";
 import type {
@@ -58,8 +69,16 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
     ...(route.stripSourceTag ? [SOURCE_TAG] : []),
   ];
   const support = (request: SupportRequest): SupportReport => {
-    const reason = routeGate(request, { hosts, modes: ["native-plugin"] });
-    return supportReport(id, request, reason ? { route: "unavailable", reason } : { deviations });
+    const reason = routeGate(request, {
+      hosts,
+      modes: ["native-plugin"],
+      roles: ["skill", ...PROJECTED_ROLES],
+    });
+    return roleSupport(
+      id,
+      request,
+      supportReport(id, request, reason ? { route: "unavailable", reason } : { deviations }),
+    );
   };
   return {
     id,
@@ -81,38 +100,66 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
       if (report.route === "unavailable") {
         throw new Error(`${id} cannot plan ${input.host}: ${report.reason}`);
       }
+
       const root = envelopeRoot(input.host, input.env);
       const source = route.stripSourceTag ? stripGitTag(root) : root;
       const plugin = `${input.kept.pluginId}@${ENVELOPE_MARKETPLACE}`;
-      return {
-        adapter: id,
-        host: input.host,
-        role: input.role,
-        mode: input.mode,
-        scope: input.scope,
-        pluginId: input.kept.pluginId,
-        recovery: "compensating",
-        roots: [root],
-        ops: [
-          ...(await renderEnvelopeOps(input.fs, root, input.kept)),
-          {
-            kind: "host-exec",
-            step: "marketplace-add",
-            argv: [route.binary, "plugin", "marketplace", "add", source],
-            compensate: null,
-            tolerateAlreadyPresent: true,
-          },
-          {
-            kind: "host-exec",
-            step: "plugin-install",
-            argv: [route.binary, "plugin", "install", plugin],
-            compensate: [route.binary, "plugin", "uninstall", plugin],
-            tolerateAlreadyPresent: true,
-          },
-        ],
-        support: report,
-        notes: [],
-      };
+      // Role entries and skill restrictions are judged before any op exists.
+      // The host CLI installs user-wide whatever scope was asked for, so every
+      // projection is judged against the scope it really reaches: a project
+      // request never widens to every project through this route.
+      const effective = { effectiveScope: "user" as const };
+      const pluginDir = join(root, input.kept.pluginId);
+      const roleEntries = await envelopeRoleOps(input, pluginDir, effective);
+      const skillRecords = await gatePlanSkills(input, effective);
+      // Role entries retire only through the owner-aware cleanup.
+      const stale = await staleRoleEntryOps(
+        input,
+        pluginDir,
+        await walkTree(input.fs, pluginDir),
+        roleEntries.written,
+      );
+      return withProjections(
+        {
+          adapter: id,
+          host: input.host,
+          role: input.role,
+          mode: input.mode,
+          scope: input.scope,
+          pluginId: input.kept.pluginId,
+          recovery: "compensating",
+          roots: [root],
+          ...(Object.keys(roleEntries.aliases).length > 0 ? { aliases: roleEntries.aliases } : {}),
+          ops: [
+            ...stale.ops,
+            ...(await renderEnvelopeOps(
+              input.fs,
+              root,
+              input.kept,
+              ENVELOPE_MARKETPLACE,
+              roleEntries.ops,
+            )),
+            {
+              kind: "host-exec",
+              step: "marketplace-add",
+              argv: [route.binary, "plugin", "marketplace", "add", source],
+              compensate: null,
+              tolerateAlreadyPresent: true,
+            },
+            {
+              kind: "host-exec",
+              step: "plugin-install",
+              argv: [route.binary, "plugin", "install", plugin],
+              compensate: [route.binary, "plugin", "uninstall", plugin],
+              tolerateAlreadyPresent: true,
+            },
+          ],
+          support: report,
+          notes: [...roleEntries.notes, ...stale.notes],
+          inventory: input.kept.items === undefined ? ["skill"] : ["skill", ...PROJECTED_ROLES],
+        },
+        [...roleEntries.records, ...skillRecords],
+      );
     },
     verify(plan, env) {
       return verifyPlanOps(plan, env.fs);

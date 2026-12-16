@@ -1,16 +1,28 @@
-import { join, relative, sep } from "node:path";
+import nodePath, { dirname, join, relative, sep } from "node:path";
 
+import { assertRealDirectories } from "../../journal/journal.ts";
 import { verifyPlanOps } from "../execute.ts";
 import {
   assertSkillSource,
   copyTreeOps,
+  existsNoFollow,
   jsonBytes,
+  nullIfAbsent,
   ownedPathHash,
   sha256,
   walkTree,
 } from "../fs.ts";
 import { hostPluginsRoot } from "../hosts.ts";
+import {
+  envelopeRoleOps,
+  gatePlanSkills,
+  ownRecordedHash,
+  roleSupport,
+  staleRoleEntryOps,
+  withProjections,
+} from "../roles.ts";
 import { routeGate, supportReport } from "../support.ts";
+import { isProjectedRole, PROJECTED_ROLES } from "../../roles/cells.ts";
 import type {
   AdapterPlan,
   DestinationAdapter,
@@ -24,8 +36,12 @@ import {
   assertSafePluginId,
   assertSafeSkillName,
   PLUGIN_MANIFEST,
+  PLUGIN_MANIFESTS,
 } from "./drop.ts";
 import { CURSOR_HOST } from "./host.ts";
+
+/** A `node:path` implementation (`path.win32` or `path.posix`). */
+type PlatformPath = typeof nodePath.posix;
 
 const DROP_HOSTS = [CURSOR_HOST.id];
 
@@ -33,9 +49,16 @@ const DROP_HOSTS = [CURSOR_HOST.id];
  * Support for one Cursor tree-drop cell, with the recorded #584 deviation.
  */
 function dropSupport(request: SupportRequest): SupportReport {
-  const reason = routeGate(request, { hosts: DROP_HOSTS, modes: ["native-plugin"] });
+  const reason = routeGate(request, {
+    hosts: DROP_HOSTS,
+    modes: ["native-plugin"],
+    roles: ["skill", ...PROJECTED_ROLES],
+  });
   if (reason) {
     return supportReport("cursor-drop", request, { route: "unavailable", reason });
+  }
+  if (isProjectedRole(request.role)) {
+    return roleSupport("cursor-drop", request, supportReport("cursor-drop", request));
   }
   if (request.scope !== "project") {
     return supportReport("cursor-drop", request);
@@ -59,10 +82,14 @@ function dropSupport(request: SupportRequest): SupportReport {
 /**
  * Cursor local plugin drop: assemble `<plugins>/<id>/` from the kept skills.
  *
- * The plan writes the manifest and every kept skill file, replaces owned
- * files under `skills/` (hash-checked) and never touches untracked files
- * outside `skills/`, matching the staging/`.bak` swap in `installCursorPlugin`.
- * An unowned, non-empty destination refuses the plan.
+ * The plan writes the manifests (`.cursor-plugin/plugin.json`, the envelope
+ * the #563 probe measured, and `.claude-plugin/plugin.json`) and every kept
+ * skill file, replaces owned files under `skills/` (hash-checked) and never
+ * touches untracked files outside `skills/`, matching the staging/`.bak` swap
+ * in `installCursorPlugin`. Role entries (`rules/`, `agents/`, `commands/`)
+ * are replaced or retired only when this package's receipt owns them and they
+ * still hold the installed hash. An unowned, non-empty destination refuses
+ * the plan.
  */
 export const cursorDropAdapter: DestinationAdapter = {
   id: "cursor-drop",
@@ -95,12 +122,22 @@ export const cursorDropAdapter: DestinationAdapter = {
     assertSafePluginId(input.kept.pluginId);
     const pluginsRoot = hostPluginsRoot(input.host, { ...input.env, scope: input.scope })!;
     const pluginDir = join(pluginsRoot, input.kept.pluginId);
+    await assertRealDirectories(
+      input.scope === "project" ? input.env.cwd : input.env.home,
+      pluginDir,
+      "native-plugin",
+      undefined,
+      (path) => input.fs.lstat(path).catch(nullIfAbsent),
+    );
     const existing = await walkTree(input.fs, pluginDir);
     const occupied = existing.some((entry) => entry.kind !== "dir");
     const replace = input.options?.replace ?? input.owned.length > 0;
     if (occupied && !replace) {
       throw new Error(`Refusing to overwrite unowned Cursor plugin at ${pluginDir}`);
     }
+    // Role entries and skill restrictions are judged before any op exists.
+    const roleEntries = await envelopeRoleOps(input, pluginDir);
+    const skillRecords = await gatePlanSkills(input);
     const content: Op[] = [{ kind: "mkdir", path: pluginDir }];
     for (const skill of input.kept.skills) {
       // Same checks the engine applies before copying, so a plan never composes
@@ -116,17 +153,28 @@ export const cursorDropAdapter: DestinationAdapter = {
       name: input.kept.pluginId,
       version: input.kept.version,
     });
-    content.push({ kind: "mkdir", path: join(pluginDir, ".claude-plugin") });
-    content.push({
-      kind: "write-file",
-      path: join(pluginDir, PLUGIN_MANIFEST),
-      content: manifest,
-      hash: sha256(manifest),
-    });
+    const manifestNotes: string[] = [];
+    for (const relative of PLUGIN_MANIFESTS) {
+      const path = join(pluginDir, relative);
+      // A manifest is replaced only while it is the gateway's own: recorded
+      // for this package with the bytes it installed (or already identical).
+      // An edited one, or one the receipt never gave this package (a
+      // user-created Cursor manifest found on upgrade), is kept as it is.
+      if (!(await replaceableManifest(input, path))) {
+        manifestNotes.push(
+          `kept ${path}: not recorded as this package's with its current bytes (left unclaimed)`,
+        );
+        continue;
+      }
+      content.push({ kind: "mkdir", path: dirname(path) });
+      content.push({ kind: "write-file", path, content: manifest, hash: sha256(manifest) });
+    }
+    content.push(...roleEntries.ops);
     const overwritten = new Set(
       content.flatMap((op) => (op.kind === "write-file" ? [op.path] : [])),
     );
-    const removals: Op[] = [];
+    const stale = await staleRoleEntryOps(input, pluginDir, existing, roleEntries.written);
+    const removals: Op[] = [...stale.ops];
     for (const entry of existing) {
       if (entry.kind === "dir" || !entry.relative.startsWith("skills/")) {
         continue;
@@ -141,25 +189,64 @@ export const cursorDropAdapter: DestinationAdapter = {
         expectHash: await ownedPathHash(input.fs, path),
       });
     }
-    return {
-      adapter: "cursor-drop",
-      host: input.host,
-      role: input.role,
-      mode: input.mode,
-      scope: input.scope,
-      pluginId: input.kept.pluginId,
-      recovery: "reversible",
-      roots: [pluginDir],
-      ops: [...removals, ...content],
-      support,
-      notes: [],
-      owns: { files: ownedFiles(pluginDir, content), root: pluginDir },
-    };
+    return withProjections(
+      {
+        adapter: "cursor-drop",
+        host: input.host,
+        role: input.role,
+        mode: input.mode,
+        scope: input.scope,
+        pluginId: input.kept.pluginId,
+        recovery: "reversible",
+        roots: [pluginDir],
+        // Every directory from the home (or project) down to each entry must be
+        // real, so a symlinked plugin tree cannot redirect writes outside it.
+        base: input.scope === "project" ? input.env.cwd : input.env.home,
+        ops: [...removals, ...content],
+        support,
+        notes: [...manifestNotes, ...roleEntries.notes, ...stale.notes],
+        owns: { files: ownedFiles(pluginDir, content), root: pluginDir },
+        // Without an inventory the installed role entries and their records stay.
+        inventory: input.kept.items === undefined ? ["skill"] : ["skill", ...PROJECTED_ROLES],
+        ...(Object.keys(roleEntries.aliases).length > 0 ? { aliases: roleEntries.aliases } : {}),
+      },
+      [...roleEntries.records, ...skillRecords],
+    );
   },
   verify(plan, env) {
     return verifyPlanOps(plan, env.fs);
   },
 };
+
+/**
+ * Whether a plugin manifest may be (re)written and so claimed: it is absent,
+ * or this package's receipt records it with the hash it still has. A
+ * manifest the receipt does not give this package is never claimed, even
+ * when its bytes already match (a user's own copy stays theirs and survives
+ * uninstall). Without any receipt (a legacy lock) only the Claude-compatible
+ * manifest the lock always owned is rewritten, whatever the other one holds.
+ */
+async function replaceableManifest(input: PlanInput, path: string): Promise<boolean> {
+  if (!(await existsNoFollow(input.fs, path))) {
+    return true;
+  }
+  const current = await ownedPathHash(input.fs, path);
+  if (input.options?.ownedHashes === undefined) {
+    // A legacy lock only ever owned the Claude-compatible manifest; matching
+    // bytes never make a Cursor manifest the gateway's.
+    return isLegacyManifest(path);
+  }
+  return ownRecordedHash(input, path) === current;
+}
+
+/**
+ * Whether `path` is the Claude-compatible manifest a legacy lock always
+ * owned. `PLUGIN_MANIFEST` is POSIX; the comparison uses the platform's own
+ * separators (`.claude-plugin\\plugin.json` on Windows).
+ */
+export function isLegacyManifest(path: string, api: PlatformPath = nodePath): boolean {
+  return api.normalize(path).endsWith(`${api.sep}${api.join(...PLUGIN_MANIFEST.split("/"))}`);
+}
 
 /**
  * Files a drop plan leaves under the plugin directory, keyed like `hashTree`.

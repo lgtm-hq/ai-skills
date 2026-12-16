@@ -130,6 +130,52 @@ the block and the exclude entries out again (keeping any another worktree
 still needs) and releases the project's skill store with its last consumer.
 An explicit `--mode` is remembered per host under `modes:` in the consumer
 profile (`~/.config/ai-skills/selection.yaml`).
+
+Instructions, specialists and workflows are delivered only where host
+evidence (`docs/parity`) marks the cell supported; any other cell fails
+planning with its parity state before anything is written:
+
+| Role        | Cursor (IDE)                              | Codex                             | Claude Code |
+| ----------- | ----------------------------------------- | --------------------------------- | ----------- |
+| instruction | `rules/<id>.mdc` (`alwaysApply`, `globs`) | `AGENTS.md` marker block (opt-in) | unverified  |
+| specialist  | `agents/<id>.md`                          | unverified                        | unverified  |
+| workflow    | `commands/<id>.md` (run only by `/<id>`)  | unverified                        | unverified  |
+
+Cursor paths sit under `~/.cursor`, the repository's `.cursor`, or the user
+plugin tree (which carries `.cursor-plugin/plugin.json`, the measured
+envelope); Cursor's project plugin tree is `adapter-missing`. Codex reads
+`~/.codex/AGENTS.md` (user) and the repository's `AGENTS.md` (project); a
+`CODEX_HOME` pointing anywhere else is refused rather than written to a file
+Codex would not read. Every directory from the home or project down to a
+role entry must be a real directory, on install, remove and rollback.
+Projection is strict: if a host would widen what the author allowed (a
+user-only workflow or `disable-model-invocation` skill becoming
+model-invocable, a glob-scoped instruction landing in an always-on file, a
+dropped tool restriction), the install is rejected. An
+`overrides.projection` entry in the repository's `ai-skills.yaml` (a regular
+file, not a symlink) accepts that one loss for that one capability: it names
+exactly the fully qualified capability ID
+(`<publisher>/<package>:<role>/<id>`) and one field (`invocation`,
+`activation` or `permissions`; a `scope` entry is valid but never authorizes
+wider delivery), and an entry for one field never covers another. A
+project request that a route delivers user-wide (the Claude Code and
+Copilot CLIs) is refused for any capability that loses a field, since a
+repository's answers cannot consent for every other project. The receipt
+records every accepted loss and every narrowing one (such as a
+model-invocable workflow delivered as a user-only Cursor command), also for
+identical content found in place, and the plan reports them as lost fields.
+Claude Code enforces `disable-model-invocation`; Codex and Cursor are not
+recorded as enforcing it, so the six user-only skills are rejected there
+unless accepted. A role entry is replaced or retired only when this
+package's receipt owns it and it still holds the installed bytes: edited
+entries and files the gateway never installed are kept. When the install
+is given the package's role inventory, entries it no longer keeps retire
+(and a marker block's generated `AGENTS.md` goes once empty, whichever
+package's block leaves last); without one, installed entries and their
+records stay as they are. Cursor plugin manifests are rewritten only while
+they hold the bytes the gateway installed. An organization policy's allowed
+roles apply to each role a delivery requests, `skill` only when the package
+has skills.
 The older `--projector native|explode` and `--global/--project` flags still
 work and print a deprecation notice: `native` is `native-plugin`, and
 `explode` is `user-explode` at user scope and `repo-materialize` at project

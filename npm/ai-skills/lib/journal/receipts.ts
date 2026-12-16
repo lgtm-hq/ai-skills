@@ -3,7 +3,8 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import type { AdapterId, StateScope as Scope } from "../adapters/types.ts";
+import { MODES, ROLES, SEMANTIC_FIELDS } from "../adapters/types.ts";
+import type { AdapterId, ProjectionRecord, StateScope as Scope } from "../adapters/types.ts";
 import { arePluginEntriesValid, LOCKFILE_VERSION, readLockfile } from "../lockfile.ts";
 import type { GatewayLock, LockEnvironment, PluginLockEntry } from "../lockfile.ts";
 import { isCode, writeDurable } from "./durable.ts";
@@ -64,9 +65,18 @@ export interface Receipt {
   };
   paths: Record<string, OwnedPath>;
   /** Configuration keys owned by key; no adapter writes configuration yet. */
-  configKeys: Record<string, { owner: string; hash: string }>;
+  /**
+   * Content owned by key (marker blocks). `created` records that the gateway
+   * created the shared file, so it may go once nothing else is left in it.
+   */
+  configKeys: Record<string, { owner: string; hash: string; created?: true }>;
   registrations: HostRegistration[];
   aliases: Record<string, string>;
+  /**
+   * Semantic losses delivered (accepted widening or narrowing), keyed by
+   * `aliasKey()`. Absent when nothing installed lost a field.
+   */
+  projections?: Record<string, ProjectionRecord>;
   /** Per-plugin install records (the facts lock v2 used to hold). */
   plugins: Record<string, PluginLockEntry>;
 }
@@ -263,14 +273,65 @@ function isValidReceipt(
     Object.values(value.paths).every(isOwnedPath) &&
     isRecord(value.configKeys) &&
     Object.values(value.configKeys).every(
-      (item) => isRecord(item) && typeof item.owner === "string" && typeof item.hash === "string",
+      (item) =>
+        isRecord(item) &&
+        typeof item.owner === "string" &&
+        typeof item.hash === "string" &&
+        (item.created === undefined || item.created === true),
     ) &&
     Array.isArray(value.registrations) &&
     value.registrations.every(isRegistration) &&
     isRecord(value.aliases) &&
     Object.values(value.aliases).every((item) => typeof item === "string") &&
+    (value.projections === undefined ||
+      (isRecord(value.projections) &&
+        Object.entries(value.projections).every(([key, record]) => isProjection(key, record)))) &&
     isRecord(value.plugins) &&
     arePluginEntriesValid(value.plugins)
+  );
+}
+
+/**
+ * A well-formed semantic-loss record under its receipt key: known fields,
+ * modes, scopes and roles; accepted losses widen and narrowed ones narrow;
+ * `partial` exactly when something was lost; and the key and capability ID
+ * name the same package, host, role and capability as the record.
+ */
+function isProjection(key: string, value: unknown): boolean {
+  const isLoss = (effect: "narrowing" | "widening") => (loss: unknown) =>
+    isRecord(loss) &&
+    (SEMANTIC_FIELDS as readonly unknown[]).includes(loss.field) &&
+    typeof loss.from === "string" &&
+    typeof loss.to === "string" &&
+    loss.effect === effect;
+  if (
+    !isRecord(value) ||
+    !["capability", "owner", "host", "role", "id"].every(
+      (field) => typeof value[field] === "string" && value[field] !== "",
+    ) ||
+    !(MODES as readonly unknown[]).includes(value.mode) ||
+    (value.scope !== "user" && value.scope !== "project") ||
+    !(ROLES as readonly unknown[]).includes(value.role) ||
+    !Array.isArray(value.accepted) ||
+    !value.accepted.every(isLoss("widening")) ||
+    !Array.isArray(value.narrowed) ||
+    !value.narrowed.every(isLoss("narrowing"))
+  ) {
+    return false;
+  }
+  const lost = value.accepted.length + value.narrowed.length;
+  const suffix = `${value.owner}:${value.role}/${value.id}`;
+  const capability = value.capability as string;
+  return (
+    value.state === (lost > 0 ? "partial" : "supported") &&
+    (capability === suffix ||
+      (capability.endsWith(`/${suffix}`) &&
+        !capability.slice(0, -suffix.length - 1).includes("/"))) &&
+    // `aliasKey()` of the record's identity.
+    key ===
+      [value.owner, value.host, value.role, value.id]
+        .map((part) => encodeURIComponent(part as string))
+        .join("/")
   );
 }
 
