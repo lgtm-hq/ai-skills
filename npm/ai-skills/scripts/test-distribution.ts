@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
 import { RUNTIME_TARGETS } from "../lib/runtime.ts";
+import { runTar } from "./package-tar.ts";
 
 const assets = resolve(process.argv[2]!);
 const target = `${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
@@ -18,13 +19,9 @@ const packages = new Map<
   string,
   { file: string; version: string; metadata: Record<string, unknown> }
 >();
-const tar = Bun.which("tar");
-assert(tar);
 for (const name of files) {
   const file = join(assets, name);
-  const manifest: Bun.SyncSubprocess = Bun.spawnSync([tar, "-xOzf", file, "package/package.json"]);
-  assert.equal(manifest.exitCode, 0, manifest.stderr?.toString());
-  const metadata = JSON.parse(manifest.stdout!.toString());
+  const metadata = JSON.parse(runTar(file, "manifest"));
   assert(!metadata.scripts);
   packages.set(metadata.name, { file, version: metadata.version, metadata });
 }
@@ -108,7 +105,7 @@ async function scenario(
       install.push("-a", "cursor", "--bundle", "git-pr", "-y");
     }
     if (client === "direct") {
-      await run([tar!, "-xzf", join(assets, `ai-skills-${target}.tgz`)], home);
+      runTar(join(assets, `ai-skills-${target}.tgz`), { extractTo: home });
       const root = join(home, "package");
       command = [
         join(root, "python", process.platform === "win32" ? "python.exe" : "bin/python3"),

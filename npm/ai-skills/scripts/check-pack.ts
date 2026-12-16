@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { PACKAGE_ROOT } from "../lib/paths.ts";
+import { runTar } from "./package-tar.ts";
 
 /** Verify an actual archive, in addition to Bun's dry-run listing. */
 const root = await mkdtemp(join(tmpdir(), "ai-skills-pack-"));
@@ -15,16 +16,13 @@ try {
   const archive = join(root, "gateway.tgz");
   const packed = spawnSync(process.execPath, ["pm", "pack", "--filename", archive], options);
   assert.equal(packed.status, 0, packed.stderr);
-  const listing = spawnSync("tar", ["-tzf", archive], { encoding: "utf8" });
-  assert.equal(listing.status, 0, listing.stderr);
-  const files = listing.stdout.trim().split("\n");
+  const files = runTar(archive, "list").trim().split("\n");
   assert(files.includes("package/dist/bin/skill.js"));
   assert(files.includes("package/dist/lib/runtime.js"));
   assert(files.includes("package/dist/lib/paths.js"));
   assert(!files.some((path) => path.startsWith("package/data/") || path.endsWith(".ts")));
   assert(!files.some((path) => /\/(cli|skills-runner|attestation|update-check)\.js$/.test(path)));
-  const extracted = spawnSync("tar", ["-xzf", archive, "-C", root], { encoding: "utf8" });
-  assert.equal(extracted.status, 0, extracted.stderr);
+  runTar(archive, { extractTo: root });
   const manifest: { bin: Record<string, string> } = JSON.parse(
     await readFile(join(root, "package/package.json"), "utf8"),
   );
