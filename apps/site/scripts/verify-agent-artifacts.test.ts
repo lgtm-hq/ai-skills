@@ -4,10 +4,14 @@ import type { Provenance } from "../src/lib/provenance";
 import {
   artifactHrefs,
   artifactLinkProblems,
+  decodeEntities,
   expectedMirror,
+  expectedMirrorText,
   htmlTitle,
   internalLinkProblems,
   markdownParityProblems,
+  mirrorPage,
+  mirrorSource,
   mirrorTitle,
   provenanceProblems,
   readStamp,
@@ -220,7 +224,7 @@ describe("internal and artifact link checks", () => {
     ]);
   });
 
-  it("extracts links from Markdown and text, skipping code and in-page fragments", () => {
+  it("extracts links from Markdown and text, skipping code but keeping in-page fragments", () => {
     const text = [
       "See [a](/ai-skills/docs/) and [b](#local).",
       "[ref]: https://lgtm-hq.github.io/ai-skills/docs.md",
@@ -231,6 +235,7 @@ describe("internal and artifact link checks", () => {
     ].join("\n");
     expect(artifactHrefs(text)).toEqual([
       "/ai-skills/docs/",
+      "#local",
       "https://lgtm-hq.github.io/ai-skills/docs.md",
       "https://lgtm-hq.github.io/ai-skills/llms.txt",
     ]);
@@ -244,6 +249,87 @@ describe("internal and artifact link checks", () => {
     expect(artifactLinkProblems(artifacts, pages, files, "/ai-skills/")).toEqual([
       "llms.txt: https://lgtm-hq.github.io/ai-skills/docs/missing.md does not resolve to a built file",
       "docs.md: /ai-skills/docs/glossary/#gone names a missing fragment",
+    ]);
+  });
+});
+
+describe("Markdown fragments", () => {
+  const files = ["docs.md", "docs/artifacts.md", "docs/index.html", "docs/artifacts/index.html"];
+  const pages = [
+    { path: "docs/index.html", html: '<h1 id="documentation">D</h1><h2 id="guides">G</h2>' },
+    { path: "docs/artifacts/index.html", html: '<h2 id="a&amp;b">x</h2><h2 id="offline">y</h2>' },
+  ];
+  const check = (text: string) =>
+    artifactLinkProblems(new Map([["docs.md", text]]), pages, files, "/ai-skills/");
+
+  it("checks a mirror's own #fragment links against its page", () => {
+    expect(check("[ok](#guides)")).toEqual([]);
+    expect(check("[x](#missing)")).toEqual(["docs.md: #missing names a missing fragment"]);
+  });
+
+  it("checks .md#fragment targets against the matching page's heading ids", () => {
+    expect(check("[ok](/ai-skills/docs/artifacts.md#offline)")).toEqual([]);
+    expect(check("[x](/ai-skills/docs/artifacts.md#missing)")).toEqual([
+      "docs.md: /ai-skills/docs/artifacts.md#missing names a missing fragment",
+    ]);
+  });
+
+  it("decodes HTML entities in ids before comparing", () => {
+    expect(decodeEntities("a&amp;b &#x27;c&#39; &lt;d&gt;")).toBe("a&b 'c' <d>");
+    expect(check("[ok](/ai-skills/docs/artifacts.md#a&b)")).toEqual([]);
+    expect(
+      internalLinkProblems(
+        [
+          {
+            path: "docs/artifacts/index.html",
+            html: '<h2 id="a&amp;b"></h2><a href="#a&amp;b">x</a>',
+          },
+        ],
+        ["docs/artifacts/index.html"],
+        "/ai-skills/",
+      ),
+    ).toEqual([]);
+  });
+
+  it("maps mirrors to their pages and sources", () => {
+    expect(mirrorPage("docs.md")).toBe("docs/index.html");
+    expect(mirrorPage("skills/rebase.md")).toBe("skills/rebase/index.html");
+    expect(mirrorSource("docs.md", repoRoot)).toBe("docs/README.md");
+    expect(mirrorSource("docs/adr.md", repoRoot)).toBe("docs/adr/README.md");
+    expect(mirrorSource("docs/glossary.md", repoRoot)).toBe("docs/glossary.md");
+    expect(mirrorSource("skills/rebase.md", repoRoot)).toBe("skills/rebase/SKILL.md");
+    expect(mirrorSource("docs/missing.md", repoRoot)).toBeUndefined();
+  });
+});
+
+describe("mirror content against its source", () => {
+  const mirror = "skills/rebase.md";
+  const expected = expectedMirrorText(mirror, repoRoot, "/ai-skills/") ?? "";
+  const page = {
+    path: "skills/rebase/index.html",
+    html: `<link rel="alternate" type="text/markdown" href="/ai-skills/${mirror}"><h1>${mirrorTitle(expected)}</h1>`,
+  };
+  const problems = (text: string) =>
+    markdownParityProblems([page], new Map([[mirror, text]]), "/ai-skills/", (path) =>
+      expectedMirrorText(path, repoRoot, "/ai-skills/"),
+    );
+
+  it("accepts the source with link rewrites applied", () => {
+    expect(expected).toMatch(/^---\nname: rebase\n/);
+    expect(problems(expected)).toEqual([]);
+  });
+
+  it("rejects a mirror truncated to its H1", () => {
+    expect(problems(`# ${mirrorTitle(expected)}\n`)).toEqual([
+      `${mirror} differs from its source after link rewrites`,
+    ]);
+  });
+
+  it("rejects a mirror that lost its frontmatter", () => {
+    const withoutFrontmatter = expected.replace(/^---\n[\s\S]*?\n---\n/, "");
+    expect(withoutFrontmatter).not.toBe(expected);
+    expect(problems(withoutFrontmatter)).toEqual([
+      `${mirror} differs from its source after link rewrites`,
     ]);
   });
 });

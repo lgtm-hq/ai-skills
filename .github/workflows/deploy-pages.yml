@@ -3,9 +3,11 @@ name: Deploy - GitHub Pages
 # Publishes apps/site to https://lgtm-hq.github.io/ai-skills/ after
 # Quality - Documentation Site passes on a push to main, or on demand from
 # main. Requires Settings -> Pages -> Source: GitHub Actions.
-# Runs are serialized by the pages concurrency group, and the build job
-# publishes only the current tip of main (scripts/ci/site/deploy-guard.sh), so
-# a late quality run for an older commit cannot roll the site back.
+# Runs are serialized by the pages concurrency group. The build job skips a
+# revision only when a later commit on main changed a site input
+# (scripts/ci/site/deploy-guard.sh): that commit's own quality run deploys
+# the newer site, so a late run for an older commit cannot roll the site back,
+# and an unrelated later push does not strand a checked docs change.
 
 'on':
   workflow_run:

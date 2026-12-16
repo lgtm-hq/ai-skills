@@ -41,7 +41,9 @@ export function resolveRepoTarget(
     ? path.join(repoRoot, target)
     : path.resolve(path.dirname(sourceFile), target);
   const repoPath = path.relative(repoRoot, absolute).split(path.sep).join("/");
-  if (!repoPath || repoPath.startsWith("..") || path.isAbsolute(repoPath)) return null;
+  if (repoPath.startsWith("..") || path.isAbsolute(repoPath)) return null;
+  // The repository root itself has no site page; send it to the repository.
+  if (!repoPath) return { kind: "github", url: githubUrl("", true), suffix };
   const route = siteRouteForRepoPath(repoPath);
   if (route !== null) return { kind: "site", route, suffix };
   const isDirectory =

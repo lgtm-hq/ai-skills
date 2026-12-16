@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { projectVersion } from "../src/lib/catalog";
 import { catalogSchema } from "../src/lib/catalog-json";
+import { rewriteMirrorLinks } from "../src/lib/markdown-mirror";
 import { markdownTitle } from "../src/lib/markdown-text";
 import { CHANNELS, resolveProvenance, type Provenance } from "../src/lib/provenance";
 import { markdownRoute, PRODUCTION_BASE, SITE_ORIGIN } from "../src/lib/routes";
@@ -123,18 +124,59 @@ export function expectedMirror(pagePath: string): string {
   return markdownRoute(pagePath.replace(/index\.html$/, ""));
 }
 
-/** Text of the first <h1>, tags stripped and entities decoded. */
-export function htmlTitle(html: string): string {
-  const inner = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(html)?.[1] ?? "";
-  return inner
-    .replace(/<[^>]+>/g, "")
+/** The HTML page a mirror belongs to: docs.md -> docs/index.html. */
+export function mirrorPage(mirror: string): string {
+  return `${mirror.replace(/\.md$/, "")}/index.html`;
+}
+
+/** Decode the HTML character references Astro and rehype emit in text and attributes. */
+export function decodeEntities(text: string): string {
+  return text
+    .replace(/&#x([\da-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, decimal: string) => String.fromCodePoint(Number(decimal)))
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&#39;|&#x27;/g, "'")
-    .replace(/&amp;/g, "&")
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+/** Text of the first <h1>, tags stripped and entities decoded. */
+export function htmlTitle(html: string): string {
+  const inner = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(html)?.[1] ?? "";
+  return decodeEntities(inner.replace(/<[^>]+>/g, ""))
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Source file of a mirror, relative to the repository root: docs.md is
+ * docs/README.md, a directory index is its README, and a skill is its SKILL.md.
+ */
+export function mirrorSource(mirror: string, repoRoot: string): string | undefined {
+  const skill = /^skills\/([^/]+)\.md$/.exec(mirror);
+  if (skill) return `skills/${skill[1]}/SKILL.md`;
+  if (mirror === "docs.md") return "docs/README.md";
+  const doc = /^docs\/(.+)\.md$/.exec(mirror)?.[1];
+  if (!doc) return undefined;
+  return [`docs/${doc}.md`, `docs/${doc}/README.md`].find((path) =>
+    existsSync(join(repoRoot, path)),
+  );
+}
+
+/**
+ * The text a mirror must contain: its source file with the mirror link
+ * rewrites applied, and nothing else changed.
+ */
+export function expectedMirrorText(
+  mirror: string,
+  repoRoot: string,
+  base: string,
+): string | undefined {
+  const source = mirrorSource(mirror, repoRoot);
+  if (!source) return undefined;
+  const file = join(repoRoot, source);
+  return rewriteMirrorLinks(readFileSync(file, "utf8"), file, { base, repoRoot });
 }
 
 /** Title of a mirror: its first H1, after any frontmatter. */
@@ -146,12 +188,15 @@ export function mirrorTitle(markdown: string): string {
 /**
  * Compare Markdown-sourced HTML pages with .md mirrors. Every docs and skill
  * page must declare its own mirror as the alternate; every mirror must be
- * declared by exactly one page, be non-empty and share that page's title.
+ * declared by exactly one page, be non-empty, share that page's title and,
+ * when `expectedText` knows its source, equal that source after the mirror
+ * link rewrites (so truncation or lost frontmatter fails).
  */
 export function markdownParityProblems(
   pages: { path: string; html: string }[],
   mirrors: Map<string, string>,
   base: string,
+  expectedText: (mirror: string) => string | undefined = () => undefined,
 ): string[] {
   const problems: string[] = [];
   const declared = new Map<string, string>();
@@ -184,6 +229,10 @@ export function markdownParityProblems(
     const title = mirrorTitle(text);
     if (title !== pageTitle) {
       problems.push(`${mirror} title "${title}" differs from ${page.path} title "${pageTitle}"`);
+    }
+    const expectedBody = expectedText(mirror);
+    if (expectedBody !== undefined && text !== expectedBody) {
+      problems.push(`${mirror} differs from its source after link rewrites`);
     }
   }
   for (const mirror of mirrors.keys()) {
@@ -250,12 +299,15 @@ export function resolveSiteLink(
 }
 
 function fragmentIds(html: string): Set<string> {
-  return new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1] ?? ""));
+  return new Set(
+    [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => decodeEntities(match[1] ?? "")),
+  );
 }
 
 /**
- * Check a set of references from one file. Fragments are verified when the
- * target is an HTML page.
+ * Check a set of references from one file. A fragment is verified against the
+ * ids of the target HTML page; for a .md mirror target, including a mirror's
+ * own `#fragment` links, against the ids of the mirror's HTML page.
  */
 function referenceProblems(
   fromPath: string,
@@ -268,8 +320,13 @@ function referenceProblems(
   for (const href of hrefs) {
     const result = resolveSiteLink(href, fromPath, files, base);
     if (result.kind === "problem") problems.push(`${fromPath}: ${result.problem}`);
-    if (result.kind !== "file" || !result.fragment || !result.file.endsWith(".html")) continue;
-    if (!ids(result.file).has(result.fragment)) {
+    if (result.kind !== "file" || !result.fragment) continue;
+    const page = result.file.endsWith(".md")
+      ? mirrorPage(result.file)
+      : result.file.endsWith(".html")
+        ? result.file
+        : undefined;
+    if (page && !ids(page).has(result.fragment)) {
       problems.push(`${fromPath}: ${href} names a missing fragment`);
     }
   }
@@ -305,7 +362,7 @@ export function internalLinkProblems(
 /**
  * Link targets in a Markdown or plain-text artifact: inline links, reference
  * definitions, HTML attributes and bare production URLs. Fenced code is
- * skipped; fragment-only links point into the Markdown itself and are skipped.
+ * skipped. Fragment-only links stay: they are checked against the page.
  */
 export function artifactHrefs(text: string): string[] {
   const prose = text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, "");
@@ -319,7 +376,7 @@ export function artifactHrefs(text: string): string[] {
       match[0].replace(/[.,;:]+$/, ""),
     ),
   ];
-  return [...new Set(hrefs.filter((href) => href && !href.startsWith("#")))];
+  return [...new Set(hrefs.filter((href) => href && href !== "#"))];
 }
 
 /** Same-site links in the .md mirrors, llms.txt and the packets must resolve. */
@@ -417,7 +474,11 @@ export function verify(
   const mirrors = new Map(
     files.filter((file) => file.endsWith(".md")).map((path) => [path, read(path)]),
   );
-  problems.push(...markdownParityProblems(pages, mirrors, base));
+  problems.push(
+    ...markdownParityProblems(pages, mirrors, base, (mirror) =>
+      expectedMirrorText(mirror, repoRoot, base),
+    ),
+  );
   problems.push(...internalLinkProblems(pages, files, base));
   const artifacts = new Map(mirrors);
   for (const path of Object.keys(TOKEN_BUDGETS)) {

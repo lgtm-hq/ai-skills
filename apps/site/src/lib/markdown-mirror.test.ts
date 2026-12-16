@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { artifactHrefs, resolveSiteLink } from "../../scripts/verify-agent-artifacts";
-import { rewriteMirrorLinks, siteRepoRoot } from "./markdown-mirror";
+import { maskCodeSpans, rewriteMirrorLinks, siteRepoRoot } from "./markdown-mirror";
 import { resolveRepoHref } from "./rehype-repo-links";
 import { docIdFromPath, docRoute, isPublishedDoc, markdownRoute, skillRoute } from "./routes";
 
@@ -110,5 +110,28 @@ describe("following links from the real mirror URLs", () => {
       }
     }
     expect(broken).toEqual([]);
+  });
+});
+
+describe("code spans and the repository root", () => {
+  const source = join(repoRoot, "docs", "README.md");
+
+  it("ends a code span only at a run of the same width", () => {
+    expect(maskCodeSpans("a ``[x](glossary.md) `literal` `` b").spans).toEqual([
+      "``[x](glossary.md) `literal` ``",
+    ]);
+    expect(maskCodeSpans("`one` and ``two``").spans).toEqual(["`one`", "``two``"]);
+    expect(maskCodeSpans("unmatched `` and `x`").spans).toEqual(["`x`"]);
+    const line = "See ``[x](glossary.md) `literal` `` and [y](glossary.md).";
+    expect(rewriteMirrorLinks(line, source, options)).toBe(
+      "See ``[x](glossary.md) `literal` `` and [y](/ai-skills/docs/glossary.md).",
+    );
+  });
+
+  it("sends links to the repository root to the repository", () => {
+    expect(resolveRepoHref("../", source, options)).toBe("https://github.com/lgtm-hq/ai-skills");
+    expect(resolveRepoHref("../#readme", source, options)).toBe(
+      "https://github.com/lgtm-hq/ai-skills#readme",
+    );
   });
 });

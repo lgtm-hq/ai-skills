@@ -20,6 +20,50 @@ const REFERENCE = /^( {0,3}\[[^\]\n]+\]:[ \t]*)(<[^>\n]*>|\S+)/;
 const HTML_ATTRIBUTE = /\b(href|src)="([^"]+)"/g;
 
 /**
+ * Replace each code span on a line with a placeholder. As in CommonMark, a
+ * span opened by N backticks ends only at the next run of exactly N
+ * backticks, so shorter runs inside it stay literal. An unmatched run is
+ * plain text.
+ */
+export function maskCodeSpans(line: string): { masked: string; spans: string[] } {
+  const spans: string[] = [];
+  let masked = "";
+  let index = 0;
+  while (index < line.length) {
+    const open = line.indexOf("`", index);
+    if (open === -1) {
+      masked += line.slice(index);
+      break;
+    }
+    let openEnd = open;
+    while (line[openEnd] === "`") openEnd += 1;
+    const width = openEnd - open;
+    let close = -1;
+    let search = openEnd;
+    while (search < line.length) {
+      const start = line.indexOf("`", search);
+      if (start === -1) break;
+      let end = start;
+      while (line[end] === "`") end += 1;
+      if (end - start === width) {
+        close = end;
+        break;
+      }
+      search = end;
+    }
+    if (close === -1) {
+      masked += line.slice(index, openEnd);
+      index = openEnd;
+      continue;
+    }
+    masked += `${line.slice(index, open)}\uE000${spans.length}\uE001`;
+    spans.push(line.slice(open, close));
+    index = close;
+  }
+  return { masked, spans };
+}
+
+/**
  * Rewrite the relative links of a repository Markdown file for its mirror.
  *
  * The mirror is the source text with only link targets changed: links to
@@ -52,11 +96,7 @@ export function rewriteMirrorLinks(
         fence = open;
         return line;
       }
-      const spans: string[] = [];
-      const masked = line.replace(/(`+)[^`]*?\1/g, (span) => {
-        spans.push(span);
-        return `\uE000${spans.length - 1}\uE001`;
-      });
+      const { masked, spans } = maskCodeSpans(line);
       const reference = REFERENCE.exec(masked);
       const rewritten = reference
         ? `${reference[1]}${rewrite(reference[2] ?? "")}${masked.slice(reference[0].length)}`
