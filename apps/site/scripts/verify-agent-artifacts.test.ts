@@ -333,3 +333,72 @@ describe("mirror content against its source", () => {
     ]);
   });
 });
+
+describe("literal examples and protocol-relative links", () => {
+  const files = ["docs.md", "docs/artifacts.md", "docs/index.html", "docs/artifacts/index.html"];
+  const pages = [
+    { path: "docs/index.html", html: '<h1 id="documentation">D</h1>' },
+    { path: "docs/artifacts/index.html", html: '<h2 id="offline">y</h2>' },
+  ];
+  const check = (text: string) =>
+    artifactLinkProblems(new Map([["docs.md", text]]), pages, files, "/ai-skills/");
+
+  it("ignores links inside inline code, on one line or across lines", () => {
+    expect(check("Example: `[x](#missing)`")).toEqual([]);
+    expect(check("Example: `see\n[x](#missing)\nhere`")).toEqual([]);
+    expect(check("Example: ``[x](#missing) `tick` ``")).toEqual([]);
+    expect(check("```md\n[x](#missing)\n```")).toEqual([]);
+  });
+
+  it("still checks the same link outside code", () => {
+    expect(check("Example: `[x](#missing)` and [x](#missing)")).toEqual([
+      "docs.md: #missing names a missing fragment",
+    ]);
+    expect(check("`see\n[x](#ok)\nhere`\n\n[x](#missing)")).toEqual([
+      "docs.md: #missing names a missing fragment",
+    ]);
+  });
+
+  it("checks protocol-relative and absolute same-origin links", () => {
+    const all = new Set(files);
+    expect(
+      resolveSiteLink(
+        "//lgtm-hq.github.io/ai-skills/docs/artifacts.md",
+        "docs.md",
+        all,
+        "/ai-skills/",
+      ),
+    ).toMatchObject({
+      file: "docs/artifacts.md",
+    });
+    expect(
+      resolveSiteLink("//lgtm-hq.github.io/ai-skills/missing/", "docs.md", all, "/ai-skills/"),
+    ).toEqual({
+      kind: "problem",
+      problem: "//lgtm-hq.github.io/ai-skills/missing/ does not resolve to a built file",
+    });
+    expect(
+      resolveSiteLink("https://lgtm-hq.github.io/other/", "docs.md", all, "/ai-skills/"),
+    ).toEqual({
+      kind: "problem",
+      problem: "https://lgtm-hq.github.io/other/ resolves outside the base /ai-skills/",
+    });
+    expect(resolveSiteLink("//example.com/x", "docs.md", all, "/ai-skills/")).toEqual({
+      kind: "external",
+    });
+    expect(
+      internalLinkProblems(
+        [
+          {
+            path: "docs/index.html",
+            html: '<a href="//lgtm-hq.github.io/ai-skills/missing/">x</a>',
+          },
+        ],
+        files,
+        "/ai-skills/",
+      ),
+    ).toEqual([
+      "docs/index.html: //lgtm-hq.github.io/ai-skills/missing/ does not resolve to a built file",
+    ]);
+  });
+});

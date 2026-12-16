@@ -31,7 +31,8 @@ const runGit: GitRunner = (args) => {
  * Resolve the provenance stamp for this build.
  *
  * `commit_sha` is the checked-out commit (SITE_COMMIT_SHA overrides it).
- * `channel` is `released` only when that commit carries the tag `v<version>`;
+ * `channel` is `released` only when that commit (the stamped one, not
+ * necessarily HEAD) carries the tag `v<version>`;
  * a shallow checkout without tags reports `main-unreleased`, the safe default.
  * SITE_CHANNEL overrides the channel.
  */
@@ -40,9 +41,11 @@ export function resolveProvenance(
   env: Record<string, string | undefined> = process.env,
   git: GitRunner = runGit,
 ): Provenance {
-  const commit = env.SITE_COMMIT_SHA || git(["rev-parse", "HEAD"]) || env.GITHUB_SHA || "";
+  const candidate = env.SITE_COMMIT_SHA || git(["rev-parse", "HEAD"]) || env.GITHUB_SHA || "";
+  const commit = /^[0-9a-f]{40}$/.test(candidate) ? candidate : "";
   const override = env.SITE_CHANNEL as Channel | undefined;
-  const tags = (git(["tag", "--points-at", "HEAD"]) ?? "").split("\n");
+  // Tags of the stamped commit, which SITE_COMMIT_SHA may set to other than HEAD.
+  const tags = commit ? (git(["tag", "--points-at", commit]) ?? "").split("\n") : [];
   const channel: Channel =
     override && CHANNELS.includes(override)
       ? override
@@ -52,7 +55,7 @@ export function resolveProvenance(
   return {
     schema_version: SCHEMA_VERSION,
     version,
-    commit_sha: /^[0-9a-f]{40}$/.test(commit) ? commit : "unknown",
+    commit_sha: commit || "unknown",
     channel,
   };
 }

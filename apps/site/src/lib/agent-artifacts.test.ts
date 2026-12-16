@@ -89,6 +89,22 @@ describe("provenance", () => {
       "main-unreleased",
     );
   });
+
+  it("reads release tags at the stamped commit, not at HEAD", () => {
+    const stamped = "e".repeat(40);
+    const calls: string[][] = [];
+    const tagged = (args: string[]): string => {
+      calls.push(args);
+      if (args[0] === "rev-parse") return SHA;
+      return args[2] === stamped ? "v1.2.3" : "";
+    };
+    expect(resolveProvenance("1.2.3", { SITE_COMMIT_SHA: stamped }, tagged)).toMatchObject({
+      commit_sha: stamped,
+      channel: "released",
+    });
+    expect(calls).toContainEqual(["tag", "--points-at", stamped]);
+    expect(calls).not.toContainEqual(["tag", "--points-at", "HEAD"]);
+  });
 });
 
 describe("llms.txt", () => {

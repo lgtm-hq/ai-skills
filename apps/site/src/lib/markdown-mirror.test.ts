@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { artifactHrefs, resolveSiteLink } from "../../scripts/verify-agent-artifacts";
-import { maskCodeSpans, rewriteMirrorLinks, siteRepoRoot } from "./markdown-mirror";
+import { maskMarkdownCode } from "./markdown-code";
+import { rewriteMirrorLinks, siteRepoRoot } from "./markdown-mirror";
 import { resolveRepoHref } from "./rehype-repo-links";
 import { docIdFromPath, docRoute, isPublishedDoc, markdownRoute, skillRoute } from "./routes";
 
@@ -116,15 +117,44 @@ describe("following links from the real mirror URLs", () => {
 describe("code spans and the repository root", () => {
   const source = join(repoRoot, "docs", "README.md");
 
+  const spansOf = (text: string): string[] => {
+    const { masked, unmask } = maskMarkdownCode(text);
+    return [...masked.matchAll(/\uE000\d+\uE001/g)].map((match) => unmask(match[0]));
+  };
+
   it("ends a code span only at a run of the same width", () => {
-    expect(maskCodeSpans("a ``[x](glossary.md) `literal` `` b").spans).toEqual([
+    expect(spansOf("a ``[x](glossary.md) `literal` `` b")).toEqual([
       "``[x](glossary.md) `literal` ``",
     ]);
-    expect(maskCodeSpans("`one` and ``two``").spans).toEqual(["`one`", "``two``"]);
-    expect(maskCodeSpans("unmatched `` and `x`").spans).toEqual(["`x`"]);
-    const line = "See ``[x](glossary.md) `literal` `` and [y](glossary.md).";
-    expect(rewriteMirrorLinks(line, source, options)).toBe(
+    expect(spansOf("`one` and ``two``")).toEqual(["`one`", "``two``"]);
+    expect(spansOf("unmatched `` and `x`")).toEqual(["`x`"]);
+  });
+
+  it("keeps spans across line breaks in a paragraph, but not across a blank line", () => {
+    expect(spansOf("start `example\n[x](glossary.md)\n` end")).toEqual([
+      "`example\n[x](glossary.md)\n`",
+    ]);
+    expect(spansOf("open `here\n\nclosed` later")).toEqual([]);
+    expect(spansOf("```md\n[y](glossary.md)\n```")).toEqual(["```md\n[y](glossary.md)\n```"]);
+    const { masked, unmask } = maskMarkdownCode("a `b` c\n\n```\nd\n```\n");
+    expect(unmask(masked)).toBe("a `b` c\n\n```\nd\n```\n");
+  });
+
+  it("rewrites the same link outside code and leaves it inside code", () => {
+    const single = "Example: `[x](glossary.md)` and [x](glossary.md).";
+    expect(rewriteMirrorLinks(single, source, options)).toBe(
+      "Example: `[x](glossary.md)` and [x](/ai-skills/docs/glossary.md).",
+    );
+    const multi = "Example: `see\n[x](glossary.md)\nhere` and\n[x](glossary.md).";
+    expect(rewriteMirrorLinks(multi, source, options)).toBe(
+      "Example: `see\n[x](glossary.md)\nhere` and\n[x](/ai-skills/docs/glossary.md).",
+    );
+    const nested = "See ``[x](glossary.md) `literal` `` and [y](glossary.md).";
+    expect(rewriteMirrorLinks(nested, source, options)).toBe(
       "See ``[x](glossary.md) `literal` `` and [y](/ai-skills/docs/glossary.md).",
+    );
+    expect(rewriteMirrorLinks("[ref]: glossary.md\n`[ref]: glossary.md`", source, options)).toBe(
+      "[ref]: /ai-skills/docs/glossary.md\n`[ref]: glossary.md`",
     );
   });
 

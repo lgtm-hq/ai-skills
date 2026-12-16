@@ -3,11 +3,13 @@ name: Deploy - GitHub Pages
 # Publishes apps/site to https://lgtm-hq.github.io/ai-skills/ after
 # Quality - Documentation Site passes on a push to main, or on demand from
 # main. Requires Settings -> Pages -> Source: GitHub Actions.
-# Runs are serialized by the pages concurrency group. The build job skips a
-# revision only when a later commit on main changed a site input
-# (scripts/ci/site/deploy-guard.sh): that commit's own quality run deploys
-# the newer site, so a late run for an older commit cannot roll the site back,
-# and an unrelated later push does not strand a checked docs change.
+# Runs are serialized by the pages concurrency group, which keeps only one
+# pending run, so a late run for an older commit can replace a newer pending
+# one. No run therefore deploys its own trigger revision: once a run holds the
+# group, scripts/ci/site/resolve-deploy-revision.sh picks the newest commit on
+# main whose quality run succeeded, and the run builds and publishes that.
+# Whichever run survives the queue publishes the newest checked site, and the
+# site never moves backwards.
 
 'on':
   workflow_run:
@@ -38,9 +40,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
+      # actions: read lists successful quality runs.
+      actions: read
       contents: read
     outputs:
-      deploy: ${{ steps.guard.outputs.deploy }}
+      deploy: ${{ steps.revision.outputs.deploy }}
     steps:
       - name: Harden runner
         # yamllint disable-line rule:line-length
@@ -64,38 +68,38 @@ jobs:
         # yamllint disable-line rule:line-length
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-          # Tags let the provenance stamp report channel: released on a tag.
+          ref: refs/heads/main
+          # Full history and tags: the resolver walks main, and the provenance
+          # stamp reports channel: released on a release tag.
           fetch-depth: 0
           persist-credentials: false
-      - name: Skip superseded revisions
-        id: guard
+      - name: Resolve the newest checked revision
+        id: revision
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           REPOSITORY: ${{ github.repository }}
-        run: bash scripts/ci/site/deploy-guard.sh
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/site/resolve-deploy-revision.sh
       - name: Read canonical Bun version
-        if: steps.guard.outputs.deploy == 'true'
+        if: steps.revision.outputs.deploy == 'true'
         id: bun-version
         run: bash scripts/ci/npm/read_bun_version.sh
       - name: Set up Bun
-        if: steps.guard.outputs.deploy == 'true'
+        if: steps.revision.outputs.deploy == 'true'
         # yamllint disable-line rule:line-length
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ steps.bun-version.outputs.bun-version }}
       - name: Set up Node.js
-        if: steps.guard.outputs.deploy == 'true'
+        if: steps.revision.outputs.deploy == 'true'
         # yamllint disable-line rule:line-length
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
       - name: Build site
-        if: steps.guard.outputs.deploy == 'true'
+        if: steps.revision.outputs.deploy == 'true'
         run: bash scripts/ci/site/build.sh
       - name: Upload Pages artifact
-        if: steps.guard.outputs.deploy == 'true'
+        if: steps.revision.outputs.deploy == 'true'
         # yamllint disable-line rule:line-length
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

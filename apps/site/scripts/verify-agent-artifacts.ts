@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { projectVersion } from "../src/lib/catalog";
 import { catalogSchema } from "../src/lib/catalog-json";
+import { maskMarkdownCode } from "../src/lib/markdown-code";
 import { rewriteMirrorLinks } from "../src/lib/markdown-mirror";
 import { markdownTitle } from "../src/lib/markdown-text";
 import { CHANNELS, resolveProvenance, type Provenance } from "../src/lib/provenance";
@@ -247,8 +248,6 @@ export type LinkResolution =
   | { kind: "file"; file: string; fragment: string }
   | { kind: "problem"; problem: string };
 
-const PRODUCTION_PREFIX = `${SITE_ORIGIN}${PRODUCTION_BASE}`;
-
 /**
  * Resolve an href found in `fromPath` the way a browser would, against a URL
  * that includes the deployment base, then map it onto dist/. Links that leave
@@ -263,10 +262,21 @@ export function resolveSiteLink(
 ): LinkResolution {
   const raw = href.replace(/&amp;/g, "&");
   let local = raw;
-  if (raw.startsWith(PRODUCTION_PREFIX)) {
-    local = `${base}${raw.slice(PRODUCTION_PREFIX.length)}`;
-  } else if (/^([a-z][a-z\d+.-]*:|\/\/)/i.test(raw)) {
-    return { kind: "external" };
+  if (/^([a-z][a-z\d+.-]*:|\/\/)/i.test(raw)) {
+    // Absolute and protocol-relative URLs: resolve against the site origin
+    // first, so same-site links are checked rather than treated as external.
+    let absolute: URL;
+    try {
+      absolute = new URL(raw, SITE_ORIGIN);
+    } catch {
+      return { kind: "problem", problem: `${href} is not a valid URL` };
+    }
+    if (absolute.origin !== SITE_ORIGIN) return { kind: "external" };
+    if (!absolute.pathname.startsWith(PRODUCTION_BASE)) {
+      return { kind: "problem", problem: `${href} resolves outside the base ${PRODUCTION_BASE}` };
+    }
+    const rest = `${absolute.pathname.slice(PRODUCTION_BASE.length)}${absolute.search}${absolute.hash}`;
+    local = `${base}${rest}`;
   }
   const origin = "https://site.invalid";
   let url: URL;
@@ -361,11 +371,13 @@ export function internalLinkProblems(
 
 /**
  * Link targets in a Markdown or plain-text artifact: inline links, reference
- * definitions, HTML attributes and bare production URLs. Fenced code is
- * skipped. Fragment-only links stay: they are checked against the page.
+ * definitions, HTML attributes and bare production URLs. Fenced code and
+ * inline code spans (the same masker the mirror rewriter uses) are skipped, so
+ * literal examples are never checked. Fragment-only links stay: they are
+ * checked against the page.
  */
 export function artifactHrefs(text: string): string[] {
-  const prose = text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, "");
+  const prose = maskMarkdownCode(text).masked;
   const hrefs = [
     ...[...prose.matchAll(/\]\(\s*<?([^\s)>]+)>?/g)].map((match) => match[1] ?? ""),
     ...[...prose.matchAll(/^ {0,3}\[[^\]\n]+\]:[ \t]*<?(\S+?)>?(?:\s|$)/gm)].map(
