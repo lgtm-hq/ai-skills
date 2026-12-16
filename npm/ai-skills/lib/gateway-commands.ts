@@ -68,7 +68,7 @@ import {
   irreversibleEffects,
   receiptDelivery,
 } from "./install-plan.ts";
-import { readInstallState } from "./journal/receipts.ts";
+import { readInstallState, readMarketplaceAdds } from "./journal/receipts.ts";
 import type { Receipt } from "./journal/receipts.ts";
 import { withStateSession } from "./journal/recover.ts";
 import type { DynamicOps, JournalHooks } from "./journal/recover.ts";
@@ -294,6 +294,7 @@ export async function updateSkills(
             receipt: session.receipt,
             repo,
             ...(updateRoot ? { projectRoot: updateRoot } : {}),
+            marketplaceAdds: await readMarketplaceAdds(scope, environment),
           },
           undefined,
           { finalize: false },

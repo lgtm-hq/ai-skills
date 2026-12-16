@@ -45,7 +45,7 @@ import {
   syncCreatedDirs,
   writeDurable,
 } from "./durable.ts";
-import { isRecord, parseReceipt } from "./receipts.ts";
+import { isRecord, MARKETPLACE_ADDS, parseReceipt, readMarketplaceAddsFile } from "./receipts.ts";
 import type { Receipt } from "./receipts.ts";
 
 /** Journal schema version this gateway reads and writes. */
@@ -690,6 +690,16 @@ export class JournalTxn {
     );
   }
 
+  /** Add `argv` to the scope's durable list of marketplace adds. */
+  private async recordMarketplaceAdd(argv: string[]): Promise<void> {
+    const path = join(this.intent.scopeDir, MARKETPLACE_ADDS);
+    const known = await readMarketplaceAddsFile(path);
+    if (known.some((item) => JSON.stringify(item) === JSON.stringify(argv))) {
+      return;
+    }
+    await writeDurable(path, `${JSON.stringify([...known, argv], null, 2)}\n`);
+  }
+
   private async content(index: number, op: StoredOp): Promise<Uint8Array> {
     if (op.kind !== "write-file") {
       throw new Error(`op ${index} has no content`);
@@ -833,11 +843,21 @@ export class JournalTxn {
                 `name, and no recorded registration shows it serves ${op.argv[4]}`,
             );
           }
+          // A resumed marketplace add is this transaction's own (its begin
+          // record says so): "already exists" may be the add it made before
+          // the crash, so it is accepted, with ownership left uncertain.
+          const resumedAdd = resume && op.step === "marketplace-add";
           const tolerated =
-            (op.tolerateAlreadyPresent === true && isAlreadyPresent(result)) ||
+            ((op.tolerateAlreadyPresent === true || resumedAdd) && isAlreadyPresent(result)) ||
             (op.tolerateAlreadyAbsent === true && isAlreadyAbsent(result));
           if (result.status !== 0 && !tolerated) {
             throw new Error(`${commandLabel(op.argv)} failed: ${detail(result)}`);
+          }
+          if (op.step === "marketplace-add" && !tolerated) {
+            // The add cannot be undone: record it durably now, outside the
+            // transaction, so compensation or a rollback never loses the
+            // proof that this registration is the gateway's own.
+            await this.recordMarketplaceAdd(op.argv);
           }
           await hooks.duringOp?.(index);
           // A resumed op cannot tell an effect it made before the crash from

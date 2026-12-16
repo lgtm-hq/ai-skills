@@ -81,7 +81,7 @@ import {
 import { hiddenOutputCheck, managedExcludePaths, readRepoContext } from "./modes/repo.ts";
 import type { GitRunner } from "./modes/repo.ts";
 import type { InstallComposition } from "./install-plan.ts";
-import { readInstallState, readReceipt } from "./journal/receipts.ts";
+import { readInstallState, readMarketplaceAdds, readReceipt } from "./journal/receipts.ts";
 import type { Receipt } from "./journal/receipts.ts";
 import { withStateSession } from "./journal/recover.ts";
 import type { JournalHooks, StateSession } from "./journal/recover.ts";
@@ -1231,6 +1231,7 @@ export async function install(
       storeRoot: extras.storeRoot ?? defaultStoreRoot(scope, environment),
       version: bakedPlugin?.version ?? vendor?.sha ?? getPackageVersion(),
       ...(pinnedRoot ? { projectRoot: pinnedRoot } : {}),
+      marketplaceAdds: await readMarketplaceAdds(scope, environment),
     };
     const plans = await composeInstallPlans(composition);
     if (extras.dryRun || !session) {

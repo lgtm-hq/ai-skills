@@ -34,6 +34,7 @@ import { removeLockedAgentProjection, runDoctor } from "../lib/doctor.ts";
 import { removeSkills, updateSkills } from "../lib/gateway-commands.ts";
 import { batchesFromCliOptions, install } from "../lib/install.ts";
 import { readReceipt } from "../lib/journal/receipts.ts";
+import { recoverState } from "../lib/journal/recover.ts";
 import { rollbackGeneration } from "../lib/journal/rollback.ts";
 import { arePluginEntriesValid, hashFile } from "../lib/lockfile.ts";
 import { parseArguments } from "../lib/options.ts";
@@ -1553,5 +1554,54 @@ describe("round 5", () => {
     expect(message).toContain("is retired");
     expect(message).toContain("nothing reinstalls it");
     expect(message).not.toContain("sk install");
+  });
+});
+
+describe("round 6", () => {
+  const exists = (argv: string[]) =>
+    argv[3] === "add" ? { status: 1, stderr: "Marketplace already exists", stdout: "" } : ok();
+
+  test("recovery accepts its own interrupted marketplace add answering status 1", async () => {
+    const sources = await skillSources(bundleCatalog.groups.review.skills, join(root, "src"));
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        join(PACKAGE_ROOT, "test/fixtures/copilot-crash-child.ts"),
+        JSON.stringify({ cwd: projectA, home, sources }),
+      ],
+      { env: { ...process.env, AI_SKILLS_NO_UPDATE_CHECK: "1" }, stderr: "pipe", stdout: "pipe" },
+    );
+    expect(await child.exited).not.toBe(0);
+    expect(child.signalCode).toBe("SIGKILL");
+    answer = exists;
+    const lines = await recoverState({ cwd: projectA, home }, { exec });
+    expect(lines.some((line) => line.includes("rolled-forward"))).toBe(true);
+    const record = (await readState("global", { cwd: projectA, home })).plugins.review?.agents
+      .copilot;
+    expect(record?.projector).toBe("native");
+    expect(calls.some((call) => call.argv[2] === "install")).toBe(true);
+  });
+
+  test("a failed install keeps proof of its irreversible marketplace add for the retry", async () => {
+    const env = { cwd: projectA, home };
+    const sources = await skillSources(bundleCatalog.groups.review.skills, join(root, "src"));
+    const copilot = () =>
+      install({ ...claude, ...USER, agents: ["copilot"] }, forbidSkillsCli, undefined, env, {
+        exec,
+        sourceSkills: sources,
+        warn: () => {},
+      });
+    // The add lands on the host, then the plugin install fails: compensation
+    // discards the transaction, but the add cannot be undone.
+    answer = (argv) =>
+      argv[2] === "install" ? { status: 1, stderr: "network error", stdout: "" } : ok();
+    await expect(copilot()).rejects.toThrow("network error");
+    expect((await readState("global", env)).plugins.review).toBeUndefined();
+    // The retry meets "already exists" for that add and recognizes it as its own.
+    answer = exists;
+    await copilot();
+    expect((await readState("global", env)).plugins.review?.agents.copilot?.projector).toBe(
+      "native",
+    );
   });
 });

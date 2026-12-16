@@ -74,6 +74,11 @@ export interface InstallComposition {
    * host commands run only there (#584).
    */
   projectRoot?: { cwd: string; identity: string };
+  /**
+   * Marketplace adds the gateway ran in this scope, even in transactions
+   * that were later compensated or rolled back (`readMarketplaceAdds`).
+   */
+  marketplaceAdds?: string[][];
   /** `--allow-marker-block`. */
   allowMarkerBlock?: boolean;
   /** Publisher of the plugin, for qualified capability IDs. */
@@ -118,7 +123,10 @@ function receiptOptions(composition: InstallComposition): PlanInput["options"] {
       : {}),
     markerBlocks,
     ...(composition.projectRoot ? { projectRoot: composition.projectRoot } : {}),
-    registrations: (receipt?.registrations ?? []).map((registration) => registration.argv),
+    registrations: [
+      ...(receipt?.registrations ?? []).map((registration) => registration.argv),
+      ...(composition.marketplaceAdds ?? []),
+    ],
     createdShared: Object.entries(receipt?.configKeys ?? {}).flatMap(([key, owned]) =>
       key.startsWith(MARKER_KEY_PREFIX) && owned.created ? [key] : [],
     ),

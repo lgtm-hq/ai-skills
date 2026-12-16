@@ -281,6 +281,46 @@ export async function readProjectReceipts(
   return { receipts, unreadable };
 }
 
+/** File in a scope's state directory listing the marketplace adds the gateway ran. */
+export const MARKETPLACE_ADDS = "marketplaces.json";
+
+/**
+ * Argv of every marketplace add this gateway ran in a scope, kept apart
+ * from the receipt: an add cannot be undone on the host, so a failed or
+ * rolled-back transaction must not lose the proof that the registration is
+ * the gateway's own (#584). Unreadable or absent: none.
+ */
+export async function readMarketplaceAdds(
+  scope: Scope,
+  environment: StateEnvironment = {},
+): Promise<string[][]> {
+  let path;
+  try {
+    path = join((await scopeStateDir(scope, environment)).dir, MARKETPLACE_ADDS);
+  } catch (error) {
+    if (isCode(error, "ENOENT", "ENOTDIR")) {
+      return [];
+    }
+    throw error;
+  }
+  return readMarketplaceAddsFile(path);
+}
+
+/** Marketplace adds recorded at `path` (see `readMarketplaceAdds`). */
+export async function readMarketplaceAddsFile(path: string): Promise<string[][]> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (argv): argv is string[] =>
+            Array.isArray(argv) && argv.every((word) => typeof word === "string"),
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Replace a scope's receipt atomically (the transaction commit point).
  */
