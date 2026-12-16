@@ -21,6 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.35.0] - 2026-12-16
+
+### Added
+
+- **site**: deploy Astro and TurboThemes docs site to GitHub Pages (#715) (4b35283)
+
+### Fixed
+
+- **install**: detect a real console on Windows before prompting (#719) (93bec3a)
+
 ## [0.34.1] - 2026-12-16
 
 ### Fixed
@@ -1279,7 +1289,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI with py-lintro image, `scripts/validate.sh`, and pytest coverage ([#3])
 - Pin `lgtm-hq/lgtm-ci` reusable release workflows to commits present on GitHub ([#7])
 
-[Unreleased]: https://github.com/lgtm-hq/ai-skills/compare/v0.34.1...HEAD
+[Unreleased]: https://github.com/lgtm-hq/ai-skills/compare/v0.35.0...HEAD
+[0.35.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.34.1...v0.35.0
 [0.34.1]: https://github.com/lgtm-hq/ai-skills/compare/v0.34.0...v0.34.1
 [0.34.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.32.0...v0.33.0
