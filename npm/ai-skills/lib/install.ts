@@ -57,7 +57,7 @@ import {
 } from "./adapters/hosts.ts";
 import { assertDeliverableRecords, cliRecordFields } from "./adapters/shared/cli-registrations.ts";
 import { pinnedExecRoot } from "./adapters/shared/native-cli.ts";
-import type { ExecRoot } from "./adapters/shared/native-cli.ts";
+import type { PinnedRoot } from "./adapters/shared/native-cli.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
 import { nodeReadOnlyFs } from "./adapters/fs.ts";
@@ -1757,7 +1757,7 @@ async function removeSupersededProjections(args: {
   extras: NonNullable<Parameters<typeof install>[4]>;
   lockEnvironment: LockEnvironment;
   pluginId: string;
-  projectRoot?: ExecRoot;
+  projectRoot?: PinnedRoot;
   projectorOverride: "native" | "explode" | null | undefined;
   scope: "global" | "project";
   vendor: boolean;

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   access,
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -15,15 +16,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { claudeCliAdapter } from "../lib/adapters/claude-code/cli.ts";
+import { copilotCliAdapter } from "../lib/adapters/copilot/cli.ts";
 import { envelopeTarget } from "../lib/adapters/envelope.ts";
 import { applyPlan } from "../lib/adapters/execute.ts";
+import { nodeReadOnlyFs } from "../lib/adapters/fs.ts";
 import { nativeRecordRefusal } from "../lib/adapters/shared/cli-registrations.ts";
-import { directoryIdentity, uninstallCliPlugin } from "../lib/adapters/shared/native-cli.ts";
+import {
+  directoryIdentity,
+  pinnedExecRoot,
+  uninstallCliPlugin,
+} from "../lib/adapters/shared/native-cli.ts";
 import type { ExecOptions } from "../lib/adapters/shared/native-cli.ts";
 import type { AdapterPlan, Op } from "../lib/adapters/types.ts";
-import { runDoctor } from "../lib/doctor.ts";
+import { removeLockedAgentProjection, runDoctor } from "../lib/doctor.ts";
 import { removeSkills, updateSkills } from "../lib/gateway-commands.ts";
-import { install } from "../lib/install.ts";
+import { batchesFromCliOptions, install } from "../lib/install.ts";
 import { rollbackGeneration } from "../lib/journal/rollback.ts";
 import { arePluginEntriesValid } from "../lib/lockfile.ts";
 import { parseArguments } from "../lib/options.ts";
@@ -707,21 +714,34 @@ describe("pinned project roots", () => {
 });
 
 describe("rollback keeps what a kept registration needs", () => {
+  const envelope = () => join(home, ".ai-skills/native/claude-code");
+  const indexEntry = async (name: string) =>
+    (
+      JSON.parse(await readFile(join(envelope(), ".claude-plugin/marketplace.json"), "utf8")) as {
+        plugins: Array<{ name: string; version: string }>;
+      }
+    ).plugins.find((entry) => entry.name === name);
+
   test.each([
     ["dry run", true],
     ["applied", false],
   ] as const)(
-    "%s: the user envelope stays while another scope records the registration",
+    "%s: a held plugin keeps its directory and index entry, created or found present",
     async (_, dryRun) => {
-      await installClaude(USER, projectA);
+      // The project's legacy record holds `review` user-wide first; the user
+      // install then finds the plugin already installed (not created by it).
       await legacyHolder(projectB);
-      const envelope = join(home, ".ai-skills/native/claude-code");
-      const needed = [
-        join(envelope, ".claude-plugin/marketplace.json"),
-        join(envelope, "review/.claude-plugin/plugin.json"),
-        join(envelope, "review/skills/lint/SKILL.md"),
-        join(envelope, "review/skills/test/SKILL.md"),
+      answer = (argv) =>
+        argv[2] === "install"
+          ? { status: 1, stderr: "plugin already installed", stdout: "" }
+          : ok();
+      await installClaude(USER, projectA);
+      const kept = [
+        join(envelope(), "review/.claude-plugin/plugin.json"),
+        join(envelope(), "review/skills/lint/SKILL.md"),
+        join(envelope(), "review/skills/test/SKILL.md"),
       ];
+      const entry = await indexEntry("review");
       calls = [];
       const result = await rollbackGeneration({
         dryRun,
@@ -732,14 +752,89 @@ describe("rollback keeps what a kept registration needs", () => {
       const touched = result.ops.flatMap((item) =>
         item.op.kind === "host-exec" ? [] : [item.op.path],
       );
-      expect(touched.some((path) => path.startsWith(`${envelope}/`))).toBe(false);
+      expect(touched.some((path) => path.startsWith(join(envelope(), "review/")))).toBe(false);
       expect(result.kept).toContainEqual(
         expect.stringContaining("serves a host registration another scope still records"),
       );
       expect(uninstalls()).toEqual([]);
-      for (const path of needed) {
+      for (const path of kept) {
         expect(await exists(path)).toBe(true);
       }
+      expect(await indexEntry("review")).toEqual(entry);
+    },
+  );
+
+  test.each([
+    ["dry run", true],
+    ["applied", false],
+  ] as const)(
+    "%s: a multi-plugin update rolls back the plugin that is not held",
+    async (_, dryRun) => {
+      const env = { cwd: projectA, home };
+      const one = {
+        ...(await skillSources(bundleCatalog.groups.review.skills, join(root, "one/review"))),
+        ...(await skillSources(bundleCatalog.groups["git-pr"].skills, join(root, "one/git-pr"))),
+      };
+      for (const bundle of ["review", "git-pr"] as const) {
+        await install(
+          { ...claude, ...USER, bundle, skills: bundleCatalog.groups[bundle].skills },
+          forbidSkillsCli,
+          undefined,
+          env,
+          { exec, sourceSkills: one, warn: () => {} },
+        );
+      }
+      await legacyHolder(projectB);
+      const before = { gitPr: await indexEntry("git-pr"), review: await indexEntry("review") };
+      await editState("global", env, (plugins) => {
+        for (const id of ["review", "git-pr"]) {
+          plugins[id]!.version = "0.0.0-old";
+          plugins[id]!.sha = "v0.0.0-old";
+        }
+      });
+      const two = {
+        ...(await skillSources(bundleCatalog.groups.review.skills, join(root, "two/review"))),
+        ...(await skillSources(bundleCatalog.groups["git-pr"].skills, join(root, "two/git-pr"))),
+      };
+      await Bun.write(join(root, "two/review/lint/SKILL.md"), "# lint v2\n");
+      await Bun.write(join(root, "two/git-pr/branch/SKILL.md"), "# branch v2\n");
+      answer = (argv) =>
+        argv[2] === "install"
+          ? { status: 1, stderr: "plugin already installed", stdout: "" }
+          : ok();
+      await updateSkills(
+        { agents: ["claude-code"], global: true, project: false, skills: [], yes: true },
+        {
+          exec,
+          isInstalled: async () => true,
+          lockEnvironment: env,
+          sourceSkills: two,
+          warn: () => {},
+        },
+      );
+      const updated = { gitPr: await indexEntry("git-pr"), review: await indexEntry("review") };
+      expect(updated.gitPr).not.toEqual(before.gitPr);
+      expect(updated.review).not.toEqual(before.review);
+      calls = [];
+      const result = await rollbackGeneration({ dryRun, env, exec, scope: "global" });
+      expect(uninstalls()).toEqual([]);
+      const touched = result.ops.flatMap((item) =>
+        item.op.kind === "host-exec" ? [] : [item.op.path],
+      );
+      expect(touched.some((path) => path.startsWith(join(envelope(), "review/")))).toBe(false);
+      expect(touched).toContain(join(envelope(), "git-pr/skills/branch/SKILL.md"));
+      if (dryRun) {
+        return;
+      }
+      // git-pr is back to its earlier files and pin; review keeps the update.
+      expect(await readFile(join(envelope(), "git-pr/skills/branch/SKILL.md"), "utf8")).toBe(
+        "# branch\n",
+      );
+      expect(await indexEntry("git-pr")).toEqual(before.gitPr);
+      expect(await readFile(join(envelope(), "review/skills/lint/SKILL.md"), "utf8")).toContain(
+        "# lint v2",
+      );
+      expect(await indexEntry("review")).toEqual(updated.review);
     },
   );
 });
@@ -967,5 +1062,176 @@ describe("multi-bundle preflight", () => {
     expect(stderr).not.toContain("after completing: git-pr");
     expect(await exists(log)).toBe(false);
     expect(await exists(join(home, ".ai-skills/state"))).toBe(false);
+  });
+});
+
+describe("round 4", () => {
+  test("a pinned root always carries the identity its validation read", async () => {
+    const pinned = await pinnedExecRoot(realA);
+    const info = await lstat(realA);
+    expect(pinned).toEqual({ cwd: realA, identity: `${info.dev}:${info.ino}` });
+    await expect(pinnedExecRoot(join(root, "missing"))).rejects.toThrow("missing");
+  });
+
+  test("doctor project cleanup needs the session's pinned root, never a resolved path", async () => {
+    // A was replaced by a link to B: a fallback that resolved the path would run in B.
+    await rename(projectA, join(root, "a-moved"));
+    await symlink(projectB, projectA);
+    const record = { ...legacyRecord, hostScope: "project" as const };
+    await expect(
+      removeLockedAgentProjection(
+        "review",
+        {
+          agents: { "claude-code": record },
+          installedAt: "2026-07-10T16:00:00.000Z",
+          projector: "native",
+          repo: "lgtm-hq/ai-skills",
+          sha: "v0.0.0-dev",
+          vendor: "lgtm-hq",
+          version: "0.0.0-dev",
+        },
+        "claude-code",
+        { exec, lockEnvironment: { cwd: projectA, home }, scope: "project", warn: () => {} },
+      ),
+    ).rejects.toThrow("project cleanup needs the project root its state session validated");
+    expect(calls).toEqual([]);
+  });
+
+  test("a repointed ~/.ai-skills/native gives Copilot another marketplace name", async () => {
+    const one = join(root, "native-one");
+    const two = join(root, "native-two");
+    await mkdir(one);
+    await mkdir(two);
+    await mkdir(join(home, ".ai-skills"), { recursive: true });
+    const sources = await skillSources(["lint"], join(root, "src"));
+    const name = async () => {
+      const plan = await copilotCliAdapter.plan({
+        env: { cwd: projectA, home },
+        fs: nodeReadOnlyFs,
+        host: "copilot",
+        kept: {
+          description: "Review",
+          pluginId: "review",
+          skills: [{ name: "lint", source: sources.lint! }],
+          version: "1.0.0",
+        },
+        mode: "native-plugin",
+        owned: [],
+        role: "skill",
+        scope: "user",
+      });
+      return plan.registration!.marketplace;
+    };
+    await symlink(one, join(home, ".ai-skills/native"));
+    const first = await name();
+    await rm(join(home, ".ai-skills/native"));
+    await symlink(two, join(home, ".ai-skills/native"));
+    const second = await name();
+    expect(first).not.toBe(second);
+  });
+
+  test("a manifest-only change (the description) produces a new content pin", async () => {
+    const sources = await skillSources(["lint"], join(root, "src"));
+    const pin = async (description: string) =>
+      (
+        await claudeCliAdapter.plan({
+          env: { cwd: projectA, home },
+          fs: nodeReadOnlyFs,
+          host: "claude-code",
+          kept: {
+            description,
+            pluginId: "review",
+            skills: [{ name: "lint", source: sources.lint! }],
+            version: "1.0.0",
+          },
+          mode: "native-plugin",
+          owned: [],
+          role: "skill",
+          scope: "user",
+        })
+      ).registration!.digest;
+    expect(await pin("Review")).not.toBe(await pin("Review, reworded"));
+  });
+
+  test("a multi-plugin update leaves every pin consistent in the shared index", async () => {
+    const env = { cwd: projectA, home };
+    const one = {
+      ...(await skillSources(bundleCatalog.groups.review.skills, join(root, "one/review"))),
+      ...(await skillSources(bundleCatalog.groups["git-pr"].skills, join(root, "one/git-pr"))),
+    };
+    for (const bundle of ["review", "git-pr"] as const) {
+      await install(
+        {
+          ...claude,
+          ...USER,
+          agents: ["copilot"],
+          bundle,
+          skills: bundleCatalog.groups[bundle].skills,
+        },
+        forbidSkillsCli,
+        undefined,
+        env,
+        { exec, sourceSkills: one, warn: () => {} },
+      );
+    }
+    await editState("global", env, (plugins) => {
+      for (const id of ["review", "git-pr"]) {
+        plugins[id]!.version = "0.0.0-old";
+        plugins[id]!.sha = "v0.0.0-old";
+      }
+    });
+    const two = {
+      ...(await skillSources(bundleCatalog.groups.review.skills, join(root, "two/review"))),
+      ...(await skillSources(bundleCatalog.groups["git-pr"].skills, join(root, "two/git-pr"))),
+    };
+    await Bun.write(join(root, "two/review/lint/SKILL.md"), "# lint v2\n");
+    await Bun.write(join(root, "two/git-pr/branch/SKILL.md"), "# branch v2\n");
+    const result = await updateSkills(
+      { agents: ["copilot"], global: true, project: false, skills: [], yes: true },
+      {
+        exec,
+        isInstalled: async () => true,
+        lockEnvironment: env,
+        sourceSkills: two,
+        warn: () => {},
+      },
+    );
+    expect(result.updated.sort()).toEqual(["git-pr", "review"]);
+    const envelope = envelopeTarget("copilot", "user", { home, realHome }).root;
+    const index = JSON.parse(
+      await readFile(join(envelope, ".claude-plugin/marketplace.json"), "utf8"),
+    ) as { plugins: Array<{ name: string; version: string }> };
+    const state = await readState("global", env);
+    for (const id of ["review", "git-pr"]) {
+      const digest = state.plugins[id]!.agents.copilot!.digest!;
+      const pinned = `${getPackageVersion()}+sha256.${digest.slice(7, 19)}`;
+      const plugin = JSON.parse(
+        await readFile(join(envelope, id, ".claude-plugin/plugin.json"), "utf8"),
+      );
+      expect(plugin.version).toBe(pinned);
+      expect(index.plugins.find((entry) => entry.name === id)?.version).toBe(pinned);
+    }
+  });
+
+  test("a legacy single-skill record is pointed at the bundle that really reinstalls it", async () => {
+    const entry = {
+      ...legacyLock("project").plugins.review,
+      agents: { "claude-code": { ...legacyRecord } },
+    };
+    const message = nativeRecordRefusal("lint", "claude-code", entry, "project")!;
+    expect(message).toContain("`lint` is not a catalog bundle of its own");
+    const commands = [...message.matchAll(/`(sk [^`]+)`/g)].map((match) =>
+      match[1]!.split(" ").slice(1),
+    );
+    expect(commands).toHaveLength(2);
+    expect(parseArguments(commands[0]!).options.skills).toEqual(["lint"]);
+    const restore = parseArguments(commands[1]!);
+    expect(restore.options.bundle).toBe("review");
+    // The printed reinstall resolves in the catalog (no "Unknown bundle").
+    await expect(batchesFromCliOptions(restore.options)).resolves.toHaveLength(1);
+    // Nothing in the catalog ships an unknown ID: removal is not presented as reversible.
+    const orphan = nativeRecordRefusal("no-such-skill", "claude-code", entry, "project")!;
+    expect(orphan).toContain("nothing reinstalls it");
+    expect(orphan).not.toContain("sk install");
   });
 });

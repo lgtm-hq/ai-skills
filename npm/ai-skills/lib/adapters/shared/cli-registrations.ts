@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 
+import bundleCatalog from "../../../data/bundles.json" with { type: "json" };
 import { readInstallState, readProjectReceipts, receiptView } from "../../journal/receipts.ts";
 import { agentProjector, PROJECTOR_NATIVE } from "../../lockfile.ts";
 import type {
@@ -156,18 +157,44 @@ export function nativeRecordRefusal(
  * Commands that move a plugin off a record the gateway can no longer
  * deliver. `remove` takes the whole bundle off every host it is installed on
  * at this scope (it has no per-host removal), so the steps name every
- * affected host and reinstall all of them.
+ * affected host and reinstall all of them. The reinstall is checked against
+ * the catalog first: a legacy record keyed by a single skill (such as
+ * `lint`) cannot be reinstalled by that ID, so the steps name the catalog
+ * bundle that ships it, or say plainly that nothing restores it.
  */
 export function migrationSteps(pluginId: string, entry: PluginLockEntry, scope: Scope): string {
   const hosts = Object.keys(entry.agents).sort();
   const agents = hosts.map((host) => `-a ${host}`).join(" ");
   const others =
     hosts.length > 1 ? ` (this removes it from every host here: ${hosts.join(", ")})` : "";
+  const remove = `\`sk remove --bundle ${pluginId} --scope ${scope} ${agents} -y\`${others}`;
+  const install = (bundle: string) =>
+    `\`sk install --bundle ${bundle} --scope ${scope} ${agents} -y\``;
+  // Baked vendor plugins install by their recorded ID; first-party ones only
+  // as catalog bundles.
+  if (entry.vendor !== "lgtm-hq" || Object.hasOwn(CATALOG_BUNDLES, pluginId)) {
+    return `Run ${remove}, then restore it with ${install(pluginId)}.`;
+  }
+  const shipping = Object.entries(CATALOG_BUNDLES)
+    .filter(([, bundle]) => bundle.skills.includes(pluginId))
+    .map(([id]) => id)
+    .sort();
+  if (shipping.length === 0) {
+    return (
+      `\`${pluginId}\` is not in any catalog bundle, so nothing reinstalls it after a ` +
+      `removal. Remove it only if it is no longer needed: ${remove}.`
+    );
+  }
   return (
-    `Run \`sk remove --bundle ${pluginId} --scope ${scope} ${agents} -y\`${others}, then ` +
-    `restore it with \`sk install --bundle ${pluginId} --scope ${scope} ${agents} -y\`.`
+    `\`${pluginId}\` is not a catalog bundle of its own, so it cannot be reinstalled by that ` +
+    `ID. Run ${remove}, then restore it with ${shipping.map(install).join(" or ")}` +
+    ` (the whole bundle, ${pluginId} included).`
   );
 }
+
+/** First-party catalog bundles and their skills. */
+const CATALOG_BUNDLES: Readonly<Record<string, { skills: readonly string[] }>> =
+  bundleCatalog.groups;
 
 /**
  * Refuse the first locked native record of `agents` that cannot be

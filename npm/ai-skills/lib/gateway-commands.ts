@@ -48,7 +48,7 @@ import {
   registeredHostScope,
 } from "./adapters/shared/cli-registrations.ts";
 import { cliUninstallOp, pinnedExecRoot } from "./adapters/shared/native-cli.ts";
-import type { ExecRoot } from "./adapters/shared/native-cli.ts";
+import type { PinnedRoot } from "./adapters/shared/native-cli.ts";
 import {
   defaultStoreRoot,
   destSkillIsSymlink,
@@ -59,6 +59,7 @@ import {
   resolveTrackedPath,
   unlinkDestSkillSymlink,
 } from "./adapters/shared/skill-explode.ts";
+import { mergeSharedIndexes } from "./adapters/envelope.ts";
 import { nodeReadOnlyFs } from "./adapters/fs.ts";
 import type { AdapterPlan, CliRegistration, RepoContext } from "./adapters/types.ts";
 import {
@@ -308,6 +309,8 @@ export async function updateSkills(
         );
       }
       // One exclude edit (and one per shared file) for every updated plugin.
+      // Plugins sharing a native envelope get one merged marketplace index.
+      mergeSharedIndexes(plans);
       await finalizeRepoPlans(plans, nodeReadOnlyFs);
       await assertPlansInsideRoots(plans);
       for (const note of plans.flatMap((plan) => plan.notes)) {
@@ -1016,7 +1019,7 @@ async function removePlugin(
     environment: Parameters<typeof reconcileLock>[1];
     hash: typeof hashFile;
     /** The project root the session validated (project scope). */
-    projectRoot?: ExecRoot;
+    projectRoot?: PinnedRoot;
     scope: "global" | "project";
     warn: (message: string) => void;
   },
@@ -1087,9 +1090,7 @@ async function removePlugin(
     const root = hostScope === "project" ? context.projectRoot : undefined;
     await ops.exec(
       cliUninstallOp(agent, pluginId, {
-        ...(root
-          ? { cwd: root.cwd, ...(root.identity ? { cwdIdentity: root.identity } : {}) }
-          : {}),
+        ...(root ? { cwd: root.cwd, cwdIdentity: root.identity } : {}),
         hostScope,
         marketplace,
       }),

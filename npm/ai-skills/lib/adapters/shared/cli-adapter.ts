@@ -11,7 +11,13 @@ import {
   staleRoleEntryOps,
   withProjections,
 } from "../roles.ts";
-import { ENVELOPE_MARKETPLACE, envelopeTarget, renderEnvelopeOps } from "../envelope.ts";
+import {
+  canonicalPath,
+  ENVELOPE_MARKETPLACE,
+  envelopeTarget,
+  marketplaceFor,
+  renderEnvelopeOps,
+} from "../envelope.ts";
 import { nativeScopeGate, routeGate, supportReport, withScopes } from "../support.ts";
 import type {
   AdapterId,
@@ -116,13 +122,14 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
       const hostScope = input.scope;
       const projectRoot =
         hostScope === "project" ? await input.fs.realpath(input.env.cwd) : undefined;
-      // Names hash the canonical directory: resolve the home once (read-only).
-      const realHome = await input.fs.realpath(input.env.home).catch(() => input.env.home);
-      const { marketplace, root } = envelopeTarget(
+      const { root } = envelopeTarget(input.host, hostScope, input.env, projectRoot);
+      // A derived name is bound to the fully resolved directory, every linked
+      // ancestor included: a repointed `~/.ai-skills/native` gets another name,
+      // so an "already exists" answer can only be this very directory.
+      const marketplace = marketplaceFor(
         input.host,
         hostScope,
-        { ...input.env, realHome },
-        projectRoot,
+        await canonicalPath(input.fs, root),
       );
       const plugin = `${input.kept.pluginId}@${marketplace}`;
       const scope = cliScopeArgs(input.host, hostScope);

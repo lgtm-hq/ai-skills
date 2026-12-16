@@ -79,13 +79,14 @@ export async function directoryIdentity(path: string): Promise<string | null> {
  * never resolved again, so a symlink swapped in after validation is refused
  * rather than followed.
  *
+ * @returns The `dev:ino` identity read by the same `lstat` that validated it.
  * @throws {Error} Naming the command and the root.
  */
 export async function assertExecRoot(
   argv: readonly string[],
   cwd: string,
   identity?: string,
-): Promise<void> {
+): Promise<string> {
   const refuse = (why: string) =>
     new Error(`Refusing to run ${argv.slice(0, 3).join(" ")} in ${cwd}: ${why}`);
   if (!isAbsolute(cwd)) {
@@ -101,15 +102,22 @@ export async function assertExecRoot(
   if ((await realpath(cwd)) !== cwd) {
     throw refuse("the recorded project root is redirected");
   }
-  if (identity !== undefined && `${info.dev}:${info.ino}` !== identity) {
+  const seen = `${info.dev}:${info.ino}`;
+  if (identity !== undefined && seen !== identity) {
     throw refuse("the recorded project root was replaced since it was validated");
   }
+  return seen;
 }
 
 /** Where a host command runs: a validated project root and its identity. */
 export interface ExecRoot {
   cwd: string;
   identity?: string;
+}
+
+/** A project root validated once for a transaction, with its identity pinned. */
+export interface PinnedRoot extends ExecRoot {
+  identity: string;
 }
 
 /**
@@ -136,10 +144,10 @@ export async function runHostCommand(
  *
  * @throws {Error} When the root is missing, linked or redirected.
  */
-export async function pinnedExecRoot(root: string): Promise<ExecRoot> {
-  await assertExecRoot(["project", "root", "check"], root);
-  const identity = await directoryIdentity(root);
-  return identity === null ? { cwd: root } : { cwd: root, identity };
+export async function pinnedExecRoot(root: string): Promise<PinnedRoot> {
+  // The identity comes from the very `lstat` that validated the root: a
+  // second read could see a replacement directory (or nothing at all).
+  return { cwd: root, identity: await assertExecRoot(["project", "root", "check"], root) };
 }
 
 /** Whether an argv names a project-scoped host registration. */

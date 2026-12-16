@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 
 import { envelopeRoot } from "../adapters/envelope.ts";
-import { nodeReadOnlyFs, sha256 } from "../adapters/fs.ts";
+import { jsonBytes, nodeReadOnlyFs, sha256 } from "../adapters/fs.ts";
 import { otherScopeHoldsCliRegistration } from "../adapters/shared/cli-registrations.ts";
 import { parseCliRegistration } from "../adapters/shared/native-cli.ts";
 import type { StateScope as Scope } from "../adapters/types.ts";
@@ -151,33 +151,44 @@ async function planRollback(
       simulated.set(created, null);
     }
   };
-  // Registrations this generation created that another scope still records
-  // are kept (#584), and so is everything that serves them: the user
-  // envelope with the plugin's skills, manifest and marketplace index.
+  // A plugin registration this generation installed (or found already
+  // installed) that another scope still records is kept (#584), checked
+  // whether or not this generation created it. So is exactly what serves
+  // it: that plugin's directory in the user envelope and its entry in the
+  // envelope's marketplace index. Every other plugin rolls back as usual.
   const held = new Set<number>();
-  const served: string[] = [];
+  const heldDirs: string[] = [];
+  const heldEntries = new Map<string, Set<string>>();
   for (const index of txn.begunIndices()) {
     const { item, progress } = txn.opAt(index);
     const op = item.op;
+    if (op.kind !== "host-exec" || !progress?.done || op.tolerateAlreadyAbsent) {
+      continue;
+    }
+    const registration = parseCliRegistration(op.argv);
     if (
-      op.kind !== "host-exec" ||
-      !progress?.done?.effective ||
-      op.compensate === null ||
-      op.tolerateAlreadyAbsent
+      !registration ||
+      op.argv[2] !== "install" ||
+      !(await otherScopeHoldsCliRegistration({ ...registration, lockEnvironment: env, scope }))
     ) {
       continue;
     }
-    const registration = parseCliRegistration(op.compensate);
-    if (
-      registration &&
-      (await otherScopeHoldsCliRegistration({ ...registration, lockEnvironment: env, scope }))
-    ) {
-      held.add(index);
-      served.push(envelopeRoot(registration.agent, { home: env.home ?? homedir() }));
-    }
+    held.add(index);
+    const envelope = envelopeRoot(registration.agent, { home: env.home ?? homedir() });
+    heldDirs.push(join(envelope, registration.pluginId));
+    const indexPath = join(envelope, ".claude-plugin", "marketplace.json");
+    heldEntries.set(
+      indexPath,
+      (heldEntries.get(indexPath) ?? new Set<string>()).add(registration.pluginId),
+    );
   }
   const servesHeld = (path: string) =>
-    served.some((root) => path === root || path.startsWith(`${root}${sep}`));
+    heldDirs.some((dir) => path === dir || path.startsWith(`${dir}${sep}`));
+  const occupy = (path: string) => {
+    for (let parent = dirname(path); parent !== dirname(parent); parent = dirname(parent)) {
+      occupied.add(parent);
+    }
+  };
   for (const index of txn.begunIndices().reverse()) {
     const { item, progress } = txn.opAt(index);
     if (!progress?.done || !progress.begin) {
@@ -198,6 +209,42 @@ async function planRollback(
       ...(item.base === undefined ? {} : { base: item.base }),
     };
     const push = (next: JournalOp) => ops.push({ ...base, op: next });
+    if (op.kind === "write-file" && heldEntries.has(op.path)) {
+      // The index goes back to its earlier entries, except the held plugins'
+      // entries, which stay as this generation wrote them.
+      if ((await state(op.path)) !== resultHash(op)) {
+        keep(op.path, `edited locally since ${label}`);
+        continue;
+      }
+      const pre = begin.pre ?? { kind: "absent" };
+      const decode = async (kind: "pre" | "post", hash: string) =>
+        JSON.parse(new TextDecoder().decode(await txn.readObject(kind, hash))) as {
+          plugins?: Array<{ name?: unknown }>;
+        };
+      const after = await decode("post", op.hash);
+      const before = pre.kind === "file" ? await decode("pre", pre.hash) : null;
+      const names = heldEntries.get(op.path)!;
+      const plugins = [
+        ...(Array.isArray(before?.plugins) ? before.plugins : []).filter(
+          (entry) => !names.has(String(entry?.name)),
+        ),
+        ...(Array.isArray(after.plugins) ? after.plugins : []).filter((entry) =>
+          names.has(String(entry?.name)),
+        ),
+      ].sort((left, right) => String(left.name).localeCompare(String(right.name)));
+      const content = jsonBytes({ ...(before ?? after), plugins });
+      const hash = sha256(content);
+      push({
+        content,
+        hash,
+        kind: "write-file",
+        mode: pre.kind === "file" ? pre.mode : 0o644,
+        path: op.path,
+      });
+      simulated.set(op.path, hash);
+      occupy(op.path);
+      continue;
+    }
     /** Ops that put a preimage back at `path` (a tree around kept content). */
     const restore = async (pre: Exclude<Preimage, { kind: "absent" }>, path: string) => {
       if (pre.kind === "file") {

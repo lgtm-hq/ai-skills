@@ -1,4 +1,4 @@
-import { join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 
 import {
   assertSkillSource,
@@ -13,7 +13,7 @@ import { nativeRoute } from "./hosts.ts";
 import { ENVELOPE_ROLE_DIRS } from "./roles.ts";
 import { FIRST_PARTY_MARKETPLACE } from "./shared/native-cli.ts";
 import { assertInsideRoot, assertSafeSkillName } from "./shared/skill-explode.ts";
-import type { KeptSet, Op, ReadOnlyFs, Scope } from "./types.ts";
+import type { AdapterPlan, KeptSet, Op, ReadOnlyFs, Scope } from "./types.ts";
 
 /**
  * Marketplace name the local envelope registers. It matches the published
@@ -58,19 +58,55 @@ export function envelopeTarget(
   env: { home: string; realHome?: string },
   projectRoot?: string,
 ): EnvelopeTarget {
-  const canonical = (root: string) => join(env.realHome ?? env.home, relative(env.home, root));
-  if (scope === "user") {
-    const root = envelopeRoot(host, env);
-    const route = nativeRoute(host);
-    const fixed = route?.kind === "cli" ? route.userMarketplace : undefined;
-    return { marketplace: fixed ?? derivedMarketplace(canonical(root)), root };
-  }
+  const root =
+    scope === "user"
+      ? envelopeRoot(host, env)
+      : join(env.home, ".ai-skills", "native", "projects", projectKeyOf(host, projectRoot), host);
+  return {
+    marketplace: marketplaceFor(
+      host,
+      scope,
+      join(env.realHome ?? env.home, relative(env.home, root)),
+    ),
+    root,
+  };
+}
+
+function projectKeyOf(host: string, projectRoot: string | undefined): string {
   if (projectRoot === undefined) {
     throw new Error(`${host}: a project envelope needs the project's real root`);
   }
-  const key = sha256(projectRoot);
-  const root = join(env.home, ".ai-skills", "native", "projects", key, host);
-  return { marketplace: derivedMarketplace(canonical(root)), root };
+  return sha256(projectRoot);
+}
+
+/**
+ * Marketplace name for an envelope whose fully resolved directory is
+ * `canonicalRoot`: the host's fixed user name, or a name bound to that
+ * exact directory.
+ */
+export function marketplaceFor(host: string, scope: Scope, canonicalRoot: string): string {
+  const route = nativeRoute(host);
+  const fixed = scope === "user" && route?.kind === "cli" ? route.userMarketplace : undefined;
+  return fixed ?? derivedMarketplace(canonicalRoot);
+}
+
+/**
+ * The fully resolved path of `path`: its deepest existing ancestor through
+ * `realpath` (so every symlinked ancestor, such as a linked
+ * `~/.ai-skills/native`, is resolved), plus the not-yet-created rest.
+ */
+export async function canonicalPath(fs: ReadOnlyFs, path: string): Promise<string> {
+  const rest: string[] = [];
+  for (let current = path; ; current = dirname(current)) {
+    const real = await fs.realpath(current).catch(() => null);
+    if (real !== null) {
+      return join(real, ...rest.reverse());
+    }
+    if (dirname(current) === current) {
+      return path;
+    }
+    rest.push(basename(current));
+  }
 }
 
 /** Name bound to one canonical absolute envelope directory. */
@@ -83,8 +119,16 @@ function derivedMarketplace(canonicalRoot: string): string {
  * the plugin directory, with their hashes): two sources with different bytes
  * never share a pin, whatever their package version says.
  */
-export function contentDigest(pluginDir: string, ops: readonly Op[]): string {
-  const lines: string[] = [];
+export function contentDigest(
+  pluginDir: string,
+  ops: readonly Op[],
+  manifest: { description: string; name: string } = { description: "", name: "" },
+): string {
+  // The manifest's own inputs count too (its version is derived from this
+  // digest, so it is the only field left out).
+  const lines: string[] = [
+    `manifest\t${JSON.stringify({ description: manifest.description, name: manifest.name })}`,
+  ];
   for (const op of ops) {
     if (op.kind === "write-file" || op.kind === "symlink") {
       const path = relative(pluginDir, op.path).split(sep).join("/");
@@ -145,7 +189,10 @@ export async function renderEnvelopeOps(
   }
   payload.push(...roleOps);
   // The pin binds the plugin to the bytes it serves, not to a version string.
-  const digest = contentDigest(pluginDir, payload);
+  const digest = contentDigest(pluginDir, payload, {
+    description: kept.description,
+    name: kept.pluginId,
+  });
   const version = pinnedVersion(kept.version, digest);
   const pinned = { ...kept, version };
   const content: Op[] = [
@@ -221,6 +268,58 @@ async function mergedPluginEntries(
   return entries.sort((left, right) =>
     String(left.name) < String(right.name) ? -1 : String(left.name) > String(right.name) ? 1 : 0,
   );
+}
+
+/**
+ * Merge the marketplace index every plan of one transaction writes to the
+ * same envelope: each plan read the index on disk, so without this the last
+ * write would drop the other plugins' new entries (and pins). Every such
+ * write gets the same merged index (#584).
+ *
+ * @throws {Error} When an index a plan wrote is not valid JSON.
+ */
+export function mergeSharedIndexes(plans: readonly AdapterPlan[]): void {
+  const writes = new Map<string, Array<{ plan: AdapterPlan; index: number }>>();
+  for (const plan of plans) {
+    if (!plan.registration) {
+      continue;
+    }
+    plan.ops.forEach((op, index) => {
+      if (
+        op.kind === "write-file" &&
+        plan.roots.some((root) => op.path === join(root, MARKETPLACE_FILE))
+      ) {
+        writes.set(op.path, [...(writes.get(op.path) ?? []), { index, plan }]);
+      }
+    });
+  }
+  for (const group of writes.values()) {
+    if (group.length < 2) {
+      continue;
+    }
+    const decoded = group.map(({ index, plan }) => {
+      const op = plan.ops[index] as Extract<Op, { kind: "write-file" }>;
+      return {
+        index: JSON.parse(new TextDecoder().decode(op.content)) as {
+          plugins?: Array<Record<string, unknown>>;
+        },
+        pluginId: plan.pluginId,
+      };
+    });
+    const own = new Set(decoded.map((item) => item.pluginId));
+    const entries = [
+      ...(decoded[0]!.index.plugins ?? []).filter((entry) => !own.has(String(entry.name))),
+      ...decoded.flatMap(({ index, pluginId }) =>
+        (index.plugins ?? []).filter((entry) => entry.name === pluginId),
+      ),
+    ].sort((left, right) => String(left.name).localeCompare(String(right.name)));
+    const content = jsonBytes({ ...decoded[0]!.index, plugins: entries });
+    const hash = sha256(content);
+    for (const { index, plan } of group) {
+      const op = plan.ops[index] as Extract<Op, { kind: "write-file" }>;
+      plan.ops[index] = { ...op, content, hash };
+    }
+  }
 }
 
 function writeJson(path: string, value: unknown): Op {

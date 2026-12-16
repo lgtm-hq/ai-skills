@@ -23,9 +23,9 @@ plan	lint	claude-code	claude-cli	native-plugin	user	recovery=compensating	suppor
 roots	~/.ai-skills/native/claude-code
 deviation	existing-marketplace-kept	#584	An already registered "ai-skills" user marketplace is accepted as is (already exists), so the host may still resolve plugins from that registration
 op	mkdir	~/.ai-skills/native/claude-code/.claude-plugin
-op	write-file	~/.ai-skills/native/claude-code/.claude-plugin/marketplace.json	sha256:0e0296d3ddad53e4d99462a1600600556061c9995c1473f343b8d572386af306
+op	write-file	~/.ai-skills/native/claude-code/.claude-plugin/marketplace.json	sha256:47e3955c6e4922f9dcac54f2d6247c76d605f8c95ea92fb9a967034a47cd51a5
 op	mkdir	~/.ai-skills/native/claude-code/lint/.claude-plugin
-op	write-file	~/.ai-skills/native/claude-code/lint/.claude-plugin/plugin.json	sha256:50d06beb46d65b7376be34da20c5a865d0765b334bb431c21e582989eb7112ae
+op	write-file	~/.ai-skills/native/claude-code/lint/.claude-plugin/plugin.json	sha256:7fa680353d4180432f3911a747bb415931eeca9efaebb1e4f608990e5eb987cb
 op	mkdir	~/.ai-skills/native/claude-code/lint/skills/lint
 op	write-file	~/.ai-skills/native/claude-code/lint/skills/lint/SKILL.md	sha256:c783c773ea19d6042f3f2beb6e58743710adbf48a7d75846ecdd975c6b824425
 op	mkdir	~/.ai-skills/native/claude-code/lint/skills/test
@@ -37,7 +37,7 @@ roots	~/.ai-skills/native/copilot
 op	mkdir	~/.ai-skills/native/copilot/.claude-plugin
 op	write-file	~/.ai-skills/native/copilot/.claude-plugin/marketplace.json	<derived>
 op	mkdir	~/.ai-skills/native/copilot/lint/.claude-plugin
-op	write-file	~/.ai-skills/native/copilot/lint/.claude-plugin/plugin.json	sha256:50d06beb46d65b7376be34da20c5a865d0765b334bb431c21e582989eb7112ae
+op	write-file	~/.ai-skills/native/copilot/lint/.claude-plugin/plugin.json	sha256:7fa680353d4180432f3911a747bb415931eeca9efaebb1e4f608990e5eb987cb
 op	mkdir	~/.ai-skills/native/copilot/lint/skills/lint
 op	write-file	~/.ai-skills/native/copilot/lint/skills/lint/SKILL.md	sha256:c783c773ea19d6042f3f2beb6e58743710adbf48a7d75846ecdd975c6b824425
 op	mkdir	~/.ai-skills/native/copilot/lint/skills/test
