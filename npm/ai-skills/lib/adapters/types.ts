@@ -128,6 +128,14 @@ export interface HostExecOp {
   step: string;
   argv: string[];
   compensate: string[] | null;
+  /**
+   * Real directory the command (and its compensation) runs in: the recorded
+   * project root of a project-scoped host registration (#584). Absent: the
+   * command does not depend on its working directory.
+   */
+  cwd?: string;
+  /** `dev:ino` of `cwd` when it was validated; checked again before each spawn. */
+  cwdIdentity?: string;
   /** Treat "already present" output as success that needs no compensation. */
   tolerateAlreadyPresent?: boolean;
   /** Treat "already absent" output as success (unregistering steps). */
@@ -146,6 +154,18 @@ export interface HostExecStep {
   compensated: boolean;
   /** Required when `compensated` is false: what remains after recovery. */
   irreversible?: string;
+}
+
+/** A host CLI plugin registration a CLI-native plan makes (#584). */
+export interface CliRegistration {
+  /** Scope the host registers the plugin at. */
+  hostScope: Scope;
+  /** Marketplace name the plugin is installed from (`<plugin>@<marketplace>`). */
+  marketplace: string;
+  /** `sha256:<hex>` of the rendered plugin content the marketplace serves. */
+  digest: string;
+  /** Real project root the host commands run in (project host scope only). */
+  projectRoot?: string;
 }
 
 /** A behavior that differs from the contract, recorded as data (#584 fixes). */
@@ -179,6 +199,19 @@ export interface SupportReport {
   lostFields: string[];
   deviations: Deviation[];
   reason: string | null;
+  /**
+   * Native routes: every scope the host route was probed at, whether it is
+   * supported, and the evidence records that decide it (#584).
+   */
+  scopes?: ScopeEvidence[];
+}
+
+/** One scope of a native route, with the evidence that decides its support. */
+export interface ScopeEvidence {
+  scope: Scope;
+  supported: boolean;
+  /** Repository paths of the evidence records (or the issue that states the host fact). */
+  evidence: readonly string[];
 }
 
 /** Semantic field a projection can lose (ADR 0009). */
@@ -393,6 +426,17 @@ export interface PlanInput {
     storeSkills?: string[];
     /** Destination aliases from the receipt, keyed by `aliasKey()`. */
     aliases?: Record<string, string>;
+    /**
+     * Project scope: the root the caller's state session validated, with the
+     * identity it pinned. Host commands run only there (#584).
+     */
+    projectRoot?: { cwd: string; identity: string };
+    /**
+     * Argv of the host registrations the scope's receipt records, so an
+     * "already exists" answer can be matched to a registration the gateway
+     * made itself.
+     */
+    registrations?: string[][];
     /** Shared single files may receive a managed marker block. */
     allowMarkerBlock?: boolean;
     /**
@@ -438,6 +482,11 @@ export interface AdapterPlan {
   base?: string;
   /** Destination aliases this plan establishes, keyed by `aliasKey()`. */
   aliases?: Record<string, string>;
+  /**
+   * CLI routes: the host registration this plan makes. The install record
+   * keeps it so remove and rollback act on the same registration (#584).
+   */
+  registration?: CliRegistration;
   /** Semantic losses this plan delivers (accepted or narrowing), for the receipt. */
   projections?: ProjectionRecord[];
   /**
@@ -493,6 +542,28 @@ export interface HostDefinition {
   native: NativeRoute | null;
 }
 
+/**
+ * Support for one scope of a host's native route, decided by recorded host
+ * evidence (#563) and never by the presence of a directory (#584).
+ */
+export type NativeScopeSupport =
+  | { supported: true; evidence: readonly string[] }
+  | {
+      supported: false;
+      evidence: readonly string[];
+      /** Parity state the evidence records for this scope. */
+      state: CellState;
+      /** Why the host route cannot serve this scope. */
+      reason: string;
+      /** Mode to use at this scope instead. */
+      alternative: Mode;
+      /** Evidence that the alternative works at this scope, when recorded. */
+      alternativeEvidence?: readonly string[];
+    };
+
+/** Native support per scope. */
+export type NativeScopes = Readonly<Record<Scope, NativeScopeSupport>>;
+
 /** How a host receives a native plugin. */
 export type NativeRoute =
   | {
@@ -501,10 +572,18 @@ export type NativeRoute =
       /** Host CLI binary. */
       binary: string;
       /**
-       * Known deviation (#584): the host's `marketplace add` drops a trailing
-       * `@<tag>` from the source.
+       * Whether `plugin marketplace add`, `plugin install` and `plugin
+       * uninstall` take `--scope user|project` (Claude Code does, #563).
        */
-      stripSourceTag?: boolean;
+      scopeFlag: boolean;
+      /**
+       * Marketplace name of the user-scope envelope, kept for hosts whose
+       * earlier installs registered it. Without one, every envelope gets a
+       * name derived from its directory, so an existing registration of the
+       * same name can only be that directory (#584).
+       */
+      userMarketplace?: string;
+      scopes: NativeScopes;
     }
   | {
       kind: "tree";
@@ -513,6 +592,7 @@ export type NativeRoute =
       pluginsDir: string;
       /** Binary whose `--version` keys the doctor cache. */
       versionBinary: string;
+      scopes: NativeScopes;
     };
 
 /** Separately sourced host restrictions. */

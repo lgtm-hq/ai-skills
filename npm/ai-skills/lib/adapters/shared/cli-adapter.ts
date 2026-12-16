@@ -6,12 +6,19 @@ import { walkTree } from "../fs.ts";
 import {
   envelopeRoleOps,
   gatePlanSkills,
+  refuseUnsupportedScope,
   roleSupport,
   staleRoleEntryOps,
   withProjections,
 } from "../roles.ts";
-import { ENVELOPE_MARKETPLACE, envelopeRoot, renderEnvelopeOps } from "../envelope.ts";
-import { routeGate, supportReport } from "../support.ts";
+import {
+  canonicalPath,
+  ENVELOPE_MARKETPLACE,
+  envelopeTarget,
+  marketplaceFor,
+  renderEnvelopeOps,
+} from "../envelope.ts";
+import { nativeScopeGate, routeGate, supportReport, withScopes } from "../support.ts";
 import type {
   AdapterId,
   AdapterPlan,
@@ -19,42 +26,63 @@ import type {
   DestinationAdapter,
   HostDefinition,
   PlanInput,
+  Scope,
   SupportReport,
   SupportRequest,
 } from "../types.ts";
-import { stripGitTag } from "./native-cli.ts";
-
-const USER_SCOPE: Deviation = {
-  id: "cli-user-scope",
-  detail:
-    "The host CLI install is user-scoped even when --project is passed; the gateway " +
-    "lock still records the requested scope",
-  issue: "#584",
-};
+import { cliScopeArgs } from "./native-cli.ts";
 
 const MARKETPLACE_REUSED: Deviation = {
   id: "existing-marketplace-kept",
   detail:
-    `An already registered "${ENVELOPE_MARKETPLACE}" marketplace is accepted as is ` +
+    `An already registered "${ENVELOPE_MARKETPLACE}" user marketplace is accepted as is ` +
     "(already exists), so the host may still resolve plugins from that registration",
   issue: "#584",
 };
 
-const SOURCE_TAG: Deviation = {
-  id: "source-tag-stripped",
-  detail: "The marketplace source has any trailing @<tag> removed before marketplace add",
-  issue: "#584",
-};
+/**
+ * The project root a project registration runs in: the one the caller's
+ * state session validated and pinned, or (for a dry run or a direct caller)
+ * the project's real path with the identity read through `input.fs`. A root
+ * whose identity cannot be read is refused.
+ *
+ * @throws {Error} When no identity can be established.
+ */
+async function pinnedProjectRoot(input: PlanInput): Promise<{ cwd: string; identity: string }> {
+  const given = input.options?.projectRoot;
+  if (given) {
+    if (typeof given.identity !== "string" || given.identity === "") {
+      throw new Error(`${input.host}: the pinned project root ${given.cwd} has no identity`);
+    }
+    return given;
+  }
+  const real = await input.fs.realpath(input.env.cwd);
+  const info = await input.fs.lstat(real);
+  if (
+    info.isSymbolicLink() ||
+    !info.isDirectory() ||
+    info.dev === undefined ||
+    info.ino === undefined
+  ) {
+    throw new Error(`${input.host}: cannot pin the identity of the project root ${real}`);
+  }
+  return { cwd: real, identity: `${info.dev}:${info.ino}` };
+}
 
 /**
  * Native plugin delivery through a host's plugin CLI.
  *
- * The plan renders the kept set as a local marketplace envelope under
- * `~/.ai-skills/native/<host>` and registers that directory. It never passes
- * a remote repository: with no local source the support report makes native
- * unavailable. The marketplace registration is disclosed as irreversible (v1
- * never removed it); the plugin install is compensated by uninstall unless the
- * host reported it already present.
+ * The plan renders the kept set as a local marketplace envelope and
+ * registers that directory: `~/.ai-skills/native/<host>` for user scope, a
+ * directory of its own for each project (`envelopeTarget`). It never passes a
+ * remote repository or strips a ref, and the published version carries the
+ * content digest. Scope follows the host evidence (#584): a host CLI with a
+ * scope flag (Claude Code) gets `--scope` on marketplace add, install and
+ * uninstall, and project-scoped commands run in the recorded project root; a
+ * scope the host cannot serve (Copilot project) is refused before any op
+ * exists. The marketplace registration is disclosed as irreversible (v1
+ * never removed it); the plugin install is compensated by uninstall at the
+ * same scope unless the host reported it already present.
  */
 export function createCliAdapter(host: HostDefinition): DestinationAdapter {
   const route = host.native;
@@ -63,21 +91,30 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
   }
   const id: AdapterId = route.adapter;
   const hosts = [host.id];
-  const deviations = [
-    USER_SCOPE,
-    MARKETPLACE_REUSED,
-    ...(route.stripSourceTag ? [SOURCE_TAG] : []),
-  ];
+  // Only the fixed user marketplace name can collide with another source.
+  const deviationsFor = (scope: Scope) =>
+    scope === "user" && route.userMarketplace !== undefined ? [MARKETPLACE_REUSED] : [];
   const support = (request: SupportRequest): SupportReport => {
     const reason = routeGate(request, {
       hosts,
       modes: ["native-plugin"],
       roles: ["skill", ...PROJECTED_ROLES],
     });
-    return roleSupport(
-      id,
-      request,
-      supportReport(id, request, reason ? { route: "unavailable", reason } : { deviations }),
+    // An unsupported host scope is refused whatever the role.
+    const scoped = reason ? null : nativeScopeGate(request);
+    if (scoped) {
+      return withScopes(supportReport(id, request, scoped));
+    }
+    return withScopes(
+      roleSupport(
+        id,
+        request,
+        supportReport(
+          id,
+          request,
+          reason ? { route: "unavailable", reason } : { deviations: deviationsFor(request.scope) },
+        ),
+      ),
     );
   };
   return {
@@ -96,19 +133,57 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
     recovery: "compensating",
     support,
     async plan(input: PlanInput): Promise<AdapterPlan> {
+      // An unsupported host scope is refused before anything is read.
+      refuseUnsupportedScope(input);
       const report = support({ ...input, localSource: true });
       if (report.route === "unavailable") {
         throw new Error(`${id} cannot plan ${input.host}: ${report.reason}`);
       }
 
-      const root = envelopeRoot(input.host, input.env);
-      const source = route.stripSourceTag ? stripGitTag(root) : root;
-      const plugin = `${input.kept.pluginId}@${ENVELOPE_MARKETPLACE}`;
-      // Role entries and skill restrictions are judged before any op exists.
-      // The host CLI installs user-wide whatever scope was asked for, so every
-      // projection is judged against the scope it really reaches: a project
-      // request never widens to every project through this route.
-      const effective = { effectiveScope: "user" as const };
+      if (input.kept.version.trim() === "") {
+        throw new Error(
+          `${id} cannot plan ${input.host}: the artifact has no pinned version, so the ` +
+            "host would track a moving source",
+        );
+      }
+      // The host registers where the request asks: a project registration
+      // runs in the project's real root and serves its own marketplace.
+      const hostScope = input.scope;
+      // A project registration runs in the root the caller's state session
+      // validated and pinned; it is never resolved again here.
+      const pinned = hostScope === "project" ? await pinnedProjectRoot(input) : undefined;
+      const projectRoot = pinned?.cwd;
+      const { root } = envelopeTarget(input.host, hostScope, input.env, projectRoot);
+      // A derived name is bound to the fully resolved directory, every linked
+      // ancestor included, and that canonical directory is what is registered:
+      // a repointed `~/.ai-skills/native` gets another name and path.
+      const canonicalRoot = await canonicalPath(input.fs, root);
+      const marketplace = marketplaceFor(input.host, hostScope, canonicalRoot);
+      const derived = !(hostScope === "user" && route.userMarketplace !== undefined);
+      const plugin = `${input.kept.pluginId}@${marketplace}`;
+      const scope = cliScopeArgs(input.host, hostScope);
+      const addArgv = [
+        route.binary,
+        "plugin",
+        "marketplace",
+        "add",
+        derived ? canonicalRoot : root,
+        ...scope,
+      ];
+      // There is no host listing to check a mapping against, so "already
+      // exists" for a derived name is accepted only when this scope's receipt
+      // records this very registration; otherwise the add refuses it. The
+      // fixed user name is the recorded `existing-marketplace-kept` deviation.
+      const verified =
+        !derived ||
+        (input.options?.registrations ?? []).some(
+          (argv) =>
+            argv.length === addArgv.length && argv.every((word, at) => word === addArgv[at]),
+        );
+      const cwd = pinned ? { cwd: pinned.cwd, cwdIdentity: pinned.identity } : {};
+      // Role entries and skill restrictions are judged before any op exists,
+      // against the scope the host registration really reaches.
+      const effective = { effectiveScope: hostScope };
       const pluginDir = join(root, input.kept.pluginId);
       const roleEntries = await envelopeRoleOps(input, pluginDir, effective);
       const skillRecords = await gatePlanSkills(input, effective);
@@ -119,6 +194,13 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
         await walkTree(input.fs, pluginDir),
         roleEntries.written,
       );
+      const rendered = await renderEnvelopeOps(
+        input.fs,
+        root,
+        input.kept,
+        marketplace,
+        roleEntries.ops,
+      );
       return withProjections(
         {
           adapter: id,
@@ -126,31 +208,33 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
           role: input.role,
           mode: input.mode,
           scope: input.scope,
+          registration: {
+            digest: rendered.digest,
+            hostScope,
+            marketplace,
+            ...(projectRoot === undefined ? {} : { projectRoot }),
+          },
           pluginId: input.kept.pluginId,
           recovery: "compensating",
           roots: [root],
           ...(Object.keys(roleEntries.aliases).length > 0 ? { aliases: roleEntries.aliases } : {}),
           ops: [
             ...stale.ops,
-            ...(await renderEnvelopeOps(
-              input.fs,
-              root,
-              input.kept,
-              ENVELOPE_MARKETPLACE,
-              roleEntries.ops,
-            )),
+            ...rendered.ops,
             {
               kind: "host-exec",
               step: "marketplace-add",
-              argv: [route.binary, "plugin", "marketplace", "add", source],
+              argv: addArgv,
               compensate: null,
-              tolerateAlreadyPresent: true,
+              ...cwd,
+              tolerateAlreadyPresent: verified,
             },
             {
               kind: "host-exec",
               step: "plugin-install",
-              argv: [route.binary, "plugin", "install", plugin],
-              compensate: [route.binary, "plugin", "uninstall", plugin],
+              argv: [route.binary, "plugin", "install", plugin, ...scope],
+              compensate: [route.binary, "plugin", "uninstall", plugin, ...scope],
+              ...cwd,
               tolerateAlreadyPresent: true,
             },
           ],

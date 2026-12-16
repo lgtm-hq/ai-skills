@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readdir, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -7,6 +8,7 @@ import { MODES, ROLES, SEMANTIC_FIELDS } from "../adapters/types.ts";
 import type { AdapterId, ProjectionRecord, StateScope as Scope } from "../adapters/types.ts";
 import { arePluginEntriesValid, LOCKFILE_VERSION, readLockfile } from "../lockfile.ts";
 import type { GatewayLock, LockEnvironment, PluginLockEntry } from "../lockfile.ts";
+import { isTrulyAbsent } from "../absent.ts";
 import { isCode, writeDurable } from "./durable.ts";
 
 /** Receipt schema version this gateway reads and writes. */
@@ -173,8 +175,13 @@ export async function readReceiptFile(path: string, scope?: Scope): Promise<Rece
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
-    if (isCode(error, "ENOENT")) {
+    // Only a receipt that is really missing reads as "nothing installed": a
+    // dangling link (at the receipt or above it) fails closed.
+    if (isCode(error, "ENOENT") && (await isTrulyAbsent(path))) {
       return null;
+    }
+    if (isCode(error, "ENOENT")) {
+      throw new Error(`Unreadable install receipt ${path}: a link on its path is dangling`);
     }
     throw error;
   }
@@ -206,6 +213,185 @@ export function parseReceipt(text: string, path: string, scope?: Scope): Receipt
     throw new Error(`Invalid install receipt: ${path}`);
   }
   return value;
+}
+
+/**
+ * Every project scope this machine has committed a receipt for, read from
+ * `<state>/projects/<key>/receipt.json`. Only a receipt that is really
+ * absent is skipped: a symlink (dangling or not), a non-directory key or a
+ * receipt that cannot be read or parsed is listed as unreadable, so a
+ * caller can fail closed.
+ *
+ * @throws {Error} When the projects directory exists but cannot be listed.
+ */
+export async function readProjectReceipts(
+  environment: StateEnvironment = {},
+): Promise<{ receipts: Receipt[]; unreadable: string[] }> {
+  const projects = join(stateRoot(environment), "projects");
+  const top = await lstat(projects).catch((error: unknown) => {
+    if (isCode(error, "ENOENT")) {
+      return null;
+    }
+    throw error;
+  });
+  if (!top) {
+    // No project scope has state, unless a dangling link hides it.
+    return (await isTrulyAbsent(projects))
+      ? { receipts: [], unreadable: [] }
+      : { receipts: [], unreadable: [projects] };
+  }
+  if (top.isSymbolicLink() || !top.isDirectory()) {
+    return { receipts: [], unreadable: [projects] };
+  }
+  // Any other listing failure propagates: callers keep the registration.
+  const keys = await readdir(projects);
+  const receipts: Receipt[] = [];
+  const unreadable: string[] = [];
+  for (const key of keys.sort()) {
+    const dir = join(projects, key);
+    const path = join(dir, "receipt.json");
+    try {
+      const entry = await lstat(dir);
+      if (entry.isSymbolicLink() || !entry.isDirectory()) {
+        unreadable.push(dir);
+        continue;
+      }
+      const info = await lstat(path).catch((error: unknown) => {
+        if (isCode(error, "ENOENT")) {
+          return null;
+        }
+        throw error;
+      });
+      if (!info) {
+        continue;
+      }
+      if (!info.isFile()) {
+        unreadable.push(path);
+        continue;
+      }
+      const receipt = await readReceiptFile(path, "project");
+      if (receipt) {
+        receipts.push(receipt);
+      } else {
+        unreadable.push(path);
+      }
+    } catch {
+      unreadable.push(path);
+    }
+  }
+  return { receipts, unreadable };
+}
+
+/** File in a scope's state directory listing the marketplace adds the gateway ran. */
+export const MARKETPLACE_ADDS = "marketplaces.json";
+
+/**
+ * Argv of every marketplace add this gateway ran in a scope, kept apart
+ * from the receipt: an add cannot be undone on the host, so a failed or
+ * rolled-back transaction must not lose the proof that the registration is
+ * the gateway's own (#584). Unreadable or absent: none.
+ */
+export async function readMarketplaceAdds(
+  scope: Scope,
+  environment: StateEnvironment = {},
+  warn: (message: string) => void = () => {},
+): Promise<string[][]> {
+  let dir;
+  try {
+    dir = (await scopeStateDir(scope, environment)).dir;
+  } catch (error) {
+    if (isCode(error, "ENOENT", "ENOTDIR")) {
+      return [];
+    }
+    throw error;
+  }
+  return readMarketplaceAddsFile(join(dir, MARKETPLACE_ADDS), warn);
+}
+
+/**
+ * Marketplace adds recorded at `path` (see `readMarketplaceAdds`).
+ *
+ * The record only ever widens what the gateway accepts as its own, so it is
+ * read fail-closed: the scope directory and its state ancestors must be real
+ * directories, and the file is opened without following a symlink and must
+ * be a regular file. Anything unsafe or unreadable is no proof at all (a
+ * collision is then refused), with a warning.
+ */
+export async function readMarketplaceAddsFile(
+  path: string,
+  warn: (message: string) => void = () => {},
+): Promise<string[][]> {
+  let text: string;
+  try {
+    if (!(await confinedProofDirectory(dirname(path)))) {
+      return [];
+    }
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(
+      (error: unknown) => {
+        if (isCode(error, "ENOENT")) {
+          return null;
+        }
+        throw error;
+      },
+    );
+    if (!handle) {
+      return [];
+    }
+    try {
+      if (!(await handle.stat()).isFile()) {
+        throw new Error("it is not a regular file");
+      }
+      text = await handle.readFile("utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    warn(
+      `ignoring the marketplace add record ${path}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return [];
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (argv): argv is string[] =>
+            Array.isArray(argv) && argv.every((word) => typeof word === "string"),
+        )
+      : [];
+  } catch {
+    warn(`ignoring the marketplace add record ${path}: it is not valid JSON`);
+    return [];
+  }
+}
+
+/**
+ * Whether a scope state directory (`<state>/user` or
+ * `<state>/projects/<key>`) exists with every level down from the state root
+ * a real directory. Absent: false. A symlinked or non-directory level throws.
+ *
+ * @throws {Error} Naming the level that is not a real directory.
+ */
+export async function confinedProofDirectory(dir: string): Promise<boolean> {
+  const levels =
+    basename(dirname(dir)) === "projects"
+      ? [dirname(dirname(dir)), dirname(dir), dir]
+      : [dirname(dir), dir];
+  for (const level of levels) {
+    const info = await lstat(level).catch((error: unknown) => {
+      if (isCode(error, "ENOENT")) {
+        return null;
+      }
+      throw error;
+    });
+    if (!info) {
+      return false;
+    }
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw new Error(`${level} is not a real directory`);
+    }
+  }
+  return true;
 }
 
 /**

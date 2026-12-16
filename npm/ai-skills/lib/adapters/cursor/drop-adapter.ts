@@ -17,11 +17,12 @@ import {
   envelopeRoleOps,
   gatePlanSkills,
   ownRecordedHash,
+  refuseUnsupportedScope,
   roleSupport,
   staleRoleEntryOps,
   withProjections,
 } from "../roles.ts";
-import { routeGate, supportReport } from "../support.ts";
+import { nativeScopeGate, routeGate, supportReport, withScopes } from "../support.ts";
 import { isProjectedRole, PROJECTED_ROLES } from "../../roles/cells.ts";
 import type {
   AdapterPlan,
@@ -46,7 +47,11 @@ type PlatformPath = typeof nodePath.posix;
 const DROP_HOSTS = [CURSOR_HOST.id];
 
 /**
- * Support for one Cursor tree-drop cell, with the recorded #584 deviation.
+ * Support for one Cursor tree-drop cell.
+ *
+ * Project scope is refused: the #563 IDE probe recorded six
+ * `adapter-missing/absent` project-native cells, so `repo-materialize` is
+ * the measured alternative there (#584).
  */
 function dropSupport(request: SupportRequest): SupportReport {
   const reason = routeGate(request, {
@@ -55,28 +60,16 @@ function dropSupport(request: SupportRequest): SupportReport {
     roles: ["skill", ...PROJECTED_ROLES],
   });
   if (reason) {
-    return supportReport("cursor-drop", request, { route: "unavailable", reason });
+    return withScopes(supportReport("cursor-drop", request, { route: "unavailable", reason }));
+  }
+  const scoped = nativeScopeGate(request);
+  if (scoped) {
+    return withScopes(supportReport("cursor-drop", request, scoped));
   }
   if (isProjectedRole(request.role)) {
-    return roleSupport("cursor-drop", request, supportReport("cursor-drop", request));
+    return withScopes(roleSupport("cursor-drop", request, supportReport("cursor-drop", request)));
   }
-  if (request.scope !== "project") {
-    return supportReport("cursor-drop", request);
-  }
-  return supportReport("cursor-drop", request, {
-    // Recorded evidence: project plugins/local loaded nothing after two restarts.
-    state: "adapter-missing",
-    reason: "Cursor 3.27.22 did not load <repo>/.cursor/plugins/local (docs/parity)",
-    deviations: [
-      {
-        id: "cursor-project-path-unverified",
-        detail:
-          "--project still drops the tree under <cwd>/.cursor/plugins/local, a path " +
-          "Cursor was not observed to load",
-        issue: "#584",
-      },
-    ],
-  });
+  return withScopes(supportReport("cursor-drop", request));
 }
 
 /**
@@ -115,6 +108,8 @@ export const cursorDropAdapter: DestinationAdapter = {
   recovery: "reversible",
   support: dropSupport,
   async plan(input: PlanInput): Promise<AdapterPlan> {
+    // Project scope is refused before anything is read (#584).
+    refuseUnsupportedScope(input);
     const support = dropSupport({ ...input, localSource: true });
     if (support.route === "unavailable") {
       throw new Error(`cursor-drop cannot plan ${input.host}: ${support.reason}`);

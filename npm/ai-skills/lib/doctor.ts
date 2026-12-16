@@ -21,10 +21,17 @@ import {
   hostPluginsRoot,
   isKnownHost,
   nativeRoute,
+  nativeScopeRejection,
+  recordedMarketplace,
   treeHostIds,
 } from "./adapters/hosts.ts";
+import {
+  otherScopeHoldsCliRegistration,
+  registeredHostScope,
+} from "./adapters/shared/cli-registrations.ts";
 import { removeCursorPlugin } from "./adapters/cursor/drop.ts";
 import { spawnExec, uninstallCliPlugin } from "./adapters/shared/native-cli.ts";
+import type { PinnedRoot } from "./adapters/shared/native-cli.ts";
 import { removeExplodedFiles } from "./adapters/shared/skill-explode.ts";
 import { resolveScope } from "./options.ts";
 
@@ -322,7 +329,11 @@ export async function runDoctor(
         [
           "host",
           agent,
-          `capability=${modeFromProjector(capability.capability, deliveryScope)}`,
+          // Native capability counts only at a scope the host evidence supports.
+          `capability=${modeFromProjector(
+            nativeScopeRejection(agent, deliveryScope) ? PROJECTOR_EXPLODE : capability.capability,
+            deliveryScope,
+          )}`,
           `source=${capability.source}`,
           `version=${capability.version}`,
           ...markerFields,
@@ -443,6 +454,14 @@ async function hostVersion(
   }
 }
 
+/**
+ * Whether the host's user plugins directory exists.
+ *
+ * Only the user directory is a signal: the #563 IDE probe found that Cursor
+ * loads nothing from `<project>/.cursor/plugins/local`, so its existence
+ * proves no capability (#584). Project-scope support comes from the host's
+ * evidence-backed scope table, never from a directory.
+ */
 async function pluginsLocalExists(
   agent: string,
   environment: Parameters<typeof probeHost>[1] = {},
@@ -450,9 +469,6 @@ async function pluginsLocalExists(
   const home = environment.home ?? homedir();
   const cwd = environment.cwd ?? process.cwd();
   const candidates = [hostPluginsRoot(agent, { cwd, home, scope: "global" })!];
-  if (environment.scope === "project") {
-    candidates.push(hostPluginsRoot(agent, { cwd, home, scope: "project" })!);
-  }
   const access =
     environment.access ??
     (async (path) => {
@@ -703,7 +719,6 @@ async function migrateHost(
       warn(`skipping vendor plugin ${pluginId}: native migrate is first-party only`);
       continue;
     }
-    const snapshot = entry.agents[host];
     const identity = await installIdentity(pluginId, entry);
     try {
       await install(
@@ -730,25 +745,9 @@ async function migrateHost(
       failed.push(pluginId);
       continue;
     }
-    try {
-      await removeLockedAgentProjection(
-        pluginId,
-        { ...entry, agents: { [host]: snapshot! } },
-        host,
-        {
-          ...dependencies,
-          force: true,
-          scope,
-        },
-      );
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      warn(
-        `migrate installed ${pluginId} on ${host} but could not remove the old projection: ${detail}`,
-      );
-      failed.push(pluginId);
-      continue;
-    }
+    // The install removed the old projection itself, under the same state
+    // lock as its ownership check: a second, unlocked cleanup here could
+    // uninstall a registration another scope took over in between (#584).
     migrated.push(pluginId);
   }
   if (failed.length > 0) {
@@ -823,6 +822,8 @@ export async function removeLockedAgentProjection(
   agent: string,
   dependencies: Parameters<typeof runDoctor>[1] & {
     force?: boolean;
+    /** The project root the caller's state session validated and pinned. */
+    projectRoot?: PinnedRoot;
     scope?: "global" | "project";
   } = {},
 ): Promise<void> {
@@ -857,15 +858,51 @@ export async function removeLockedAgentProjection(
     return;
   }
   const scope = dependencies.scope ?? "global";
-  const readLock = dependencies.readLock ?? readInstallState;
+  const warn = dependencies.warn ?? ((message) => console.warn(message));
+  // The record's own registration (legacy records: user, `ai-skills`) is
+  // the one removed, in the project's real root when it is project-scoped.
+  const hostScope = registeredHostScope(agent, install);
+  const marketplace = recordedMarketplace(install);
   if (
-    await siblingLockHasCliNative(pluginId, agent, scope, readLock, dependencies.lockEnvironment)
+    await otherScopeHoldsCliRegistration({
+      agent,
+      hostScope,
+      lockEnvironment: dependencies.lockEnvironment,
+      marketplace,
+      pluginId,
+      readLock: dependencies.readLock,
+      scope,
+      warn,
+    })
   ) {
-    const warn = dependencies.warn ?? ((message) => console.warn(message));
-    warn(`skipping ${agent} CLI uninstall; sibling scope still owns ${pluginId}`);
+    warn(`skipping ${agent} CLI uninstall; another scope still owns ${pluginId}`);
     return;
   }
-  await uninstallCliPlugin({ agent, exec: dependencies.exec, pluginId });
+  // A project registration is removed only in the root the caller's state
+  // session validated and pinned; there is no fallback that resolves a path
+  // (and so could follow a link to another project) here.
+  if (hostScope === "project" && !dependencies.projectRoot) {
+    throw new Error(
+      `Refusing to uninstall ${pluginId} from ${agent}: project cleanup needs the ` +
+        "project root its state session validated",
+    );
+  }
+  const root = hostScope === "project" ? dependencies.projectRoot : undefined;
+  if (root && (typeof root.identity !== "string" || root.identity === "")) {
+    // A runtime caller passing only `{ cwd }` gets no unpinned fallback.
+    throw new Error(
+      `Refusing to uninstall ${pluginId} from ${agent}: its project root ${root.cwd} has no ` +
+        "pinned identity",
+    );
+  }
+  await uninstallCliPlugin({
+    agent,
+    ...(root ? { cwd: root.cwd, cwdIdentity: root.identity } : {}),
+    exec: dependencies.exec,
+    hostScope,
+    marketplace,
+    pluginId,
+  });
 }
 
 async function forceRemoveExplodeSkillDirs(
@@ -876,31 +913,6 @@ async function forceRemoveExplodeSkillDirs(
   for (const name of skillNamesFromFiles(install.files)) {
     await remove(join(install.root, name), { force: true, recursive: true });
   }
-}
-
-/**
- * Whether the other gateway scope still records this plugin as CLI-native.
- *
- * Host CLIs are user-scoped; uninstalling while a sibling lock still owns the
- * plugin would strand that scope.
- */
-async function siblingLockHasCliNative(
-  pluginId: string,
-  agent: string,
-  scope: "global" | "project",
-  readLock: typeof readInstallState,
-  lockEnvironment?: import("./lockfile.ts").LockEnvironment,
-): Promise<boolean> {
-  const siblingScope = scope === "global" ? "project" : "global";
-  const sibling = await readLock(siblingScope, lockEnvironment);
-  if (sibling.scope !== siblingScope) {
-    return false;
-  }
-  const siblingEntry = sibling.plugins[pluginId];
-  if (!siblingEntry?.agents?.[agent]) {
-    return false;
-  }
-  return agentProjector(siblingEntry, agent) === PROJECTOR_NATIVE;
 }
 
 async function defaultMigrateConfirm(message: string): Promise<boolean> {

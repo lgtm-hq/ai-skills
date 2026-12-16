@@ -36,13 +36,44 @@ import {
   renderCapability,
   requireSupportedCell,
   roleCell,
+  supportedAlternatives,
 } from "../roles/cells.ts";
-import { lostFieldNames } from "../roles/semantics.ts";
+import { lostFieldNames, UnsupportedCellError } from "../roles/semantics.ts";
+import { nativeScopeGate } from "./support.ts";
 import { gateSkills } from "../roles/skill.ts";
 
 const TABLES: ReadonlyMap<HostId, HostRoles> = new Map(
   [CLAUDE_CODE_ROLES, CODEX_ROLES, CURSOR_ROLES].map((table) => [table.host, table]),
 );
+
+/**
+ * Refuse a native request at a scope the host route cannot serve (#584),
+ * before any fs read, op or exec. The error carries the cell's state, names
+ * the host, the scope and the mode to use instead, and lists the role's
+ * supported cells on the same host.
+ *
+ * @throws {UnsupportedCellError} When the scope is unsupported.
+ */
+export function refuseUnsupportedScope(
+  input: Pick<PlanInput, "host" | "mode" | "role" | "scope"> & {
+    kept?: Pick<PlanInput["kept"], "items">;
+  },
+): void {
+  const refused = nativeScopeGate({ ...input, localSource: true });
+  if (!refused) {
+    return;
+  }
+  // The plan's role and every kept role it would deliver.
+  const roles = new Set(
+    [input.role, ...(input.kept?.items ?? []).map((item) => item.role)].filter(isProjectedRole),
+  );
+  throw new UnsupportedCellError(
+    input,
+    refused.state,
+    refused.reason ?? "unsupported scope",
+    [...roles].flatMap((role) => supportedAlternatives(hostRoles(input.host), role, input)),
+  );
+}
 
 /**
  * A host's role cells. A host without a table has no role projection, and

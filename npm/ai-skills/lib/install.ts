@@ -48,11 +48,20 @@ import {
   removeLockedAgentProjection,
 } from "./doctor.ts";
 import { assertProjectorSupported, resolveProjector } from "./adapters/defaults.ts";
-import { hostIds, hostPluginsRoot, nativeRoute } from "./adapters/hosts.ts";
+import {
+  assertNativeScope,
+  hostIds,
+  hostPluginsRoot,
+  nativeRoute,
+  nativeScopeRejection,
+} from "./adapters/hosts.ts";
+import { assertDeliverableRecords, cliRecordFields } from "./adapters/shared/cli-registrations.ts";
+import { pinnedExecRoot } from "./adapters/shared/native-cli.ts";
+import type { PinnedRoot } from "./adapters/shared/native-cli.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
 import { nodeReadOnlyFs } from "./adapters/fs.ts";
-import type { AdapterPlan, KeptItem, Mode } from "./adapters/types.ts";
+import type { AdapterPlan, CliRegistration, KeptItem, Mode } from "./adapters/types.ts";
 import { defaultStoreRoot, resolveExplodeSourceSkills } from "./adapters/shared/skill-explode.ts";
 import {
   adapterFingerprints,
@@ -72,7 +81,7 @@ import {
 import { hiddenOutputCheck, managedExcludePaths, readRepoContext } from "./modes/repo.ts";
 import type { GitRunner } from "./modes/repo.ts";
 import type { InstallComposition } from "./install-plan.ts";
-import { readInstallState, readReceipt } from "./journal/receipts.ts";
+import { readInstallState, readMarketplaceAdds, readReceipt } from "./journal/receipts.ts";
 import type { Receipt } from "./journal/receipts.ts";
 import { withStateSession } from "./journal/recover.ts";
 import type { JournalHooks, StateSession } from "./journal/recover.ts";
@@ -818,10 +827,8 @@ export async function install(
   now: () => Date = () => new Date(),
   lockEnvironment: LockEnvironment | null = {},
   extras: {
-    exec?: (
-      command: string,
-      args: string[],
-    ) => Promise<{ status: number; stderr: string; stdout: string }>;
+    /** Host CLI runner; `options.cwd` is a project registration's recorded root. */
+    exec?: import("./adapters/shared/native-cli.ts").ExecFn;
     /** Compose and report the adapter plans instead of applying them. */
     /**
      * Compose and report instead of applying: receives the adapter plans, or,
@@ -878,6 +885,7 @@ export async function install(
   requireTransport(policy, options.unmanaged ? "git" : "file");
   const markerFor = (agent: string) => detectPolicyMarkers(agent, extras.policyInputs?.env);
   const deliveryScope = scopeFromState(resolveScope(options));
+  await preflightInstall([options], lockEnvironment);
   for (const agent of options.agents) {
     const requested = options.projector
       ? modeFromProjector(options.projector, deliveryScope)
@@ -1037,10 +1045,17 @@ export async function install(
     receipt: Receipt | null,
   ): Promise<{ alreadyPresent: number; installed: number; repaired: number }> => {
     const pluginId = resolvePluginId(scopedOptions, vendor);
+    // The project root this session validated, pinned once for host commands.
+    const pinnedRoot =
+      session && scope === "project" ? await pinnedExecRoot(session.root) : undefined;
     const existing = lock.plugins[pluginId];
     // The repository policy is read first: an install is only current when
     // its output already has the form the policy asks for.
     const projectRepo = scope === "project" ? await readRepoContext(env.cwd, extras.git) : null;
+    if (existing && scopedOptions.projector !== PROJECTOR_EXPLODE) {
+      // Recheck under the lock: the state may have changed since the read-only pass.
+      await assertDeliverableRecords(lock.plugins, [pluginId], scopedOptions.agents, deliveryScope);
+    }
     for (const agent of scopedOptions.agents) {
       if (!scopedOptions.projector && existing?.agents[agent]) {
         const locked = agentProjector(existing, agent);
@@ -1094,12 +1109,15 @@ export async function install(
       vendor || scopedOptions.projector
         ? {}
         : await profileProjectorsFor(agentsToInstall, existing, profilePath);
-    // A profile preference cannot supply evidence of native support.
+    // A profile preference cannot supply evidence of native support. A host
+    // with no native route at this scope is never probed: its file mode is
+    // the only candidate, whatever the probe would say (#584).
     const probed = agentsToInstall.filter(
       (agent) =>
-        !profileProjectors[agent] ||
-        policy.modes.has(agent) ||
-        profileProjectors[agent] === "native",
+        !nativeScopeRejection(agent, deliveryScope) &&
+        (!profileProjectors[agent] ||
+          policy.modes.has(agent) ||
+          profileProjectors[agent] === "native"),
     );
     const doctorCapabilities =
       vendor || scopedOptions.projector
@@ -1212,6 +1230,8 @@ export async function install(
       sources: { explode: explodeSources, native: nativeSources },
       storeRoot: extras.storeRoot ?? defaultStoreRoot(scope, environment),
       version: bakedPlugin?.version ?? vendor?.sha ?? getPackageVersion(),
+      ...(pinnedRoot ? { projectRoot: pinnedRoot } : {}),
+      marketplaceAdds: await readMarketplaceAdds(scope, environment, warn),
     };
     const plans = await composeInstallPlans(composition);
     if (extras.dryRun || !session) {
@@ -1233,6 +1253,7 @@ export async function install(
       ownedByAgent(plans),
       bakedPlugin,
       roleHostsOf(plans),
+      registrationsOf(plans),
     );
     if (Object.keys(entries).length === 0) {
       return { alreadyPresent: 0, installed: 0, repaired: 0 };
@@ -1274,6 +1295,8 @@ export async function install(
       extras,
       lockEnvironment: environment,
       pluginId,
+      // The project root this session validated, never resolved again.
+      ...(pinnedRoot ? { projectRoot: pinnedRoot } : {}),
       projectorOverride: scopedOptions.projector,
       scope,
       vendor: Boolean(vendor),
@@ -1317,6 +1340,54 @@ export async function install(
     }
   }
   return counts;
+}
+
+/**
+ * Read-only pass (#584): every selected host of every batch, and every
+ * locked record a batch would deliver again, is judged before any host
+ * probe, doctor cache, state lock, recovery or write. A multi-bundle
+ * install runs it for all batches before the first one executes; each
+ * install runs it again for its own batch, and once more under its lock.
+ *
+ * @throws {Error} With the first refusal and its migration steps.
+ */
+export async function preflightInstall(
+  batches: ReadonlyArray<{
+    agents: string[];
+    bundle: string | null;
+    global: boolean;
+    mode?: Mode | null;
+    project: boolean;
+    projector?: "native" | "explode" | null;
+    skills: string[];
+    unmanaged?: boolean;
+    vendor: string | null;
+  }>,
+  lockEnvironment: LockEnvironment | null = {},
+): Promise<void> {
+  const states = new Map<string, Promise<import("./lockfile.ts").GatewayLock>>();
+  for (const batch of batches) {
+    const projector = batch.mode ? projectorFor(batch.mode) : batch.projector;
+    const scope = resolveScope(batch);
+    const deliveryScope = scopeFromState(scope);
+    if (projector === PROJECTOR_NATIVE) {
+      for (const agent of batch.agents) {
+        assertNativeScope(agent, deliveryScope);
+      }
+    }
+    if (batch.unmanaged || projector === PROJECTOR_EXPLODE) {
+      continue;
+    }
+    if (!states.has(scope)) {
+      states.set(scope, readInstallState(scope, lockEnvironment ?? {}));
+    }
+    await assertDeliverableRecords(
+      (await states.get(scope)!).plugins,
+      [batch.bundle ?? batch.vendor ?? batch.skills[0] ?? "plugin"],
+      batch.agents,
+      deliveryScope,
+    );
+  }
 }
 
 /**
@@ -1416,6 +1487,17 @@ function roleHostsOf(plans: AdapterPlan[]): Set<string> {
 }
 
 /**
+ * Host registration each CLI lane's plan makes, keyed by host.
+ */
+function registrationsOf(plans: AdapterPlan[]): Record<string, CliRegistration> {
+  return Object.fromEntries(
+    plans.flatMap((plan) =>
+      plan.role === "skill" && plan.registration ? [[plan.host, plan.registration]] : [],
+    ),
+  );
+}
+
+/**
  * Ownership each lane's plan establishes, keyed by host.
  */
 function ownedByAgent(
@@ -1453,6 +1535,7 @@ function createLockEntries(
   owned: Record<string, { root: string; files: Record<string, string> }>,
   bakedPlugin: import("./catalog.ts").BakedPlugin | null = null,
   roleHosts: ReadonlySet<string> = new Set(),
+  registrations: Record<string, CliRegistration> = {},
 ): Record<string, import("./lockfile.ts").PluginLockEntry> {
   lockEnvironment = lockEnvironment ?? {};
   const installedAt = now().toISOString();
@@ -1485,10 +1568,13 @@ function createLockEntries(
       continue;
     }
     if (projector === PROJECTOR_NATIVE) {
+      // The registration the plan made: remove and rollback reuse it.
+      const registration = registrations[agent];
       agents[agent] = {
         files: Object.fromEntries(options.skills.map((name) => [`${name}/SKILL.md`, ""])),
         projector,
         root: `cli:${agent}`,
+        ...cliRecordFields(registration),
       };
       continue;
     }
@@ -1673,6 +1759,7 @@ async function removeSupersededProjections(args: {
   extras: NonNullable<Parameters<typeof install>[4]>;
   lockEnvironment: LockEnvironment;
   pluginId: string;
+  projectRoot?: PinnedRoot;
   projectorOverride: "native" | "explode" | null | undefined;
   scope: "global" | "project";
   vendor: boolean;
@@ -1706,6 +1793,7 @@ async function removeSupersededProjections(args: {
           force: true,
           hash: args.lockEnvironment!.hash,
           lockEnvironment: args.lockEnvironment,
+          ...(args.projectRoot ? { projectRoot: args.projectRoot } : {}),
           remove: args.extras.remove,
           scope: args.scope,
           warn,
@@ -1844,6 +1932,17 @@ export async function installInteractively(
 ): Promise<void> {
   const completed = await completeInteractively(options, ui, dependencies);
   const installFn = dependencies.install ?? install;
+  if (!dependencies.install) {
+    // Every batch is judged before the first one runs (#584).
+    await preflightInstall(
+      completed.installBatches.map((batch) => ({
+        ...completed,
+        bundle: batch.pluginId,
+        skills: batch.skills,
+        vendor: batch.vendor,
+      })),
+    );
+  }
   const finished = [];
   const totals = { alreadyPresent: 0, installed: 0, repaired: 0 };
   for (const batch of completed.installBatches) {

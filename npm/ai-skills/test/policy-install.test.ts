@@ -145,11 +145,46 @@ test("repo policy wins over a native probe and profile preference, including in 
   expect(await readFile(join(cwd, ".cursor/skills/lint/SKILL.md"), "utf8")).toBe("# lint\n");
 });
 
+// Cursor native is user-scope only (#584), so the policy veto is exercised there.
 test.each([{ mode: "native-plugin" as const }, { projector: "native" as const }])(
   "an explicit native request fails before state writes and names the policy file %j",
   async (flags) => {
-    await writeFile(systemPath, api + "hosts: {cursor: {modes: [repo-materialize]}}");
-    await expect(deliver(flags)).rejects.toThrow(systemPath);
+    await writeFile(systemPath, api + "hosts: {cursor: {modes: [user-explode]}}");
+    await expect(deliver({ ...flags, global: true, project: false })).rejects.toThrow(systemPath);
+    expect(await readdir(home)).toEqual([]);
+    expect(await readdir(cwd)).toEqual([]);
+  },
+);
+
+test.each([
+  ["cursor", { mode: "native-plugin" as const }],
+  ["cursor", { projector: "native" as const }],
+  ["copilot", { mode: "native-plugin" as const }],
+])(
+  "%s native at project scope is refused before any exec or state write %j",
+  async (host, flags) => {
+    // Even a policy that allows native cannot open a scope the host evidence refuses.
+    await writeFile(
+      systemPath,
+      api + `hosts: {${host}: {modes: [native-plugin, repo-materialize]}}`,
+    );
+    const calls: string[][] = [];
+    const message = await deliver(
+      { ...flags, agents: [host] },
+      {
+        exec: async (command, args) => {
+          calls.push([command, ...args]);
+          return { status: 0, stderr: "", stdout: "" };
+        },
+        hostCapabilities: { [host]: "native" },
+      },
+    ).then(
+      () => "",
+      (error: Error) => error.message,
+    );
+    expect(message).toContain(`${host} native-plugin cannot deliver to project scope`);
+    expect(message).toContain("use --mode repo-materialize at project scope");
+    expect(calls).toEqual([]);
     expect(await readdir(home)).toEqual([]);
     expect(await readdir(cwd)).toEqual([]);
   },
@@ -211,11 +246,11 @@ test("explicit native cannot elevate an explode-only probe", async () => {
   await writeFile(systemPath, api + "hosts: {cursor: {modes: [native-plugin]}}");
   await expect(
     deliver(
-      { mode: "native-plugin" },
+      { global: true, mode: "native-plugin", project: false },
       { hostCapabilities: undefined, exec: async () => ({ status: 0, stdout: "1", stderr: "" }) },
     ),
   ).rejects.toThrow(systemPath);
-  expect(await readReceipt("project", { cwd, home })).toBeNull();
+  expect(await readReceipt("global", { cwd, home })).toBeNull();
 });
 
 test("a new policy vetoes a locked update before projection", async () => {

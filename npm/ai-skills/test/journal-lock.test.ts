@@ -9,7 +9,12 @@ import { acquireStateLock, breakStaleLock, StateLockBusyError } from "../lib/jou
 import { readReceipt, stateRoot } from "../lib/journal/receipts.ts";
 import { withStateSession } from "../lib/journal/recover.ts";
 import { PACKAGE_ROOT } from "../lib/paths.ts";
-import { createWorld, hostPlugins, WORLD_PLUGIN } from "./fixtures/journal-world.ts";
+import {
+  createWorld,
+  hostPlugins,
+  WORLD_MARKETPLACE,
+  WORLD_PLUGIN,
+} from "./fixtures/journal-world.ts";
 
 const HOLDER = join(PACKAGE_ROOT, "test/fixtures/lock-holder.ts");
 const CHILD = join(PACKAGE_ROOT, "test/fixtures/journal-child.ts");
@@ -192,7 +197,7 @@ describe("state lock", () => {
       const receipt = await readReceipt("project", { cwd: world.cwd, home: world.home });
       expect(receipt?.generation).toBe(1);
       expect(Object.keys(receipt!.plugins)).toEqual([WORLD_PLUGIN]);
-      expect(await hostPlugins(world)).toEqual([`claude:${WORLD_PLUGIN}@ai-skills`]);
+      expect(await hostPlugins(world)).toEqual([`claude:${WORLD_PLUGIN}@${WORLD_MARKETPLACE}`]);
     } finally {
       await rm(world.root, { force: true, recursive: true });
     }

@@ -81,9 +81,9 @@ describe("install receipts", () => {
         scope: "project",
         version: RECEIPT_VERSION,
       });
+      // Cursor's native capability falls back to repo-materialize at project scope (#584).
       expect(Object.keys(receipt.fingerprints.adapters).sort()).toEqual([
         "claude-cli",
-        "cursor-drop",
         "skill-explode",
       ]);
       expect(receipt.fingerprints.policy).toBeNull();

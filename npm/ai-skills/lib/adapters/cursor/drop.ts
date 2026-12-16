@@ -5,6 +5,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { CHECKOUT_ROOT } from "../../paths.ts";
 
 import { isSafePluginId } from "../../lockfile.ts";
+import { assertNativeScope } from "../hosts.ts";
 import { CURSOR_HOST } from "./host.ts";
 
 /**
@@ -39,21 +40,25 @@ async function pathHasRegularFiles(dir: string): Promise<boolean> {
 }
 
 /**
- * Directory that holds locally dropped Cursor plugins.
+ * Directory that holds locally dropped Cursor plugins: `~/.cursor/plugins/local`.
+ *
+ * @throws {Error} For project scope: Cursor loads nothing from
+ *   `<project>/.cursor/plugins/local` (#563), so there is no project drop (#584).
  */
 export function cursorPluginsRoot(environment: {
   cwd?: string;
   home?: string;
   scope: "global" | "project";
 }): string {
+  if (environment.scope === "project") {
+    assertNativeScope(CURSOR_HOST.id, "project");
+  }
   const home = environment.home ?? homedir();
-  const cwd = environment.cwd ?? process.cwd();
-  const base = environment.scope === "project" ? cwd : home;
   const route = CURSOR_HOST.native;
   if (route?.kind !== "tree") {
     throw new Error("Cursor host definition has no tree route");
   }
-  return join(base, route.pluginsDir);
+  return join(home, route.pluginsDir);
 }
 
 /**

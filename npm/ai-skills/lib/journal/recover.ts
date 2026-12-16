@@ -475,7 +475,11 @@ export function buildReceipt(txn: JournalTxn, base: Receipt | null): Receipt {
     paths: Object.fromEntries(Object.entries(paths).filter(([, value]) => owners.has(value.owner))),
     plugins: intent.next.plugins,
     ...projectionsFor(intent.next.projections ?? base?.projections, owners),
-    registrations: registrations.filter((registration) => owners.has(registration.owner)),
+    // An irreversible registration (a marketplace add) outlives its owner:
+    // keeping it lets a later "already exists" be matched to it (#584).
+    registrations: registrations.filter(
+      (registration) => owners.has(registration.owner) || registration.compensate === null,
+    ),
     root: intent.root,
     scope: intent.scope,
     txn: intent.txn,

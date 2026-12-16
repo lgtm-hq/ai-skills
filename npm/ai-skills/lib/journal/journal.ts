@@ -23,10 +23,18 @@ import { nodeReadOnlyFs, ownedPathHash, sha256, walkTree } from "../adapters/fs.
 import {
   detail,
   isAlreadyAbsent,
+  execRootOf,
   isAlreadyPresent,
+  isProjectScoped,
+  pinnedExecRoot,
+  runHostCommand,
   spawnExec,
 } from "../adapters/shared/native-cli.ts";
-import type { ExecResult } from "../adapters/shared/native-cli.ts";
+import type {
+  ExecFn as NativeExecFn,
+  ExecResult,
+  ExecRoot,
+} from "../adapters/shared/native-cli.ts";
 import type { FsStat, Op, StateScope as Scope, WriteFileOp } from "../adapters/types.ts";
 import type { PluginLockEntry } from "../lockfile.ts";
 import {
@@ -37,7 +45,13 @@ import {
   syncCreatedDirs,
   writeDurable,
 } from "./durable.ts";
-import { isRecord, parseReceipt } from "./receipts.ts";
+import {
+  confinedProofDirectory,
+  isRecord,
+  MARKETPLACE_ADDS,
+  parseReceipt,
+  readMarketplaceAddsFile,
+} from "./receipts.ts";
 import type { Receipt } from "./receipts.ts";
 
 /** Journal schema version this gateway reads and writes. */
@@ -152,8 +166,8 @@ export interface JournalIo {
   writeFile: typeof writeFile;
 }
 
-/** Host CLI runner. */
-export type ExecFn = (command: string, args: string[]) => Promise<ExecResult>;
+/** Host CLI runner (`options.cwd`: the recorded project root). */
+export type ExecFn = NativeExecFn;
 
 /** Hooks a transaction applies with: host runner, io and the op-index injectors. */
 export interface ApplyHooks {
@@ -648,6 +662,63 @@ export class JournalTxn {
     return { staging: `${path}.aiskills-${tag}.tmp`, trash: `${path}.aiskills-${tag}.rm` };
   }
 
+  /**
+   * Where a host op runs. An op that records its root runs there. A
+   * project-scoped op journaled before roots were recorded runs in the
+   * project root this transaction recorded, or is refused when there is
+   * none: it never falls back to the process directory (#584).
+   */
+  private async execRoot(
+    op: Extract<StoredOp, { kind: "host-exec" }>,
+    argv: readonly string[],
+  ): Promise<ExecRoot | undefined> {
+    const recorded = execRootOf(op);
+    if (recorded) {
+      if (recorded.identity === undefined) {
+        throw new Error(
+          `Refusing to run ${argv.slice(0, 3).join(" ")}: its recorded project root ` +
+            `${recorded.cwd} has no pinned identity`,
+        );
+      }
+      return recorded;
+    }
+    if (!isProjectScoped(argv)) {
+      return undefined;
+    }
+    if (this.intent.scope === "project" && isAbsolute(this.intent.root)) {
+      // An op journaled before roots were recorded: the transaction's own
+      // recorded root, validated and pinned now.
+      return pinnedExecRoot(this.intent.root);
+    }
+    throw new Error(
+      `Refusing to run ${argv.slice(0, 3).join(" ")}: it is project-scoped but no project ` +
+        "root was recorded for it",
+    );
+  }
+
+  /**
+   * Add `argv` to the scope's durable list of marketplace adds. The record
+   * is written only inside a real scope state directory (never through a
+   * symlinked level); the replace renames over the file itself, so a link
+   * planted there is replaced, never written through.
+   */
+  private async recordMarketplaceAdd(argv: string[]): Promise<void> {
+    if (!(await confinedProofDirectory(this.intent.scopeDir))) {
+      // A first transaction runs before its scope directory exists: create
+      // it (real directories only), then check the levels again.
+      await mkdirDurable(this.intent.scopeDir);
+      if (!(await confinedProofDirectory(this.intent.scopeDir))) {
+        throw new Error(`Refusing to record a marketplace add in `);
+      }
+    }
+    const path = join(this.intent.scopeDir, MARKETPLACE_ADDS);
+    const known = await readMarketplaceAddsFile(path);
+    if (known.some((item) => JSON.stringify(item) === JSON.stringify(argv))) {
+      return;
+    }
+    await writeDurable(path, `${JSON.stringify([...known, argv], null, 2)}\n`);
+  }
+
   private async content(index: number, op: StoredOp): Promise<Uint8Array> {
     if (op.kind !== "write-file") {
       throw new Error(`op ${index} has no content`);
@@ -774,13 +845,40 @@ export class JournalTxn {
         }
         case "host-exec": {
           await begin({});
-          const [command, ...args] = op.argv;
-          const result = await exec(command!, args);
+          // A project-scoped command runs in its recorded project root, never
+          // in whatever directory this process (or a recovery) started in.
+          const result = await runHostCommand(exec, op.argv, await this.execRoot(op, op.argv));
+          if (
+            op.step === "marketplace-add" &&
+            !op.tolerateAlreadyPresent &&
+            !resume &&
+            isAlreadyPresent(result)
+          ) {
+            // Nothing recorded shows which directory the host's existing
+            // registration of this name serves: refuse rather than install
+            // from it (#584).
+            throw new Error(
+              `${commandLabel(op.argv)} refused: the host already has a marketplace of this ` +
+                `name, and no recorded registration shows it serves ${op.argv[4]}`,
+            );
+          }
+          // A resumed marketplace add is this transaction's own (its begin
+          // record says so): "already exists" may be the add it made before
+          // the crash, so it is accepted, with ownership left uncertain.
+          const resumedAdd = resume && op.step === "marketplace-add";
           const tolerated =
-            (op.tolerateAlreadyPresent === true && isAlreadyPresent(result)) ||
+            ((op.tolerateAlreadyPresent === true || resumedAdd) && isAlreadyPresent(result)) ||
             (op.tolerateAlreadyAbsent === true && isAlreadyAbsent(result));
           if (result.status !== 0 && !tolerated) {
             throw new Error(`${commandLabel(op.argv)} failed: ${detail(result)}`);
+          }
+          if (op.step === "marketplace-add" && (!tolerated || resumedAdd)) {
+            // The add cannot be undone: record it durably now, outside the
+            // transaction, so compensation or a rollback never loses the
+            // proof that this registration is the gateway's own. A resumed
+            // add is this transaction's own too (its begin record says so),
+            // even when the host now answers that it already exists.
+            await this.recordMarketplaceAdd(op.argv);
           }
           await hooks.duringOp?.(index);
           // A resumed op cannot tell an effect it made before the crash from
@@ -897,8 +995,11 @@ export class JournalTxn {
           report.remaining.push(`${op.argv.join(" ")} (${op.step})`);
           return;
         }
-        const [command, ...args] = op.compensate;
-        const undone = await exec(command!, args);
+        const undone = await runHostCommand(
+          exec,
+          op.compensate,
+          await this.execRoot(op, op.compensate),
+        );
         const settled = op.tolerateAlreadyAbsent
           ? isAlreadyPresent(undone)
           : isAlreadyAbsent(undone);
@@ -1240,7 +1341,13 @@ async function inFlightResumable(
       return current === op.expectHash && !(await lstatOrNull(temp.trash));
     }
     case "host-exec":
-      return op.tolerateAlreadyPresent === true || op.tolerateAlreadyAbsent === true;
+      // An interrupted marketplace add is this transaction's own (its begin
+      // record says so): re-running it accepts "already exists" (#584).
+      return (
+        op.tolerateAlreadyPresent === true ||
+        op.tolerateAlreadyAbsent === true ||
+        op.step === "marketplace-add"
+      );
     case "mkdir":
     case "rmdir":
       return true;
@@ -1387,6 +1494,8 @@ function isStoredOp(value: unknown): value is StoredOp {
         typeof value.step === "string" &&
         isStringArray(value.argv) &&
         value.argv.length > 0 &&
+        (value.cwd === undefined || (typeof value.cwd === "string" && isAbsolute(value.cwd))) &&
+        (value.cwdIdentity === undefined || typeof value.cwdIdentity === "string") &&
         (value.compensate === null ||
           (isStringArray(value.compensate) && value.compensate.length > 0))
       );

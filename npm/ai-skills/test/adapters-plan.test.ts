@@ -3,12 +3,16 @@ import * as childProcess from "node:child_process";
 import * as fsPromises from "node:fs/promises";
 
 import { claudeCliAdapter } from "../lib/adapters/claude-code/cli.ts";
+import { envelopeTarget } from "../lib/adapters/envelope.ts";
 import { copilotCliAdapter } from "../lib/adapters/copilot/cli.ts";
 import { cursorDropAdapter } from "../lib/adapters/cursor/drop-adapter.ts";
 import { assertBuiltinPlan } from "../lib/adapters/index.ts";
 import { skillExplodeAdapter } from "../lib/adapters/shared/skill-explode-adapter.ts";
 import type { AdapterPlan, PlanInput, SupportRequest } from "../lib/adapters/types.ts";
 import { memoryFs } from "./fixtures/memory-fs.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { CHECKOUT_ROOT } from "../lib/paths.ts";
 import type { MemoryNode } from "./fixtures/memory-fs.ts";
 
 const HOME = "/virtual/home";
@@ -183,20 +187,29 @@ describe("plan() purity", () => {
   });
 
   test.each([
-    [claudeCliAdapter, "claude-code", "claude"],
-    [copilotCliAdapter, "copilot", "copilot"],
+    [claudeCliAdapter, "claude-code", "claude", ["--scope", "user"]],
+    [copilotCliAdapter, "copilot", "copilot", []],
   ] as const)(
     "%#: CLI adapters render a local envelope and register only that directory",
-    async (adapter, host, binary) => {
+    async (adapter, host, binary, scope) => {
       const plan = await adapter.plan(input(host, { mode: "native-plugin" }));
       assertBuiltinPlan(plan);
       const envelope = `${HOME}/.ai-skills/native/${host}`;
+      // Claude keeps the name earlier installs registered; Copilot's is
+      // derived from its directory, so "already exists" can only be it.
+      const name = envelopeTarget(host, "user", { home: HOME }).marketplace;
+      expect(name).toBe(host === "claude-code" ? "ai-skills" : name);
+      expect(name === "ai-skills").toBe(host === "claude-code");
       expect(plan.roots).toEqual([envelope]);
+      expect(plan.registration).toMatchObject({ hostScope: "user", marketplace: name });
+      expect(plan.registration?.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
       const execs = plan.ops.filter((op) => op.kind === "host-exec");
       expect(execs.map((op) => op.argv)).toEqual([
-        [binary, "plugin", "marketplace", "add", envelope],
-        [binary, "plugin", "install", "review@ai-skills"],
+        [binary, "plugin", "marketplace", "add", envelope, ...scope],
+        [binary, "plugin", "install", `review@${name}`, ...scope],
       ]);
+      // A user registration does not depend on the working directory.
+      expect(execs.map((op) => op.cwd)).toEqual([undefined, undefined]);
       // No marketplace argument names a remote owner/repo source.
       for (const op of execs) {
         for (const argument of op.argv.slice(3)) {
@@ -222,12 +235,102 @@ describe("plan() purity", () => {
           ),
         ),
       ).toEqual({
-        name: "ai-skills",
+        name,
         owner: { name: "lgtm-hq" },
-        plugins: [{ description: "Review", name: "review", source: "./review", version: "1.2.3" }],
+        plugins: [
+          {
+            description: "Review",
+            name: "review",
+            source: "./review",
+            version: `1.2.3+sha256.${plan.registration!.digest.slice(7, 19)}`,
+          },
+        ],
       });
     },
   );
+
+  test("the published version binds the plugin to its content digest", async () => {
+    const one = await claudeCliAdapter.plan(input("claude-code", { mode: "native-plugin" }));
+    const other = await claudeCliAdapter.plan(
+      input(
+        "claude-code",
+        { mode: "native-plugin" },
+        { [`${CATALOG}/lint/SKILL.md`]: "# changed\n" },
+      ),
+    );
+    // Same package version, different bytes: different pins.
+    expect(one.registration!.digest).not.toBe(other.registration!.digest);
+    const again = await claudeCliAdapter.plan(input("claude-code", { mode: "native-plugin" }));
+    expect(again.registration!.digest).toBe(one.registration!.digest);
+  });
+
+  test("Claude Code project plans use the project's own envelope, scope and root", async () => {
+    const project = { [`${CWD}/.keep`]: "" };
+    const plan = await claudeCliAdapter.plan(
+      input(
+        "claude-code",
+        {
+          mode: "native-plugin",
+          options: { projectRoot: { cwd: CWD, identity: "7:7" } },
+          scope: "project",
+        },
+        project,
+      ),
+    );
+    const { marketplace, root } = envelopeTarget("claude-code", "project", { home: HOME }, CWD);
+    // Never the user's envelope or its shared name.
+    expect(root.startsWith(`${HOME}/.ai-skills/native/projects/`)).toBe(true);
+    expect(marketplace).not.toBe("ai-skills");
+    expect(plan.roots).toEqual([root]);
+    expect(plan.registration).toMatchObject({
+      hostScope: "project",
+      marketplace,
+      projectRoot: CWD,
+    });
+    const execs = plan.ops.filter((op) => op.kind === "host-exec");
+    expect(execs.map((op) => [op.argv, op.compensate, op.cwd])).toEqual([
+      [["claude", "plugin", "marketplace", "add", root, "--scope", "project"], null, CWD],
+      [
+        ["claude", "plugin", "install", `review@${marketplace}`, "--scope", "project"],
+        ["claude", "plugin", "uninstall", `review@${marketplace}`, "--scope", "project"],
+        CWD,
+      ],
+    ]);
+    // Another project gets another envelope and name.
+    const other = envelopeTarget("claude-code", "project", { home: HOME }, "/virtual/other");
+    expect(other.root).not.toBe(root);
+    expect(other.marketplace).not.toBe(marketplace);
+  });
+
+  test.each([
+    [copilotCliAdapter, "copilot"],
+    [cursorDropAdapter, "cursor"],
+  ] as const)(
+    "%#: a native project plan is rejected before any fs read, exec or write",
+    async (adapter, host) => {
+      const reads: string[] = [];
+      const fs = new Proxy({} as PlanInput["fs"], {
+        get: (_target, name) => () => {
+          reads.push(String(name));
+          throw new Error(`plan read fs.${String(name)}`);
+        },
+      });
+      await expect(
+        adapter.plan({ ...input(host, { mode: "native-plugin", scope: "project" }), fs }),
+      ).rejects.toThrow(`${host} native-plugin cannot deliver to project scope`);
+      await expect(
+        adapter.plan({ ...input(host, { mode: "native-plugin", scope: "project" }), fs }),
+      ).rejects.toThrow("use --mode repo-materialize at project scope");
+      expect(reads).toEqual([]);
+    },
+  );
+
+  test("Copilot refuses an unpinned artifact", async () => {
+    const unpinned = input("copilot", { mode: "native-plugin" });
+    await expect(
+      copilotCliAdapter.plan({ ...unpinned, kept: { ...unpinned.kept, version: "" } }),
+    ).rejects.toThrow("no pinned version");
+  });
 
   test("CLI envelopes keep other plugins listed and drop this plugin's stale files", async () => {
     const envelope = `${HOME}/.ai-skills/native/claude-code`;
@@ -333,30 +436,86 @@ describe("support reports", () => {
   const ids = (adapter: typeof claudeCliAdapter, req: SupportRequest) =>
     adapter.support(req).deviations.map((deviation) => deviation.id);
 
-  test("record the known CLI deviations as data", () => {
-    expect(ids(claudeCliAdapter, request("claude-code", { scope: "project" }))).toEqual([
-      "cli-user-scope",
-      "existing-marketplace-kept",
-    ]);
-    expect(ids(copilotCliAdapter, request("copilot"))).toEqual([
-      "cli-user-scope",
-      "existing-marketplace-kept",
-      "source-tag-stripped",
-    ]);
-    for (const deviation of copilotCliAdapter.support(request("copilot")).deviations) {
-      expect(deviation.issue).toBe("#584");
+  test("record the shared-name deviation only where the fixed user name is kept (#584)", () => {
+    expect(ids(claudeCliAdapter, request("claude-code"))).toEqual(["existing-marketplace-kept"]);
+    // Project and Copilot envelopes have names derived from their directory.
+    expect(ids(claudeCliAdapter, request("claude-code", { scope: "project" }))).toEqual([]);
+    expect(ids(copilotCliAdapter, request("copilot"))).toEqual([]);
+  });
+
+  test.each([
+    [claudeCliAdapter, "claude-code", { project: true, user: true }],
+    [copilotCliAdapter, "copilot", { project: false, user: true }],
+    [cursorDropAdapter, "cursor", { project: false, user: true }],
+  ] as const)(
+    "%#: list every scope with its support and evidence records",
+    (adapter, host, supported) => {
+      for (const scope of ["user", "project"] as const) {
+        const report = adapter.support(request(host, { scope }));
+        expect(report.scopes?.map((entry) => [entry.scope, entry.supported])).toEqual([
+          ["user", supported.user],
+          ["project", supported.project],
+        ]);
+        for (const entry of report.scopes ?? []) {
+          expect(entry.evidence.length).toBeGreaterThan(0);
+        }
+      }
+    },
+  );
+
+  test("cite evidence records that exist in the repository", async () => {
+    for (const [adapter, host] of [
+      [claudeCliAdapter, "claude-code"],
+      [copilotCliAdapter, "copilot"],
+      [cursorDropAdapter, "cursor"],
+    ] as const) {
+      for (const entry of adapter.support(request(host)).scopes ?? []) {
+        for (const reference of entry.evidence) {
+          if (reference.startsWith("https://")) {
+            continue;
+          }
+          const path = join(CHECKOUT_ROOT, reference.split("#")[0]!);
+          expect(existsSync(path)).toBe(true);
+        }
+      }
     }
   });
 
-  test("record the unverified Cursor project path and its observed state", () => {
-    const project = cursorDropAdapter.support(request("cursor", { scope: "project" }));
-    expect(project.deviations.map((deviation) => deviation.id)).toEqual([
-      "cursor-project-path-unverified",
-    ]);
-    expect(project.state).toBe("adapter-missing");
-    expect(project.route).toBe("available");
+  test("Cursor project scope cites the six adapter-missing IDE records", () => {
     const user = cursorDropAdapter.support(request("cursor"));
     expect(user).toMatchObject({ deviations: [], route: "available", state: "unverified" });
+    const project = cursorDropAdapter.support(request("cursor", { scope: "project" }));
+    expect(project).toMatchObject({
+      deviations: [],
+      route: "unavailable",
+      state: "adapter-missing",
+    });
+    const cells = project.scopes?.find((entry) => entry.scope === "project")?.evidence ?? [];
+    expect(cells).toEqual(
+      ["skill", "instruction", "specialist", "workflow", "lifecycle", "integration"].map(
+        (role) => `docs/parity/evidence/cursor/ide/none/${role}-project-native-plugin.yaml`,
+      ),
+    );
+    for (const cell of cells) {
+      const text = readFileSync(join(CHECKOUT_ROOT, cell), "utf8");
+      expect(text).toContain("state: adapter-missing");
+      expect(text).toContain("observed: absent");
+    }
+    expect(project.reason).toContain("cursor native-plugin cannot deliver to project scope");
+    expect(project.reason).toContain("--mode repo-materialize");
+  });
+
+  test.each([
+    [copilotCliAdapter, "copilot", "copilot-cli has no project-scoped plugins"],
+    [cursorDropAdapter, "cursor", "<repo>/.cursor/plugins/local"],
+  ] as const)("%#: refuse native project scope for every role", (adapter, host, why) => {
+    for (const role of ["skill", "instruction", "specialist", "workflow"] as const) {
+      const report = adapter.support(request(host, { role, scope: "project" }));
+      expect(report.route).toBe("unavailable");
+      expect(report.reason).toContain(`${host} native-plugin cannot deliver to project scope`);
+      expect(report.reason).toContain(why);
+      expect(report.reason).toContain("use --mode repo-materialize at project scope");
+    }
   });
 
   test("make native unavailable without a local artifact instead of using a remote source", () => {

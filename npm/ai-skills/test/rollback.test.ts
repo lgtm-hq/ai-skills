@@ -14,13 +14,16 @@ import {
   deliveredTree,
   fakeHostExec,
   hostPlugins,
+  normalizeWorld,
   runWorldCommand,
+  worldHostPlugin,
+  WORLD_MARKETPLACE,
   WORLD_PLUGIN,
   writeCatalog,
 } from "./fixtures/journal-world.ts";
 import type { World } from "./fixtures/journal-world.ts";
 
-const HOST_PLUGIN = `claude:${WORLD_PLUGIN}@ai-skills`;
+const HOST_PLUGIN = `claude:${WORLD_PLUGIN}@${WORLD_MARKETPLACE}`;
 
 async function withWorld(run: (world: World) => Promise<void>): Promise<void> {
   const world = await createWorld();
@@ -168,7 +171,7 @@ describe("rollback", () => {
     await withWorld(async (world) => {
       await writeFile(
         world.registry,
-        `${JSON.stringify({ marketplaces: [], plugins: [HOST_PLUGIN] })}\n`,
+        `${JSON.stringify({ marketplaces: [], plugins: [await worldHostPlugin(world)] })}\n`,
       );
       await runWorldCommand(world, "install");
       const receipt = await readReceipt("project", environment(world));
@@ -184,7 +187,7 @@ describe("rollback", () => {
     await withWorld(async (world) => {
       await writeFile(
         world.registry,
-        `${JSON.stringify({ marketplaces: [], plugins: [HOST_PLUGIN] })}\n`,
+        `${JSON.stringify({ marketplaces: [], plugins: [await worldHostPlugin(world)] })}\n`,
       );
       const calls: string[][] = [];
       await expect(
@@ -199,8 +202,17 @@ describe("rollback", () => {
         runWorldCommand(world, "install", { calls, journal: { failBeforeCommit: true } }),
       ).rejects.toThrow("still in effect after rollback");
       // The plugin this transaction installed is uninstalled; nothing else is.
-      expect(calls.filter((call) => call.includes("uninstall"))).toEqual([
-        ["claude", "plugin", "uninstall", `${WORLD_PLUGIN}@ai-skills`],
+      expect(
+        calls.filter((call) => call.includes("uninstall")).map((call) => call.map(normalizeWorld)),
+      ).toEqual([
+        [
+          "claude",
+          "plugin",
+          "uninstall",
+          `${WORLD_PLUGIN}@${WORLD_MARKETPLACE}`,
+          "--scope",
+          "project",
+        ],
       ]);
       expect(await hostPlugins(world)).toEqual([]);
       expect(await deliveredTree(world)).toEqual({});

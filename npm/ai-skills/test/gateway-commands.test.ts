@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-
 import { createHash } from "node:crypto";
 import {
   access,
@@ -9,6 +8,7 @@ import {
   readdir,
   readFile,
   readlink,
+  realpath,
   rename,
   rm,
   rmdir,
@@ -17,13 +17,14 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { envelopeTarget } from "../lib/adapters/envelope.ts";
 import { listSkills, removeSkills, updateSkills } from "../lib/gateway-commands.ts";
 import { readReceipt } from "../lib/journal/receipts.ts";
 import { hashFile } from "../lib/lockfile.ts";
 import { getPackageVersion } from "../lib/package-version.ts";
 import bundleCatalog from "../data/bundles.json" with { type: "json" };
 import vendorCatalog from "../data/vendors.json" with { type: "json" };
-import { readState, skillSources, writeLegacyLock } from "./fixtures/state.ts";
+import { editState, readState, skillSources, writeLegacyLock } from "./fixtures/state.ts";
 
 // These integration tests project the current catalog, not historical vendor pins.
 const anthropics = vendorCatalog.vendors.find((vendor) => vendor.id === "anthropics");
@@ -80,6 +81,9 @@ const options = {
   yes: true,
 };
 
+/** `options` at user scope: native Cursor trees live under the home (#584). */
+const userOptions = { ...options, global: true, project: false };
+
 /** Real one-file sources (`# <name>`) for every skill these tests explode. */
 const stubSources = await skillSources([
   ...new Set([...reviewSkills, ...gitPrSkills, "lint", "test", "pdf", "retired"]),
@@ -122,6 +126,22 @@ async function withProject(
   } finally {
     await rm(base, { force: true, recursive: true });
   }
+}
+
+/**
+ * Give the project's Claude record the marketplace its envelope derives, as an
+ * install records it (a record without one is the shared `ai-skills` name).
+ */
+async function recordProjectMarketplace(project: Project): Promise<void> {
+  const { marketplace } = envelopeTarget(
+    "claude-code",
+    "project",
+    { home: project.home, realHome: await realpath(project.home) },
+    await realpath(project.cwd),
+  );
+  await editState("project", project.env, (plugins) => {
+    plugins.review!.agents["claude-code"]!.marketplace = marketplace;
+  });
 }
 
 /** The legacy lock file stays byte-identical and no receipt is committed. */
@@ -1021,6 +1041,7 @@ describe("gateway maintenance commands", () => {
             },
             "claude-code": {
               files: { "lint/SKILL.md": "", "retired/SKILL.md": "" },
+              hostScope: "project" as const,
               projector: "native" as const,
               root: "cli:claude-code",
             },
@@ -1037,6 +1058,7 @@ describe("gateway maintenance commands", () => {
     await withProject(
       stale,
       async (project) => {
+        await recordProjectMarketplace(project);
         const calls: string[][] = [];
         await updateSkills(options, {
           exec: async (command, args) => {
@@ -1146,6 +1168,7 @@ describe("gateway maintenance commands", () => {
           agents: {
             "claude-code": {
               files: { "lint/SKILL.md": "" },
+              hostScope: "project" as const,
               projector: "native" as const,
               root: "cli:claude-code",
             },
@@ -1159,10 +1182,13 @@ describe("gateway maintenance commands", () => {
       },
     };
     await withProject(nativeLock, async (project) => {
+      await recordProjectMarketplace(project);
       const execCalls: string[][] = [];
+      const cwds: Array<string | undefined> = [];
       await updateSkills(options, {
-        exec: async (command, args) => {
+        exec: async (command, args, execOptions) => {
           execCalls.push([command, ...args]);
+          cwds.push(execOptions?.cwd);
           return { status: 0, stderr: "", stdout: "" };
         },
         isInstalled: async () => true,
@@ -1171,12 +1197,21 @@ describe("gateway maintenance commands", () => {
         run: forbidSkillsCli,
         warn: () => {},
       });
-      // Native delivery registers the locally rendered envelope, never a remote repo.
-      const envelope = join(project.home, ".ai-skills/native/claude-code");
+      // Native delivery registers the project's own locally rendered envelope,
+      // never a remote repo, and runs in the project's real root.
+      const real = await realpath(project.cwd);
+      const { marketplace: name, root: envelope } = envelopeTarget(
+        "claude-code",
+        "project",
+        { home: project.home, realHome: await realpath(project.home) },
+        real,
+      );
       expect(execCalls).toEqual([
-        ["claude", "plugin", "marketplace", "add", envelope],
-        ["claude", "plugin", "install", "review@ai-skills"],
+        // A derived marketplace registers its canonical directory.
+        ["claude", "plugin", "marketplace", "add", await realpath(envelope), "--scope", "project"],
+        ["claude", "plugin", "install", `review@${name}`, "--scope", "project"],
       ]);
+      expect(cwds).toEqual([real, real]);
       const marketplace = JSON.parse(
         await readFile(join(envelope, ".claude-plugin/marketplace.json"), "utf8"),
       );
@@ -1225,7 +1260,9 @@ describe("gateway maintenance commands", () => {
         run: forbidSkillsCli,
       });
       expect(removed).toEqual(["review"]);
-      expect(execCalls).toEqual([["claude", "plugin", "uninstall", "review@ai-skills"]]);
+      expect(execCalls).toEqual([
+        ["claude", "plugin", "uninstall", "review@ai-skills", "--scope", "user"],
+      ]);
       expect((await readState("project", project.env)).plugins).toEqual({});
     });
   });
@@ -1262,7 +1299,9 @@ describe("gateway maintenance commands", () => {
           run: forbidSkillsCli,
         }),
       ).rejects.toThrow("Remove rolled back: claude plugin uninstall failed: permission denied");
-      expect(execCalls).toEqual([["claude", "plugin", "uninstall", "review@ai-skills"]]);
+      expect(execCalls).toEqual([
+        ["claude", "plugin", "uninstall", "review@ai-skills", "--scope", "user"],
+      ]);
       await expectUncommitted(project);
       expect(Object.keys((await readState("project", project.env)).plugins)).toEqual(["review"]);
     });
@@ -1303,9 +1342,9 @@ describe("gateway maintenance commands", () => {
         }),
       ).rejects.toThrow("copilot plugin uninstall failed: permission denied");
       expect(execCalls).toEqual([
-        ["claude", "plugin", "uninstall", "review@ai-skills"],
+        ["claude", "plugin", "uninstall", "review@ai-skills", "--scope", "user"],
         ["copilot", "plugin", "uninstall", "review@ai-skills"],
-        ["claude", "plugin", "install", "review@ai-skills"],
+        ["claude", "plugin", "install", "review@ai-skills", "--scope", "user"],
       ]);
       await expectUncommitted(project);
     });
@@ -1399,7 +1438,7 @@ describe("gateway maintenance commands", () => {
       );
       expect(error.message).toContain("copilot plugin uninstall failed: permission denied");
       expect(error.message).toContain(
-        "rollback also failed: host-exec claude plugin uninstall review@ai-skills: " +
+        "rollback also failed: host-exec claude plugin uninstall review@ai-skills --scope user: " +
           "claude plugin install failed: permission denied",
       );
       expect(error.message).toContain(join(project.home, ".ai-skills/state/journal"));
@@ -1441,8 +1480,8 @@ describe("gateway maintenance commands", () => {
         }),
       ).rejects.toThrow("Remove rolled back: injected failure before commit");
       expect(execCalls).toEqual([
-        ["claude", "plugin", "uninstall", "review@ai-skills"],
-        ["claude", "plugin", "install", "review@ai-skills"],
+        ["claude", "plugin", "uninstall", "review@ai-skills", "--scope", "user"],
+        ["claude", "plugin", "install", "review@ai-skills", "--scope", "user"],
       ]);
       await expectUncommitted(project);
     });
@@ -1613,13 +1652,14 @@ describe("gateway maintenance commands", () => {
           version: "0.0.0-old",
         }),
       },
-      scope: "project" as const,
+      // Cursor native is user-scope only (#584).
+      scope: "global" as const,
       version: 2,
     };
     await withProject(nativeLock, async (project) => {
       let message = "";
       try {
-        await updateSkills(options, {
+        await updateSkills(userOptions, {
           isInstalled: async () => true,
           lockEnvironment: project.env,
           run: forbidSkillsCli,
@@ -1635,7 +1675,11 @@ describe("gateway maintenance commands", () => {
   });
 
   /** Legacy lock for a native Cursor `lint` plugin at `pluginDir`. */
-  const cursorLock = (pluginDir: string, files: Record<string, string>) => ({
+  const cursorLock = (
+    pluginDir: string,
+    files: Record<string, string>,
+    scope: "global" | "project" = "project",
+  ) => ({
     gatewayVersion: "0.0.0-dev",
     plugins: {
       lint: pluginEntry({
@@ -1648,7 +1692,7 @@ describe("gateway maintenance commands", () => {
         version: "0.0.0-old",
       }),
     },
-    scope: "project" as const,
+    scope,
     version: 2,
   });
 
@@ -1684,17 +1728,42 @@ describe("gateway maintenance commands", () => {
     });
   });
 
-  test("updates a native Cursor plugin by reassembling the local tree", async () => {
+  test("refuses to update a legacy project-native Cursor record before any write", async () => {
     await withProject(null, async (project) => {
       const sourceRoot = join(project.cwd, "catalog");
       await mkdir(join(sourceRoot, "skills/lint"), { recursive: true });
       await writeFile(join(sourceRoot, "skills/lint/SKILL.md"), "# lint v2\n");
       const pluginDir = join(project.cwd, ".cursor/plugins/local/lint");
+      await mkdir(join(pluginDir, "skills/lint"), { recursive: true });
+      await writeFile(join(pluginDir, "skills/lint/SKILL.md"), "# lint v1\n");
+      await writeLegacyLock(cursorLock(pluginDir, { "skills/lint/SKILL.md": "old" }), project.env);
+      await expect(
+        updateSkills(options, {
+          isInstalled: async () => true,
+          lockEnvironment: project.env,
+          run: forbidSkillsCli,
+          sourceRoot,
+          warn: () => {},
+        }),
+      ).rejects.toThrow(
+        /cursor native-plugin cannot deliver to project scope: .*use --mode repo-materialize/,
+      );
+      expect(await readFile(join(pluginDir, "skills/lint/SKILL.md"), "utf8")).toBe("# lint v1\n");
+      await expectUncommitted(project);
+    });
+  });
+
+  test("updates a native Cursor plugin by reassembling the local tree", async () => {
+    await withProject(null, async (project) => {
+      const sourceRoot = join(project.cwd, "catalog");
+      await mkdir(join(sourceRoot, "skills/lint"), { recursive: true });
+      await writeFile(join(sourceRoot, "skills/lint/SKILL.md"), "# lint v2\n");
+      const pluginDir = join(project.home, ".cursor/plugins/local/lint");
       await writeLegacyLock(
-        cursorLock(pluginDir, { ".claude-plugin/plugin.json": "old" }),
+        cursorLock(pluginDir, { ".claude-plugin/plugin.json": "old" }, "global"),
         project.env,
       );
-      await updateSkills(options, {
+      await updateSkills(userOptions, {
         isInstalled: async () => true,
         lockEnvironment: project.env,
         now: () => new Date("2026-07-10T17:00:00.000Z"),
@@ -1703,7 +1772,7 @@ describe("gateway maintenance commands", () => {
         warn: () => {},
       });
       expect(await readFile(join(pluginDir, "skills/lint/SKILL.md"), "utf8")).toBe("# lint v2\n");
-      const written = await readState("project", project.env);
+      const written = await readState("global", project.env);
       expect(written.plugins.lint.agents.cursor.files["skills/lint/SKILL.md"]).toBe(
         sha("# lint v2\n"),
       );
@@ -1715,12 +1784,15 @@ describe("gateway maintenance commands", () => {
       const sourceRoot = join(project.cwd, "catalog");
       await mkdir(join(sourceRoot, "skills/lint"), { recursive: true });
       await writeFile(join(sourceRoot, "skills/lint/SKILL.md"), "# lint v2\n");
-      const pluginDir = join(project.cwd, ".cursor/plugins/local/lint");
+      const pluginDir = join(project.home, ".cursor/plugins/local/lint");
       await mkdir(join(pluginDir, "skills/lint"), { recursive: true });
       await writeFile(join(pluginDir, "skills/lint/SKILL.md"), "# lint v1\n");
-      await writeLegacyLock(cursorLock(pluginDir, { "skills/lint/SKILL.md": "old" }), project.env);
+      await writeLegacyLock(
+        cursorLock(pluginDir, { "skills/lint/SKILL.md": "old" }, "global"),
+        project.env,
+      );
       await expect(
-        updateSkills(options, {
+        updateSkills(userOptions, {
           isInstalled: async () => true,
           journal: { failBeforeCommit: true },
           lockEnvironment: project.env,
@@ -1734,7 +1806,7 @@ describe("gateway maintenance commands", () => {
       await expect(access(join(pluginDir, ".claude-plugin"))).rejects.toMatchObject({
         code: "ENOENT",
       });
-      await expectUncommitted(project);
+      expect(await readReceipt("global", project.env)).toBeNull();
     });
   });
 
@@ -1743,13 +1815,16 @@ describe("gateway maintenance commands", () => {
       const sourceRoot = join(project.cwd, "catalog");
       await mkdir(join(sourceRoot, "skills/lint"), { recursive: true });
       await writeFile(join(sourceRoot, "skills/lint/SKILL.md"), "# lint v2\n");
-      const pluginDir = join(project.cwd, ".cursor/plugins/local/lint");
+      const pluginDir = join(project.home, ".cursor/plugins/local/lint");
       await mkdir(join(pluginDir, "skills/lint"), { recursive: true });
       await writeFile(join(pluginDir, "skills/lint/SKILL.md"), "# lint v1\n");
-      await writeLegacyLock(cursorLock(pluginDir, { "skills/lint/SKILL.md": "old" }), project.env);
+      await writeLegacyLock(
+        cursorLock(pluginDir, { "skills/lint/SKILL.md": "old" }, "global"),
+        project.env,
+      );
       let writes = 0;
       await expect(
-        updateSkills(options, {
+        updateSkills(userOptions, {
           isInstalled: async () => true,
           journal: {
             io: {
@@ -1771,7 +1846,7 @@ describe("gateway maintenance commands", () => {
       ).rejects.toThrow("Update rolled back: ENOSPC: disk full");
       expect(await readFile(join(pluginDir, "skills/lint/SKILL.md"), "utf8")).toBe("# lint v1\n");
       expect((await readdir(join(pluginDir, "skills/lint"))).sort()).toEqual(["SKILL.md"]);
-      await expectUncommitted(project);
+      expect(await readReceipt("global", project.env)).toBeNull();
     });
   });
 

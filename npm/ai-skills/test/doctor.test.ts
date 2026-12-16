@@ -309,14 +309,14 @@ describe("ensureHostCapability", () => {
     }
   });
 
-  test("project Cursor probe ORs home and cwd plugins/local", async () => {
-    const home = await mkdtemp(join(tmpdir(), "ai-skills-doctor-or-home-"));
-    const cwd = await mkdtemp(join(tmpdir(), "ai-skills-doctor-or-cwd-"));
+  test("project Cursor probe reads only the home plugins/local (#584)", async () => {
     const exec = async () => {
       const error: NodeJS.ErrnoException = new Error("not found");
       error.code = "ENOENT";
       throw error;
     };
+    const home = await mkdtemp(join(tmpdir(), "ai-skills-doctor-or-home-"));
+    const cwd = await mkdtemp(join(tmpdir(), "ai-skills-doctor-or-cwd-"));
     try {
       await mkdir(join(home, ".cursor/plugins/local"), { recursive: true });
       const fromHome = await ensureHostCapability("cursor", {
@@ -336,12 +336,12 @@ describe("ensureHostCapability", () => {
       await rm(cwd, { force: true, recursive: true });
     }
 
+    // An empty ./.cursor/plugins/local is no capability signal: Cursor IDE
+    // 3.27.22 loaded nothing from it (#563).
     const homeAbsent = await mkdtemp(join(tmpdir(), "ai-skills-doctor-or-home2-"));
     const cwdPresent = await mkdtemp(join(tmpdir(), "ai-skills-doctor-or-cwd2-"));
     try {
-      await mkdir(join(cwdPresent, ".cursor/plugins/local"), {
-        recursive: true,
-      });
+      await mkdir(join(cwdPresent, ".cursor/plugins/local"), { recursive: true });
       const fromCwd = await ensureHostCapability("cursor", {
         cwd: cwdPresent,
         exec,
@@ -350,13 +350,47 @@ describe("ensureHostCapability", () => {
         yes: true,
       });
       expect(fromCwd).toEqual({
-        capability: "native" as const,
+        capability: "explode" as const,
         source: "probe" as const,
-        version: "project:present:nocli",
+        version: "project:absent:nocli",
       });
     } finally {
       await rm(homeAbsent, { force: true, recursive: true });
       await rm(cwdPresent, { force: true, recursive: true });
+    }
+  });
+
+  test("project doctor never reports Cursor native from ./.cursor/plugins/local", async () => {
+    const home = await mkdtemp(join(tmpdir(), "ai-skills-doctor-project-native-home-"));
+    const cwd = await mkdtemp(join(tmpdir(), "ai-skills-doctor-project-native-cwd-"));
+    const exec = async () => {
+      const error: NodeJS.ErrnoException = new Error("not found");
+      error.code = "ENOENT";
+      throw error;
+    };
+    try {
+      // Even with the user directory present, project scope has no native route.
+      await mkdir(join(home, ".cursor/plugins/local"), { recursive: true });
+      await mkdir(join(cwd, ".cursor/plugins/local"), { recursive: true });
+      const lines: string[] = [];
+      await runDoctor(
+        {
+          agents: ["cursor"],
+          global: false,
+          migrate: null,
+          project: true,
+          repair: false,
+          yes: true,
+        },
+        { exec, home, lockEnvironment: { cwd, home }, log: (line) => lines.push(line) },
+      );
+      const host = lines.find((line) => line.startsWith("host\tcursor\t")) ?? "";
+      expect(host).toContain("capability=repo-materialize");
+      expect(host).toContain("effective=repo-materialize");
+      expect(host).not.toContain("native-plugin");
+    } finally {
+      await rm(home, { force: true, recursive: true });
+      await rm(cwd, { force: true, recursive: true });
     }
   });
 
@@ -688,6 +722,7 @@ describe("runDoctor", () => {
     }
   });
 
+  // User scope: Cursor native has no project route (#584); home is the temp dir.
   test("migrate requires confirmation unless -y", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-doctor-migrate-"));
     try {
@@ -712,18 +747,18 @@ describe("runDoctor", () => {
               version: "0.0.0-dev",
             },
           },
-          scope: "project" as const,
+          scope: "global" as const,
           version: 2,
         },
-        { cwd },
+        { cwd, home: cwd },
       );
       await expect(
         runDoctor(
           {
             agents: ["cursor"],
-            global: false,
+            global: true,
             migrate: "cursor",
-            project: true,
+            project: false,
             repair: false,
             yes: false,
           },
@@ -939,6 +974,7 @@ describe("runDoctor", () => {
     }
   });
 
+  // User scope: Cursor native has no project route (#584); home is the temp dir.
   test("migrates an adopted first-party skill without dropping the lock on failure", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-doctor-migrate-fail-"));
     const explodeFile = join(cwd, ".cursor/skills/jira/SKILL.md");
@@ -966,19 +1002,19 @@ describe("runDoctor", () => {
               version: "0.0.0-dev",
             },
           },
-          scope: "project" as const,
+          scope: "global" as const,
           version: 2,
         },
-        { cwd },
+        { cwd, home: cwd },
       );
       const warnings: string[] = [];
       await expect(
         runDoctor(
           {
             agents: ["cursor"],
-            global: false,
+            global: true,
             migrate: "cursor",
-            project: true,
+            project: false,
             repair: false,
             yes: true,
           },
@@ -1003,7 +1039,7 @@ describe("runDoctor", () => {
       ).rejects.toThrow("Migrate failed for jira");
       expect(warnings.some((message) => message.includes("catalog checkout"))).toBe(true);
       expect(await readFile(explodeFile, "utf8")).toBe("# jira\n");
-      const lock = await readState("project", { cwd, home: cwd });
+      const lock = await readState("global", { cwd, home: cwd });
       expect(lock.plugins.jira.agents.cursor.projector).toBe("explode");
       expect(lock.plugins.jira.agents.cursor.root).toBe(join(cwd, ".cursor/skills"));
     } finally {
@@ -1011,6 +1047,7 @@ describe("runDoctor", () => {
     }
   });
 
+  // User scope: Cursor native has no project route (#584); home is the temp dir.
   test("migrates explode Cursor dests to native and keeps adopted plugin ids", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-doctor-migrate-ok-"));
     const explodeFile = join(cwd, ".cursor/skills/jira/SKILL.md");
@@ -1041,17 +1078,17 @@ describe("runDoctor", () => {
               version: "0.0.0-dev",
             },
           },
-          scope: "project" as const,
+          scope: "global" as const,
           version: 2,
         },
-        { cwd },
+        { cwd, home: cwd },
       );
       const result = await runDoctor(
         {
           agents: ["cursor"],
-          global: false,
+          global: true,
           migrate: "cursor",
-          project: true,
+          project: false,
           repair: false,
           yes: true,
         },
@@ -1079,7 +1116,7 @@ describe("runDoctor", () => {
       expect(
         await readFile(join(cwd, ".cursor/plugins/local/jira/skills/jira/SKILL.md"), "utf8"),
       ).toBe("# jira\n");
-      const lock = await readState("project", { cwd, home: cwd });
+      const lock = await readState("global", { cwd, home: cwd });
       expect(lock.plugins.jira.agents.cursor.projector).toBe("native");
       expect(lock.plugins.jira.agents.cursor.root).toBe(join(cwd, ".cursor/plugins/local/jira"));
     } finally {
@@ -1087,6 +1124,7 @@ describe("runDoctor", () => {
     }
   });
 
+  // User scope: Cursor native has no project route (#584); home is the temp dir.
   test("migrate without --agent still migrates when an unrelated host is ambiguous", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-doctor-migrate-unrelated-"));
     const explodeFile = join(cwd, ".cursor/skills/jira/SKILL.md");
@@ -1118,17 +1156,17 @@ describe("runDoctor", () => {
               version: "0.0.0-dev",
             },
           },
-          scope: "project" as const,
+          scope: "global" as const,
           version: 2,
         },
-        { cwd },
+        { cwd, home: cwd },
       );
       const result = await runDoctor(
         {
           agents: [],
-          global: false,
+          global: true,
           migrate: "cursor",
-          project: true,
+          project: false,
           repair: false,
           yes: true,
         },
@@ -1208,6 +1246,7 @@ describe("runDoctor", () => {
     }
   });
 
+  // User scope: Cursor native has no project route (#584); home is the temp dir.
   test("migrate force-removes modified explode dests", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-doctor-migrate-modified-"));
     const explodeFile = join(cwd, ".cursor/skills/jira/SKILL.md");
@@ -1238,17 +1277,17 @@ describe("runDoctor", () => {
               version: "0.0.0-dev",
             },
           },
-          scope: "project" as const,
+          scope: "global" as const,
           version: 2,
         },
-        { cwd },
+        { cwd, home: cwd },
       );
       const result = await runDoctor(
         {
           agents: ["cursor"],
-          global: false,
+          global: true,
           migrate: "cursor",
-          project: true,
+          project: false,
           repair: false,
           yes: true,
         },
@@ -1336,6 +1375,7 @@ describe("runDoctor", () => {
     }
   });
 
+  // User scope: Cursor native has no project route (#584); home is the temp dir.
   test("migrates an adopted raycast skill without expanding the raycast bundle", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-doctor-raycast-adopt-"));
     const explodeFile = join(cwd, ".cursor/skills/raycast/SKILL.md");
@@ -1367,17 +1407,17 @@ describe("runDoctor", () => {
               version: "0.0.0-dev",
             },
           },
-          scope: "project" as const,
+          scope: "global" as const,
           version: 2,
         },
-        { cwd },
+        { cwd, home: cwd },
       );
       const result = await runDoctor(
         {
           agents: ["cursor"],
-          global: false,
+          global: true,
           migrate: "cursor",
-          project: true,
+          project: false,
           repair: false,
           yes: true,
         },
@@ -1477,6 +1517,7 @@ describe("runDoctor", () => {
     }
   });
 
+  // User scope: Cursor native has no project route (#584); home is the temp dir.
   test("commits native lock when migrate dest cleanup fails", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-doctor-uninstall-fail-"));
     const explodeFile = join(cwd, ".cursor/skills/jira/SKILL.md");
@@ -1508,18 +1549,18 @@ describe("runDoctor", () => {
               version: "0.0.0-dev",
             },
           },
-          scope: "project" as const,
+          scope: "global" as const,
           version: 2,
         },
-        { cwd },
+        { cwd, home: cwd },
       );
       await expect(
         runDoctor(
           {
             agents: ["cursor"],
-            global: false,
+            global: true,
             migrate: "cursor",
-            project: true,
+            project: false,
             repair: false,
             yes: true,
           },
@@ -1551,16 +1592,16 @@ describe("runDoctor", () => {
         ),
       ).rejects.toThrow("Migrate failed for jira");
       expect(warnings.some((message) => message.includes("rm boom"))).toBe(true);
-      const lock = await readState("project", { cwd, home: cwd });
+      const lock = await readState("global", { cwd, home: cwd });
       expect(lock.plugins.jira.agents.cursor.projector).toBe("native");
       expect(await readFile(explodeFile, "utf8")).toBe("# jira\n");
       const lines: string[] = [];
       await runDoctor(
         {
           agents: ["cursor"],
-          global: false,
+          global: true,
           migrate: null,
-          project: true,
+          project: false,
           repair: false,
           yes: true,
         },
@@ -1705,6 +1746,7 @@ describe("runDoctor", () => {
     }
   });
 
+  // User scope: Cursor native has no project route (#584); home is the temp dir.
   test("skips vendor plugins when migrating to native", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "ai-skills-doctor-vendor-skip-"));
     const explodeFile = join(cwd, ".cursor/skills/foo/SKILL.md");
@@ -1733,17 +1775,17 @@ describe("runDoctor", () => {
               version: "1.0.0",
             },
           },
-          scope: "project" as const,
+          scope: "global" as const,
           version: 2,
         },
-        { cwd },
+        { cwd, home: cwd },
       );
       const result = await runDoctor(
         {
           agents: ["cursor"],
-          global: false,
+          global: true,
           migrate: "cursor",
-          project: true,
+          project: false,
           repair: false,
           yes: true,
         },
@@ -1835,7 +1877,8 @@ describe("runDoctor", () => {
           home,
           installExtras: {
             sourceSkills: reviewSources,
-            warn: () => {},
+            // The install performs the cutover (once, under its state lock).
+            warn: (message) => warnings.push(message),
             exec: async (command, args) => {
               execCalls.push([command, ...args]);
               const error: NodeJS.ErrnoException = new Error("not found");
@@ -1856,7 +1899,7 @@ describe("runDoctor", () => {
       );
       expect(result.migrated).toEqual(["review"]);
       expect(execCalls.some((call) => call.includes("uninstall"))).toBe(false);
-      expect(warnings.some((message) => message.includes("sibling"))).toBe(true);
+      expect(warnings.some((message) => message.includes("another scope still owns"))).toBe(true);
       const lock = await readState("project", { cwd, home });
       expect(lock.plugins.review.agents["claude-code"].projector).toBe("explode");
       expect(lock.plugins.review.agents["claude-code"].root).toBe(join(cwd, ".claude/skills"));
@@ -1874,13 +1917,13 @@ test("schema 1 re-probes the same version and markers refresh independently", as
     const systemPath = join(home, "policy.yaml");
     await writeFile(
       systemPath,
-      "apiVersion: ai-skills.dev/policy/v1\nhosts: {cursor: {modes: [repo-materialize, native-plugin]}}",
+      "apiVersion: ai-skills.dev/policy/v1\nhosts: {cursor: {modes: [user-explode, native-plugin]}}",
     );
     await writeDoctorCache(
       {
         schemaVersion: 1,
         hosts: {
-          cursor: { capability: "explode", source: "prompt", version: "project:present:1" },
+          cursor: { capability: "explode", source: "prompt", version: "global:present:1" },
         },
       },
       { home },
@@ -1891,9 +1934,9 @@ test("schema 1 re-probes the same version and markers refresh independently", as
       runDoctor(
         {
           agents: ["cursor"],
-          global: false,
+          global: true,
           migrate: null,
-          project: true,
+          project: false,
           repair: false,
           yes: true,
         },
@@ -1910,7 +1953,7 @@ test("schema 1 re-probes the same version and markers refresh independently", as
     expect(cache.hosts.cursor?.capability).toMatchObject({
       capability: "native",
       source: "probe",
-      version: "project:present:1",
+      version: "global:present:1",
     });
     expect(cache.hosts.cursor?.markers).toMatchObject({
       names: ["local-plugin-import-disabled"],
@@ -1919,7 +1962,7 @@ test("schema 1 re-probes the same version and markers refresh independently", as
     });
     expect(lines[0]).toContain("capability=native-plugin");
     expect(lines[0]).toContain("markers=local-plugin-import-disabled");
-    expect(lines[0]).toContain("effective=repo-materialize");
+    expect(lines[0]).toContain("effective=user-explode");
     expect(lines[0]).toContain(`policy=${systemPath}`);
     env.AI_SKILLS_CURSOR_ALLOW_LOCAL_PLUGIN_IMPORTS = "true";
     lines.length = 0;

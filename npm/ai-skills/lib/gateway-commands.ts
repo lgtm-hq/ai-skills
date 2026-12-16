@@ -32,7 +32,7 @@ import {
 } from "./lockfile.ts";
 import { resolveScope } from "./options.ts";
 import { getPackageVersion } from "./package-version.ts";
-import { nativeRoute } from "./adapters/hosts.ts";
+import { nativeRoute, recordedMarketplace } from "./adapters/hosts.ts";
 import {
   nativeRoleEntryRoles,
   recordedFileRoles,
@@ -41,7 +41,14 @@ import {
 } from "./adapters/roles.ts";
 import { findCatalogSourceRoot, ownedPluginTreeFiles } from "./adapters/cursor/drop.ts";
 import { assertPlansInsideRoots, PlanApplyError, planOps } from "./adapters/execute.ts";
-import { cliUninstallOp } from "./adapters/shared/native-cli.ts";
+import {
+  assertDeliverableRecords,
+  cliRecordFields,
+  otherScopeHoldsCliRegistration,
+  registeredHostScope,
+} from "./adapters/shared/cli-registrations.ts";
+import { cliUninstallOp, pinnedExecRoot } from "./adapters/shared/native-cli.ts";
+import type { PinnedRoot } from "./adapters/shared/native-cli.ts";
 import {
   defaultStoreRoot,
   destSkillIsSymlink,
@@ -52,15 +59,16 @@ import {
   resolveTrackedPath,
   unlinkDestSkillSymlink,
 } from "./adapters/shared/skill-explode.ts";
+import { mergeSharedIndexes } from "./adapters/envelope.ts";
 import { nodeReadOnlyFs } from "./adapters/fs.ts";
-import type { AdapterPlan, RepoContext } from "./adapters/types.ts";
+import type { AdapterPlan, CliRegistration, RepoContext } from "./adapters/types.ts";
 import {
   adapterFingerprints,
   composeInstallPlans,
   irreversibleEffects,
   receiptDelivery,
 } from "./install-plan.ts";
-import { readInstallState } from "./journal/receipts.ts";
+import { readInstallState, readMarketplaceAdds } from "./journal/receipts.ts";
 import type { Receipt } from "./journal/receipts.ts";
 import { withStateSession } from "./journal/recover.ts";
 import type { DynamicOps, JournalHooks } from "./journal/recover.ts";
@@ -130,10 +138,8 @@ export async function updateSkills(
     keepGenerations?: number | null;
   },
   dependencies: {
-    exec?: (
-      command: string,
-      args: string[],
-    ) => Promise<{ status: number; stderr: string; stdout: string }>;
+    /** Host CLI runner; `options.cwd` is a project registration's recorded root. */
+    exec?: import("./adapters/shared/native-cli.ts").ExecFn;
     hash?: typeof import("./lockfile.ts").hashFile;
     isInstalled?: Parameters<typeof pruneMissingLockEntries>[1];
     policyInputs?: PolicyInputs;
@@ -161,6 +167,17 @@ export async function updateSkills(
   });
   requireUnsignedCatalogAllowed(policy);
   requireTransport(policy, "file");
+  // Read-only pass (#584): a selected native record that cannot be delivered
+  // again at this scope is refused before the state lock, recovery or any
+  // write, whether or not it is stale. It is checked again under the lock.
+  const deliverable = (plugins: Record<string, import("./lockfile.ts").PluginLockEntry>) =>
+    assertDeliverableRecords(
+      plugins,
+      Object.keys(options.skills.length > 0 ? pickPlugins(plugins, options.skills) : plugins),
+      null,
+      scopeFromState(scope),
+    );
+  await deliverable((await readInstallState(scope, environment)).plugins);
   return withStateSession(
     {
       env: environment,
@@ -185,6 +202,9 @@ export async function updateSkills(
             ? dependencies.isInstalled(pluginId, entry, lockScope)
             : isPluginInstalled(pluginId, entry, lockScope)),
       );
+      await deliverable(session.view.plugins);
+      // The project root this session validated, pinned for host commands.
+      const updateRoot = scope === "project" ? await pinnedExecRoot(session.root) : undefined;
       const selected = await selectPlugins(prunedLock.plugins, options.skills, "update");
       const { vendors } = await loadVendors();
       const updated = [];
@@ -252,6 +272,7 @@ export async function updateSkills(
         string,
         Record<string, { root: string; files: Record<string, string> }>
       > = {};
+      const registrations: Record<string, Record<string, CliRegistration>> = {};
       const plans: AdapterPlan[] = [];
       const repo =
         prunedLock.scope === "project"
@@ -272,6 +293,8 @@ export async function updateSkills(
             publisher: entry.vendor,
             receipt: session.receipt,
             repo,
+            ...(updateRoot ? { projectRoot: updateRoot } : {}),
+            marketplaceAdds: await readMarketplaceAdds(scope, environment, warn),
           },
           undefined,
           { finalize: false },
@@ -282,8 +305,16 @@ export async function updateSkills(
             plan.owns && plan.role === "skill" ? [[plan.host, plan.owns]] : [],
           ),
         );
+        // The refreshed registration (with its new content pin), by host.
+        registrations[pluginId] = Object.fromEntries(
+          pluginPlans.flatMap((plan) =>
+            plan.registration && plan.role === "skill" ? [[plan.host, plan.registration]] : [],
+          ),
+        );
       }
       // One exclude edit (and one per shared file) for every updated plugin.
+      // Plugins sharing a native envelope get one merged marketplace index.
+      mergeSharedIndexes(plans);
       await finalizeRepoPlans(plans, nodeReadOnlyFs);
       await assertPlansInsideRoots(plans);
       for (const note of plans.flatMap((plan) => plan.notes)) {
@@ -305,6 +336,7 @@ export async function updateSkills(
           hash,
           owned[pluginId] ?? {},
           await roleState(pluginId, entry),
+          registrations[pluginId] ?? {},
         );
         if (Object.keys(hashed.agents).length === 0) {
           continue;
@@ -500,10 +532,8 @@ export async function removeSkills(
     keepGenerations?: number | null;
   },
   dependencies: {
-    exec?: (
-      command: string,
-      args: string[],
-    ) => Promise<{ status: number; stderr: string; stdout: string }>;
+    /** Host CLI runner; `options.cwd` is a project registration's recorded root. */
+    exec?: import("./adapters/shared/native-cli.ts").ExecFn;
     hash?: typeof hashFile;
     journal?: JournalHooks;
     lockEnvironment?: Parameters<typeof reconcileLock>[1];
@@ -533,6 +563,8 @@ export async function removeSkills(
     },
     async (session) => {
       const lock = session.view;
+      // The project root this session validated, pinned for host commands.
+      const projectRoot = scope === "project" ? await pinnedExecRoot(session.root) : undefined;
       const selected = Object.keys(await selectPlugins(lock.plugins, options.skills, "remove"));
       if (selected.length === 0) {
         return [];
@@ -612,6 +644,7 @@ export async function removeSkills(
               await removePlugin(pluginId, lock.plugins[pluginId]!, ops, {
                 environment,
                 hash,
+                ...(projectRoot ? { projectRoot } : {}),
                 scope,
                 warn,
               });
@@ -989,6 +1022,8 @@ async function removePlugin(
   context: {
     environment: Parameters<typeof reconcileLock>[1];
     hash: typeof hashFile;
+    /** The project root the session validated (project scope). */
+    projectRoot?: PinnedRoot;
     scope: "global" | "project";
     warn: (message: string) => void;
   },
@@ -1032,22 +1067,39 @@ async function removePlugin(
     }
   }
   for (const agent of lanes.cliNative) {
+    // The record's own registration (legacy records: user, `ai-skills`) is
+    // the one removed; another scope still using it keeps it. A project
+    // registration runs in this project's real root.
+    const install = entry.agents[agent]!;
+    const hostScope = registeredHostScope(agent, install);
+    const marketplace = recordedMarketplace(install);
     if (
-      await siblingLockHasCliNative(
-        pluginId,
+      await otherScopeHoldsCliRegistration({
         agent,
-        context.scope,
-        readInstallState,
-        context.environment,
-      )
+        hostScope,
+        lockEnvironment: context.environment,
+        marketplace,
+        pluginId,
+        scope: context.scope,
+        warn: context.warn,
+      })
     ) {
       continue;
     }
-    await ops.exec(cliUninstallOp(agent, pluginId), {
-      adapter: "gateway",
-      host: agent,
-      owner: pluginId,
-    });
+    if (hostScope === "project" && !context.projectRoot) {
+      throw new Error(
+        `Refusing to uninstall ${pluginId} from ${agent}: its project root was not validated`,
+      );
+    }
+    const root = hostScope === "project" ? context.projectRoot : undefined;
+    await ops.exec(
+      cliUninstallOp(agent, pluginId, {
+        ...(root ? { cwd: root.cwd, cwdIdentity: root.identity } : {}),
+        hostScope,
+        marketplace,
+      }),
+      { adapter: "gateway", host: agent, owner: pluginId },
+    );
   }
 }
 
@@ -1159,6 +1211,18 @@ async function selectPlugins(
     throw new Error(unknownBundleMessage(missing, await loadBundles(), command));
   }
   return Object.fromEntries(names.map((name) => [name, plugins[name]!]));
+}
+
+/**
+ * The named plugins that are recorded (unknown names are reported later).
+ */
+function pickPlugins(
+  plugins: Record<string, import("./lockfile.ts").PluginLockEntry>,
+  names: string[],
+): Record<string, import("./lockfile.ts").PluginLockEntry> {
+  return Object.fromEntries(
+    names.filter((name) => Object.hasOwn(plugins, name)).map((name) => [name, plugins[name]!]),
+  );
 }
 
 /** Registry fields the update path reads for a vendor. */
@@ -1466,6 +1530,7 @@ async function rematerializePluginFiles(
   hash: typeof hashFile,
   owned: Record<string, { root: string; files: Record<string, string> }>,
   roleHosts: ReadonlySet<string> = new Set(),
+  registrations: Record<string, CliRegistration> = {},
 ): Promise<import("./lockfile.ts").PluginLockEntry> {
   const current = new Set(skillNames);
   const agents: Record<string, import("./lockfile.ts").AgentInstall> = {};
@@ -1507,6 +1572,8 @@ async function rematerializePluginFiles(
       agents[agent] = {
         ...install,
         files: Object.fromEntries(skillNames.map((name) => [`${name}/SKILL.md`, ""])),
+        // The refreshed plan's registration replaces the old pin whole.
+        ...cliRecordFields(registrations[agent]),
       };
       continue;
     }
@@ -1817,32 +1884,6 @@ function partitionLockedLanes(entry: import("./lockfile.ts").PluginLockEntry): {
     }
   }
   return { cliNative, treeNative, explode };
-}
-
-/**
- * Whether the other gateway scope still records this plugin as CLI-native.
- *
- * Host CLIs are user-scoped; uninstalling while a sibling lock still owns the
- * plugin would strand that scope. Injected `readLock` helpers that ignore the
- * scope argument (and return the current lock) are treated as having no sibling.
- */
-async function siblingLockHasCliNative(
-  pluginId: string,
-  agent: string,
-  scope: "global" | "project",
-  readLock: typeof readInstallState,
-  lockEnvironment?: Parameters<typeof readInstallState>[1],
-): Promise<boolean> {
-  const siblingScope = scope === "global" ? "project" : "global";
-  const sibling = await readLock(siblingScope, lockEnvironment);
-  if (sibling.scope !== siblingScope) {
-    return false;
-  }
-  const entry = sibling.plugins[pluginId];
-  if (!entry) {
-    return false;
-  }
-  return partitionLockedLanes(entry).cliNative.includes(agent);
 }
 
 /**
