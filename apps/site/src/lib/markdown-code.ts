@@ -85,6 +85,9 @@ function maskInline(paragraph: string, store: (code: string) => string): string 
   return out;
 }
 
+const BLOCKQUOTE_PREFIX = /^(?: {0,3}> ?)+/;
+const LIST_ITEM_START = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
+
 /** Mask fenced code blocks and inline code spans in a Markdown document. */
 export function maskMarkdownCode(markdown: string): MaskedMarkdown {
   const pieces: string[] = [];
@@ -95,27 +98,42 @@ export function maskMarkdownCode(markdown: string): MaskedMarkdown {
   const lines = markdown.split("\n");
   const out: string[] = [];
   let paragraph: string[] = [];
+  let inList = false;
   const flush = (): void => {
     if (paragraph.length > 0) out.push(maskInline(paragraph.join("\n"), store));
     paragraph = [];
   };
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
-    const fence = openingFence(line);
+    const quoteMatch = BLOCKQUOTE_PREFIX.exec(line);
+    const quotePrefix = quoteMatch?.[0] ?? "";
+    const innerLine = quotePrefix ? line.slice(quotePrefix.length) : line;
+    const fence = openingFence(innerLine);
     if (fence) {
       flush();
       const block = [line];
       let end = index + 1;
       for (; end < lines.length; end += 1) {
         const candidate = lines[end] ?? "";
-        block.push(candidate);
-        if (closesFence(candidate, fence)) break;
+        if (quotePrefix) {
+          const candQuote = BLOCKQUOTE_PREFIX.exec(candidate)?.[0] ?? "";
+          if (!candQuote) {
+            end -= 1;
+            break;
+          }
+          block.push(candidate);
+          if (closesFence(candidate.slice(candQuote.length), fence)) break;
+        } else {
+          block.push(candidate);
+          if (closesFence(candidate, fence)) break;
+        }
       }
       out.push(store(block.join("\n")));
       index = end;
+      if (!quotePrefix) inList = false;
       continue;
     }
-    if (paragraph.length === 0 && /^(?: {4}|\t)/.test(line) && line.trim() !== "") {
+    if (paragraph.length === 0 && !inList && /^(?: {4}|\t)/.test(line) && line.trim() !== "") {
       const block = [line];
       let end = index;
       while (end + 1 < lines.length) {
@@ -139,6 +157,11 @@ export function maskMarkdownCode(markdown: string): MaskedMarkdown {
       flush();
       out.push(line);
       continue;
+    }
+    if (LIST_ITEM_START.test(line)) {
+      inList = true;
+    } else if (!/^(?: {4}|\t)/.test(line)) {
+      inList = false;
     }
     paragraph.push(line);
   }

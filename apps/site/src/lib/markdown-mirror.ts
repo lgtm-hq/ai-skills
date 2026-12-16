@@ -21,7 +21,7 @@ export function siteRepoRoot(cwd: string = process.cwd()): string {
 }
 
 const REFERENCE = /^( {0,3}\[[^\]\n]+\]:[ \t]*)(<[^>\n]*>|\S+)/gm;
-const HTML_ATTRIBUTE = /\b(href|src)=(["'])([^"']+)\2/g;
+const HTML_ATTRIBUTE = /\b(href|src)(\s*=\s*)(?:"([^"]+)"|'([^']+)')/g;
 
 /**
  * Rewrite the relative links of a repository Markdown file for its mirror.
@@ -53,8 +53,17 @@ export function rewriteMirrorLinks(
   );
   const rewritten = rewriteDestinations(withReferences, rewriteMarkdown).replace(
     HTML_ATTRIBUTE,
-    (_, name: string, quote: string, value: string) =>
-      `${name}=${quote}${rewriteHtml(value)}${quote}`,
+    (
+      _,
+      name: string,
+      eq: string,
+      doubleQuoted: string | undefined,
+      singleQuoted: string | undefined,
+    ) => {
+      const quote = doubleQuoted !== undefined ? '"' : "'";
+      const value = doubleQuoted ?? singleQuoted ?? "";
+      return `${name}${eq}${quote}${rewriteHtml(value)}${quote}`;
+    },
   );
   return unmask(rewritten);
 }

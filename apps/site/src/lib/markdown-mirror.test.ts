@@ -295,4 +295,33 @@ describe("fences and link destinations", () => {
     expect(markdownTitle("# Topic#", "fallback")).toBe("Topic#");
     expect(markdownTitle("# Topic ###", "fallback")).toBe("Topic");
   });
+
+  it("keeps nested list links live, allows opposite quotes and whitespace in HTML attrs, and masks quoted fences", () => {
+    const nestedList =
+      "- Parent\n\n    - [Nested gloss](glossary.md)\n\nParagraph\n\n    [code4](glossary.md)\n\n\t[codetab](glossary.md)";
+    expect(rewriteMirrorLinks(nestedList, source, options)).toBe(
+      "- Parent\n\n    - [Nested gloss](/ai-skills/docs/glossary.md)\n\nParagraph\n\n    [code4](glossary.md)\n\n\t[codetab](glossary.md)",
+    );
+    expect(artifactHrefs(nestedList)).toEqual(["glossary.md"]);
+
+    const apostrophe = '<a href="glossary.md?q=O\'Brien">Glossary</a>';
+    expect(rewriteMirrorLinks(apostrophe, source, options)).toBe(
+      '<a href="/ai-skills/docs/glossary.md?q=O\'Brien">Glossary</a>',
+    );
+    expect(artifactHrefs('<a href="/ai-skills/docs/glossary.md?q=O\'Brien">G</a>')).toEqual([
+      "/ai-skills/docs/glossary.md?q=O'Brien",
+    ]);
+
+    const spaced = '<a href = "glossary.md">Glossary</a>';
+    expect(rewriteMirrorLinks(spaced, source, options)).toBe(
+      '<a href = "/ai-skills/docs/glossary.md">Glossary</a>',
+    );
+    expect(artifactHrefs(spaced)).toEqual(["glossary.md"]);
+
+    const quotedFence = "> ~~~md\n> [example](missing.md)\n> ~~~\n\n[real](glossary.md)";
+    expect(rewriteMirrorLinks(quotedFence, source, options)).toBe(
+      "> ~~~md\n> [example](missing.md)\n> ~~~\n\n[real](/ai-skills/docs/glossary.md)",
+    );
+    expect(artifactHrefs(quotedFence)).toEqual(["glossary.md"]);
+  });
 });
