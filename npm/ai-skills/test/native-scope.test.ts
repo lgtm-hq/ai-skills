@@ -1641,3 +1641,47 @@ describe("round 6", () => {
     );
   });
 });
+
+describe("round 8", () => {
+  test.each([
+    ["a symlinked marketplaces.json", "file"],
+    ["a symlinked scope directory", "dir"],
+  ] as const)(
+    "%s is no proof: a fresh collision is refused and no plugin installs",
+    async (_, kind) => {
+      const env = { cwd: projectA, home };
+      const sources = await skillSources(bundleCatalog.groups.review.skills, join(root, "src"));
+      const native = join(home, ".ai-skills/native/copilot");
+      const forged = [
+        ["copilot", "plugin", "marketplace", "add", await canonicalPath(nodeReadOnlyFs, native)],
+      ];
+      const state = join(home, ".ai-skills/state");
+      const outside = join(root, "outside");
+      await mkdir(outside, { recursive: true });
+      await Bun.write(join(outside, "marketplaces.json"), JSON.stringify(forged));
+      if (kind === "file") {
+        await mkdir(join(state, "user"), { recursive: true });
+        await symlink(join(outside, "marketplaces.json"), join(state, "user/marketplaces.json"));
+      } else {
+        await mkdir(state, { recursive: true });
+        await symlink(outside, join(state, "user"));
+      }
+      answer = (argv) =>
+        argv[3] === "add" ? { status: 1, stderr: "Marketplace already exists", stdout: "" } : ok();
+      const warnings: string[] = [];
+      await expect(
+        install({ ...claude, ...USER, agents: ["copilot"] }, forbidSkillsCli, undefined, env, {
+          exec,
+          sourceSkills: sources,
+          warn: (message) => warnings.push(message),
+        }),
+      ).rejects.toThrow();
+      expect(calls.some((call) => call.argv[2] === "install")).toBe(false);
+      if (kind === "file") {
+        expect(
+          warnings.some((message) => message.includes("ignoring the marketplace add record")),
+        ).toBe(true);
+      }
+    },
+  );
+});

@@ -294,7 +294,7 @@ export async function updateSkills(
             receipt: session.receipt,
             repo,
             ...(updateRoot ? { projectRoot: updateRoot } : {}),
-            marketplaceAdds: await readMarketplaceAdds(scope, environment),
+            marketplaceAdds: await readMarketplaceAdds(scope, environment, warn),
           },
           undefined,
           { finalize: false },

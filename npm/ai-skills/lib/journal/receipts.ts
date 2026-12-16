@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, readdir, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -293,23 +294,65 @@ export const MARKETPLACE_ADDS = "marketplaces.json";
 export async function readMarketplaceAdds(
   scope: Scope,
   environment: StateEnvironment = {},
+  warn: (message: string) => void = () => {},
 ): Promise<string[][]> {
-  let path;
+  let dir;
   try {
-    path = join((await scopeStateDir(scope, environment)).dir, MARKETPLACE_ADDS);
+    dir = (await scopeStateDir(scope, environment)).dir;
   } catch (error) {
     if (isCode(error, "ENOENT", "ENOTDIR")) {
       return [];
     }
     throw error;
   }
-  return readMarketplaceAddsFile(path);
+  return readMarketplaceAddsFile(join(dir, MARKETPLACE_ADDS), warn);
 }
 
-/** Marketplace adds recorded at `path` (see `readMarketplaceAdds`). */
-export async function readMarketplaceAddsFile(path: string): Promise<string[][]> {
+/**
+ * Marketplace adds recorded at `path` (see `readMarketplaceAdds`).
+ *
+ * The record only ever widens what the gateway accepts as its own, so it is
+ * read fail-closed: the scope directory and its state ancestors must be real
+ * directories, and the file is opened without following a symlink and must
+ * be a regular file. Anything unsafe or unreadable is no proof at all (a
+ * collision is then refused), with a warning.
+ */
+export async function readMarketplaceAddsFile(
+  path: string,
+  warn: (message: string) => void = () => {},
+): Promise<string[][]> {
+  let text: string;
   try {
-    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+    if (!(await confinedProofDirectory(dirname(path)))) {
+      return [];
+    }
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(
+      (error: unknown) => {
+        if (isCode(error, "ENOENT")) {
+          return null;
+        }
+        throw error;
+      },
+    );
+    if (!handle) {
+      return [];
+    }
+    try {
+      if (!(await handle.stat()).isFile()) {
+        throw new Error("it is not a regular file");
+      }
+      text = await handle.readFile("utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    warn(
+      `ignoring the marketplace add record ${path}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return [];
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
     return Array.isArray(parsed)
       ? parsed.filter(
           (argv): argv is string[] =>
@@ -317,8 +360,38 @@ export async function readMarketplaceAddsFile(path: string): Promise<string[][]>
         )
       : [];
   } catch {
+    warn(`ignoring the marketplace add record ${path}: it is not valid JSON`);
     return [];
   }
+}
+
+/**
+ * Whether a scope state directory (`<state>/user` or
+ * `<state>/projects/<key>`) exists with every level down from the state root
+ * a real directory. Absent: false. A symlinked or non-directory level throws.
+ *
+ * @throws {Error} Naming the level that is not a real directory.
+ */
+export async function confinedProofDirectory(dir: string): Promise<boolean> {
+  const levels =
+    basename(dirname(dir)) === "projects"
+      ? [dirname(dirname(dir)), dirname(dir), dir]
+      : [dirname(dir), dir];
+  for (const level of levels) {
+    const info = await lstat(level).catch((error: unknown) => {
+      if (isCode(error, "ENOENT")) {
+        return null;
+      }
+      throw error;
+    });
+    if (!info) {
+      return false;
+    }
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw new Error(`${level} is not a real directory`);
+    }
+  }
+  return true;
 }
 
 /**

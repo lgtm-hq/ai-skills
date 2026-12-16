@@ -1231,7 +1231,7 @@ export async function install(
       storeRoot: extras.storeRoot ?? defaultStoreRoot(scope, environment),
       version: bakedPlugin?.version ?? vendor?.sha ?? getPackageVersion(),
       ...(pinnedRoot ? { projectRoot: pinnedRoot } : {}),
-      marketplaceAdds: await readMarketplaceAdds(scope, environment),
+      marketplaceAdds: await readMarketplaceAdds(scope, environment, warn),
     };
     const plans = await composeInstallPlans(composition);
     if (extras.dryRun || !session) {

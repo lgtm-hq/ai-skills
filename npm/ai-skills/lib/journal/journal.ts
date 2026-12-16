@@ -45,7 +45,13 @@ import {
   syncCreatedDirs,
   writeDurable,
 } from "./durable.ts";
-import { isRecord, MARKETPLACE_ADDS, parseReceipt, readMarketplaceAddsFile } from "./receipts.ts";
+import {
+  confinedProofDirectory,
+  isRecord,
+  MARKETPLACE_ADDS,
+  parseReceipt,
+  readMarketplaceAddsFile,
+} from "./receipts.ts";
 import type { Receipt } from "./receipts.ts";
 
 /** Journal schema version this gateway reads and writes. */
@@ -690,8 +696,21 @@ export class JournalTxn {
     );
   }
 
-  /** Add `argv` to the scope's durable list of marketplace adds. */
+  /**
+   * Add `argv` to the scope's durable list of marketplace adds. The record
+   * is written only inside a real scope state directory (never through a
+   * symlinked level); the replace renames over the file itself, so a link
+   * planted there is replaced, never written through.
+   */
   private async recordMarketplaceAdd(argv: string[]): Promise<void> {
+    if (!(await confinedProofDirectory(this.intent.scopeDir))) {
+      // A first transaction runs before its scope directory exists: create
+      // it (real directories only), then check the levels again.
+      await mkdirDurable(this.intent.scopeDir);
+      if (!(await confinedProofDirectory(this.intent.scopeDir))) {
+        throw new Error(`Refusing to record a marketplace add in `);
+      }
+    }
     const path = join(this.intent.scopeDir, MARKETPLACE_ADDS);
     const known = await readMarketplaceAddsFile(path);
     if (known.some((item) => JSON.stringify(item) === JSON.stringify(argv))) {
