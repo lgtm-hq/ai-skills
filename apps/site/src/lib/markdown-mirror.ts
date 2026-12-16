@@ -4,6 +4,7 @@ import {
   formatMarkdownDestination,
   maskMarkdownCode,
   rewriteDestinations,
+  rewriteHtmlLinkAttributes,
   unescapeMarkdownDestination,
 } from "./markdown-code";
 import { resolveMirrorHref, type RepoLinkOptions } from "./rehype-repo-links";
@@ -21,7 +22,6 @@ export function siteRepoRoot(cwd: string = process.cwd()): string {
 }
 
 const REFERENCE = /^( {0,3}\[[^\]\n]+\]:[ \t]*)(<[^>\n]*>|\S+)/gm;
-const HTML_ATTRIBUTE = /\b(href|src)(\s*=\s*)(?:"([^"]+)"|'([^']+)')/g;
 
 /**
  * Rewrite the relative links of a repository Markdown file for its mirror.
@@ -51,19 +51,9 @@ export function rewriteMirrorLinks(
     REFERENCE,
     (_, label: string, target: string) => `${label}${rewriteMarkdown(target)}`,
   );
-  const rewritten = rewriteDestinations(withReferences, rewriteMarkdown).replace(
-    HTML_ATTRIBUTE,
-    (
-      _,
-      name: string,
-      eq: string,
-      doubleQuoted: string | undefined,
-      singleQuoted: string | undefined,
-    ) => {
-      const quote = doubleQuoted !== undefined ? '"' : "'";
-      const value = doubleQuoted ?? singleQuoted ?? "";
-      return `${name}${eq}${quote}${rewriteHtml(value)}${quote}`;
-    },
+  const rewritten = rewriteHtmlLinkAttributes(
+    rewriteDestinations(withReferences, rewriteMarkdown),
+    rewriteHtml,
   );
   return unmask(rewritten);
 }

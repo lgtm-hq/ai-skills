@@ -30,6 +30,7 @@ import { projectVersion } from "../src/lib/catalog";
 import { z } from "astro/zod";
 import { catalogJsonSchema, catalogSchema } from "../src/lib/catalog-json";
 import {
+  htmlLinkAttributes,
   inlineDestinations,
   maskMarkdownCode,
   unescapeMarkdownDestination,
@@ -139,8 +140,14 @@ export function mirrorPage(mirror: string): string {
 /** Decode the HTML character references Astro and rehype emit in text and attributes. */
 export function decodeEntities(text: string): string {
   return text
-    .replace(/&#x([\da-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, decimal: string) => String.fromCodePoint(Number(decimal)))
+    .replace(/&#x([\da-f]+);/gi, (match, hex: string) => {
+      const code = parseInt(hex, 16);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    })
+    .replace(/&#(\d+);/g, (match, decimal: string) => {
+      const code = Number(decimal);
+      return code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    })
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
@@ -359,8 +366,8 @@ export function internalLinkProblems(
   const idMap = new Map(pages.map((page) => [page.path, fragmentIds(page.html)]));
   const problems = new Set<string>();
   for (const page of pages) {
-    const hrefs = [...page.html.matchAll(/\s(?:href|src)="([^"]+)"/g)]
-      .map((match) => match[1] ?? "")
+    const hrefs = htmlLinkAttributes(page.html)
+      .map((attr) => decodeEntities(attr.value))
       .filter((href) => !href.startsWith("#") || href.length > 1);
     for (const problem of referenceProblems(
       page.path,
@@ -411,17 +418,15 @@ export function artifactHrefs(text: string): string[] {
       parsedRanges.push({ start: match.index, end: match.index + match[0].length });
     }
   }
-  const htmlMatches = [...prose.matchAll(/\b(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)')/g)];
-  for (const match of htmlMatches) {
-    if (match.index !== undefined) {
-      parsedRanges.push({ start: match.index, end: match.index + match[0].length });
-    }
+  const htmlAttrs = htmlLinkAttributes(prose);
+  for (const attr of htmlAttrs) {
+    parsedRanges.push({ start: attr.attrStart, end: attr.attrEnd });
   }
   const bareScanText = blankRanges(prose, parsedRanges);
   const hrefs = [
     ...inline.map(({ raw }) => unescapeMarkdownDestination(raw)),
     ...referenceMatches.map((match) => unescapeMarkdownDestination(match[1] ?? "")),
-    ...htmlMatches.map((match) => match[1] ?? match[2] ?? ""),
+    ...htmlAttrs.map((attr) => decodeEntities(attr.value)),
     ...[...bareScanText.matchAll(/https:\/\/lgtm-hq\.github\.io\/ai-skills\/[^\s)>"'`]*/g)].map(
       (match) => match[0].replace(/[.,;:]+$/, ""),
     ),

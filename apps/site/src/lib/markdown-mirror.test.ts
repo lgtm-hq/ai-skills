@@ -324,4 +324,46 @@ describe("fences and link destinations", () => {
     );
     expect(artifactHrefs(quotedFence)).toEqual(["glossary.md"]);
   });
+
+  it("masks indented code and fences inside lists, excludes thematic breaks, and ignores prose/prefixed attributes", () => {
+    const listAndThematic = [
+      "- Parent",
+      "",
+      "      [example](glossary.md)",
+      "",
+      "- - -",
+      "",
+      "    [top-level](glossary.md)",
+    ].join("\n");
+    expect(rewriteMirrorLinks(listAndThematic, source, options)).toBe(listAndThematic);
+    expect(artifactHrefs(listAndThematic)).toEqual([]);
+
+    const listFence = [
+      "- Parent",
+      "",
+      "    ~~~md",
+      "    [example](glossary.md)",
+      "",
+      "    [second](glossary.md)",
+      "    ~~~",
+    ].join("\n");
+    expect(rewriteMirrorLinks(listFence, source, options)).toBe(listFence);
+    expect(artifactHrefs(listFence)).toEqual([]);
+
+    const proseAndPrefixed = [
+      'Set href = "glossary.md" for this example.',
+      "Or href=\"glossary.md\" and src='artifacts.md'.",
+      '<img data-src="glossary.md" data-href="artifacts.md" alt="x">',
+      '<a title=\'href="glossary.md"\' download href="artifacts.md">A</a>',
+    ].join("\n");
+    expect(rewriteMirrorLinks(proseAndPrefixed, source, options)).toBe(
+      [
+        'Set href = "glossary.md" for this example.',
+        "Or href=\"glossary.md\" and src='artifacts.md'.",
+        '<img data-src="glossary.md" data-href="artifacts.md" alt="x">',
+        '<a title=\'href="glossary.md"\' download href="/ai-skills/docs/artifacts.md">A</a>',
+      ].join("\n"),
+    );
+    expect(artifactHrefs(proseAndPrefixed)).toEqual(["artifacts.md"]);
+  });
 });

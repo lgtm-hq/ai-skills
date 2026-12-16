@@ -276,7 +276,7 @@ describe("Markdown fragments", () => {
     ]);
   });
 
-  it("decodes HTML entities in ids before comparing", () => {
+  it("decodes HTML entities in ids and href attributes before comparing", () => {
     expect(decodeEntities("a&amp;b &#x27;c&#39; &lt;d&gt;")).toBe("a&b 'c' <d>");
     expect(check("[ok](/ai-skills/docs/artifacts.md#a&b)")).toEqual([]);
     expect(
@@ -284,7 +284,7 @@ describe("Markdown fragments", () => {
         [
           {
             path: "docs/artifacts/index.html",
-            html: '<h2 id="a&amp;b"></h2><a href="#a&amp;b">x</a>',
+            html: '<h2 id="a&amp;b"></h2><a href="#a&amp;b">x</a><a href="/ai-skills/docs/artifacts/?q=O&#x27;Brien">y</a>',
           },
         ],
         ["docs/artifacts/index.html"],

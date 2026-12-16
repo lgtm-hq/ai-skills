@@ -85,10 +85,88 @@ function maskInline(paragraph: string, store: (code: string) => string): string 
   return out;
 }
 
-const BLOCKQUOTE_PREFIX = /^(?: {0,3}> ?)+/;
-const LIST_ITEM_START = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
+const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$/;
+const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const LIST_MARKER = /^( {0,3})([-*+]|(\d{1,9})[.)])([ \t]*)(.*)$/;
 
-/** Mask fenced code blocks and inline code spans in a Markdown document. */
+/** Strip up to `maxDepth` leading CommonMark blockquote markers (`>` with optional single space). */
+function stripBlockquotes(
+  line: string,
+  maxDepth = Number.POSITIVE_INFINITY,
+): { depth: number; rest: string } {
+  let depth = 0;
+  let rest = line;
+  while (depth < maxDepth) {
+    const match = /^ {0,3}> ?/.exec(rest);
+    if (!match) break;
+    depth += 1;
+    rest = rest.slice(match[0].length);
+  }
+  return { depth, rest };
+}
+
+/** Measure leading indentation in CommonMark columns (tab stops every 4). */
+function leadingColumns(line: string, startCol = 0): number {
+  let col = startCol;
+  for (const char of line) {
+    if (char === " ") col += 1;
+    else if (char === "\t") col += 4 - (col % 4);
+    else break;
+  }
+  return col - startCol;
+}
+
+/** Strip up to `target` columns of leading whitespace, expanding any split tab into spaces. */
+function stripColumns(line: string, target: number): string {
+  let col = 0;
+  let index = 0;
+  while (index < line.length && col < target) {
+    const char = line[index];
+    if (char === " ") {
+      col += 1;
+      index += 1;
+    } else if (char === "\t") {
+      const next = col + (4 - (col % 4));
+      index += 1;
+      if (next > target) return " ".repeat(next - target) + line.slice(index);
+      col = next;
+    } else {
+      break;
+    }
+  }
+  return line.slice(index);
+}
+
+/** Parse a CommonMark list marker at the start of `rest` (already stripped to `baseCol`). */
+function parseListMarker(
+  rest: string,
+  baseCol: number,
+  inParagraph: boolean,
+): { contentCol: number; isIndentedCode: boolean; rest: string } | undefined {
+  if (THEMATIC_BREAK.test(rest)) return undefined;
+  const match = LIST_MARKER.exec(rest);
+  if (!match) return undefined;
+  const spacesBefore = match[1] ?? "";
+  const marker = match[2] ?? "";
+  const digits = match[3];
+  const afterWs = match[4] ?? "";
+  const content = match[5] ?? "";
+  if (afterWs.length === 0 && content.length > 0) return undefined;
+  if (inParagraph && (content.trim() === "" || (digits !== undefined && digits !== "1"))) {
+    return undefined;
+  }
+  const markerEndCol = baseCol + spacesBefore.length + marker.length;
+  const wsCols = leadingColumns(afterWs, markerEndCol);
+  if (content.trim() === "" || wsCols === 0) {
+    return { contentCol: markerEndCol + 1, isIndentedCode: false, rest: "" };
+  }
+  if (wsCols > 4) {
+    return { contentCol: markerEndCol + 1, isIndentedCode: true, rest: content };
+  }
+  return { contentCol: markerEndCol + wsCols, isIndentedCode: false, rest: content };
+}
+
+/** Mask fenced code blocks, indented code blocks, and inline code spans in a Markdown document. */
 export function maskMarkdownCode(markdown: string): MaskedMarkdown {
   const pieces: string[] = [];
   const store = (code: string): string => {
@@ -98,70 +176,175 @@ export function maskMarkdownCode(markdown: string): MaskedMarkdown {
   const lines = markdown.split("\n");
   const out: string[] = [];
   let paragraph: string[] = [];
-  let inList = false;
+  let listCols: number[] = [];
+  let quoteDepth = 0;
   const flush = (): void => {
     if (paragraph.length > 0) out.push(maskInline(paragraph.join("\n"), store));
     paragraph = [];
   };
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
-    const quoteMatch = BLOCKQUOTE_PREFIX.exec(line);
-    const quotePrefix = quoteMatch?.[0] ?? "";
-    const innerLine = quotePrefix ? line.slice(quotePrefix.length) : line;
-    const fence = openingFence(innerLine);
+    const { depth, rest: afterQuote } = stripBlockquotes(line);
+    if (depth !== quoteDepth) {
+      flush();
+      listCols = [];
+      quoteDepth = depth;
+    }
+    if (afterQuote.trim() === "") {
+      flush();
+      out.push(line);
+      continue;
+    }
+    const indent = leadingColumns(afterQuote);
+    const poppedCols = [...listCols];
+    while (poppedCols.length > 0 && indent < (poppedCols[poppedCols.length - 1] ?? 0)) {
+      poppedCols.pop();
+    }
+    const poppedBase = poppedCols[poppedCols.length - 1] ?? 0;
+    const poppedInner = stripColumns(afterQuote, poppedBase);
+    const poppedThematic = THEMATIC_BREAK.test(poppedInner);
+    const poppedHeading = ATX_HEADING.test(poppedInner);
+    const poppedFence = openingFence(poppedInner);
+    const poppedList = parseListMarker(poppedInner, poppedBase, paragraph.length > 0);
+    if (
+      paragraph.length === 0 ||
+      poppedThematic ||
+      poppedHeading ||
+      poppedFence !== undefined ||
+      poppedList !== undefined
+    ) {
+      listCols = poppedCols;
+    }
+    const containerCol = listCols[listCols.length - 1] ?? 0;
+    const inner = stripColumns(afterQuote, containerCol);
+
+    if (poppedThematic && listCols === poppedCols) {
+      flush();
+      out.push(line);
+      continue;
+    }
+    if (poppedHeading && listCols === poppedCols) {
+      flush();
+      out.push(maskInline(line, store));
+      continue;
+    }
+    if (poppedList && listCols === poppedCols) {
+      flush();
+      listCols = [...listCols, poppedList.contentCol];
+      if (poppedList.isIndentedCode) {
+        out.push(store(line));
+        continue;
+      }
+      let nextCol = poppedList.contentCol;
+      let restAfterMarker = poppedList.rest;
+      let maskedMarkerLine = false;
+      for (;;) {
+        const nested = parseListMarker(restAfterMarker, nextCol, false);
+        if (!nested) break;
+        listCols.push(nested.contentCol);
+        nextCol = nested.contentCol;
+        if (nested.isIndentedCode) {
+          out.push(store(line));
+          maskedMarkerLine = true;
+          break;
+        }
+        restAfterMarker = nested.rest;
+      }
+      if (maskedMarkerLine) {
+        continue;
+      }
+      if (THEMATIC_BREAK.test(restAfterMarker)) {
+        out.push(line);
+        continue;
+      }
+      if (ATX_HEADING.test(restAfterMarker)) {
+        out.push(maskInline(line, store));
+        continue;
+      }
+      const listFence = openingFence(restAfterMarker);
+      if (listFence) {
+        const block = [line];
+        let end = index + 1;
+        for (; end < lines.length; end += 1) {
+          const candidate = lines[end] ?? "";
+          const candQuote = stripBlockquotes(candidate, depth);
+          if (candQuote.depth < depth) {
+            end -= 1;
+            break;
+          }
+          if (candQuote.rest.trim() === "") {
+            block.push(candidate);
+            continue;
+          }
+          if (leadingColumns(candQuote.rest) < nextCol) {
+            end -= 1;
+            break;
+          }
+          block.push(candidate);
+          if (closesFence(stripColumns(candQuote.rest, nextCol), listFence)) break;
+        }
+        out.push(store(block.join("\n")));
+        index = end;
+        continue;
+      }
+      if (restAfterMarker.trim() === "") {
+        out.push(line);
+      } else {
+        paragraph.push(line);
+      }
+      continue;
+    }
+    const fence = openingFence(inner);
     if (fence) {
       flush();
       const block = [line];
       let end = index + 1;
       for (; end < lines.length; end += 1) {
         const candidate = lines[end] ?? "";
-        if (quotePrefix) {
-          const candQuote = BLOCKQUOTE_PREFIX.exec(candidate)?.[0] ?? "";
-          if (!candQuote) {
-            end -= 1;
-            break;
-          }
-          block.push(candidate);
-          if (closesFence(candidate.slice(candQuote.length), fence)) break;
-        } else {
-          block.push(candidate);
-          if (closesFence(candidate, fence)) break;
+        const candQuote = stripBlockquotes(candidate, depth);
+        if (candQuote.depth < depth) {
+          end -= 1;
+          break;
         }
+        if (candQuote.rest.trim() === "") {
+          block.push(candidate);
+          continue;
+        }
+        if (containerCol > 0 && leadingColumns(candQuote.rest) < containerCol) {
+          end -= 1;
+          break;
+        }
+        block.push(candidate);
+        if (closesFence(stripColumns(candQuote.rest, containerCol), fence)) break;
       }
       out.push(store(block.join("\n")));
       index = end;
-      if (!quotePrefix) inList = false;
       continue;
     }
-    if (paragraph.length === 0 && !inList && /^(?: {4}|\t)/.test(line) && line.trim() !== "") {
+    if (paragraph.length === 0 && indent >= containerCol + 4) {
       const block = [line];
       let end = index;
       while (end + 1 < lines.length) {
         const next = lines[end + 1] ?? "";
-        if (next.trim() === "" || /^(?: {4}|\t)/.test(next)) {
+        const nextQuote = stripBlockquotes(next, depth);
+        if (nextQuote.depth < depth) break;
+        if (nextQuote.rest.trim() === "" || leadingColumns(nextQuote.rest) >= containerCol + 4) {
           block.push(next);
           end += 1;
         } else {
           break;
         }
       }
-      while (block.length > 1 && (block[block.length - 1] ?? "").trim() === "") {
+      while (
+        block.length > 1 &&
+        stripBlockquotes(block[block.length - 1] ?? "", depth).rest.trim() === ""
+      ) {
         block.pop();
         end -= 1;
       }
       out.push(store(block.join("\n")));
       index = end;
       continue;
-    }
-    if (line.trim() === "") {
-      flush();
-      out.push(line);
-      continue;
-    }
-    if (LIST_ITEM_START.test(line)) {
-      inList = true;
-    } else if (!/^(?: {4}|\t)/.test(line)) {
-      inList = false;
     }
     paragraph.push(line);
   }
@@ -278,6 +461,132 @@ export function rewriteDestinations(text: string, rewrite: (raw: string) => stri
   for (const destination of inlineDestinations(text)) {
     out += text.slice(last, destination.start) + rewrite(destination.raw);
     last = destination.end;
+  }
+  return out + text.slice(last);
+}
+
+/** One `href` or `src` attribute found inside an actual HTML opening/self-closing tag. */
+export interface HtmlLinkAttribute {
+  /** Offset of the attribute name start. */
+  attrStart: number;
+  /** Offset just past the closing quote of the attribute value. */
+  attrEnd: number;
+  /** Offset of the first character inside the quotes. */
+  valueStart: number;
+  /** Offset just past the last character inside the quotes. */
+  valueEnd: number;
+  /** Raw attribute value inside the quotes. */
+  value: string;
+}
+
+const ASCII_ALPHA = /[A-Za-z]/;
+const TAG_NAME_CHAR = /[A-Za-z0-9-]/;
+const ATTR_NAME_START = /[A-Za-z_:]/;
+const ATTR_NAME_CHAR = /[A-Za-z0-9_.:-]/;
+const UNQUOTED_ATTR_CHAR = /[^\s"'=<>`]/;
+
+/**
+ * Find quoted `href` and `src` attributes that belong to actual HTML opening
+ * or self-closing tags, ignoring plain prose (`Set href = "x"`), prefixed
+ * attributes (`data-src="..."`), and attribute-like text inside other quoted
+ * attribute values.
+ */
+export function htmlLinkAttributes(text: string): HtmlLinkAttribute[] {
+  const found: HtmlLinkAttribute[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const open = text.indexOf("<", cursor);
+    if (open === -1) break;
+    if (!ASCII_ALPHA.test(text[open + 1] ?? "")) {
+      cursor = open + 1;
+      continue;
+    }
+    let pos = open + 2;
+    while (pos < text.length && TAG_NAME_CHAR.test(text[pos] ?? "")) pos += 1;
+    const afterTagName = pos;
+    if (!/\s/.test(text[pos] ?? "")) {
+      cursor = afterTagName;
+      continue;
+    }
+    const tagAttrs: HtmlLinkAttribute[] = [];
+    let closed = false;
+    while (pos < text.length) {
+      let hadSpace = false;
+      while (pos < text.length && /\s/.test(text[pos] ?? "")) {
+        hadSpace = true;
+        pos += 1;
+      }
+      if (pos >= text.length) break;
+      const ch = text[pos] ?? "";
+      if (ch === ">") {
+        pos += 1;
+        closed = true;
+        break;
+      }
+      if (ch === "/") {
+        if (text[pos + 1] === ">") {
+          pos += 2;
+          closed = true;
+        }
+        break;
+      }
+      if (!hadSpace || !ATTR_NAME_START.test(ch)) break;
+      const attrStart = pos;
+      pos += 1;
+      while (pos < text.length && ATTR_NAME_CHAR.test(text[pos] ?? "")) pos += 1;
+      const name = text.slice(attrStart, pos);
+      let eqPos = pos;
+      while (eqPos < text.length && /\s/.test(text[eqPos] ?? "")) eqPos += 1;
+      if (text[eqPos] !== "=") {
+        continue;
+      }
+      pos = eqPos + 1;
+      while (pos < text.length && /\s/.test(text[pos] ?? "")) pos += 1;
+      const quote = text[pos];
+      if (quote === '"' || quote === "'") {
+        const valueStart = pos + 1;
+        const close = text.indexOf(quote, valueStart);
+        if (close === -1) break;
+        const valueEnd = close;
+        pos = close + 1;
+        const lower = name.toLowerCase();
+        if ((lower === "href" || lower === "src") && valueEnd > valueStart) {
+          tagAttrs.push({
+            attrStart,
+            attrEnd: pos,
+            valueStart,
+            valueEnd,
+            value: text.slice(valueStart, valueEnd),
+          });
+        }
+      } else {
+        const valStart = pos;
+        while (pos < text.length && UNQUOTED_ATTR_CHAR.test(text[pos] ?? "")) pos += 1;
+        if (pos === valStart) break;
+      }
+    }
+    if (closed) {
+      found.push(...tagAttrs);
+      cursor = pos;
+    } else {
+      cursor = afterTagName;
+    }
+  }
+  return found;
+}
+
+/** Replace the value of every HTML `href`/`src` attribute found by `htmlLinkAttributes`. */
+export function rewriteHtmlLinkAttributes(
+  text: string,
+  rewrite: (value: string) => string,
+): string {
+  const attrs = htmlLinkAttributes(text);
+  if (attrs.length === 0) return text;
+  let out = "";
+  let last = 0;
+  for (const attr of attrs) {
+    out += text.slice(last, attr.valueStart) + rewrite(attr.value);
+    last = attr.valueEnd;
   }
   return out + text.slice(last);
 }
