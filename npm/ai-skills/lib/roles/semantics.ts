@@ -91,7 +91,8 @@ export function normalizeNewlines(text: string): string {
  * @throws {Error} When the frontmatter is not a string-keyed mapping.
  */
 export function splitFrontmatter(text: string, label: string): Frontmatter {
-  const normalized = normalizeNewlines(text);
+  // A leading byte-order mark is not content: the fence still opens the file.
+  const normalized = normalizeNewlines(text).replace(/^\uFEFF/, "");
   const match = FENCE.exec(normalized);
   if (!match) {
     return { body: normalized, data: {}, present: false };

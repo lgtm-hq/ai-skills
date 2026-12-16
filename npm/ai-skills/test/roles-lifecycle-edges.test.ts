@@ -4,21 +4,34 @@
  * rollback functions.
  */
 import { describe, expect, test } from "bun:test";
-import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { basename, dirname, join } from "node:path";
 import { parse } from "yaml";
 
 import { ownedPluginTreeFiles } from "../lib/adapters/cursor/drop.ts";
 import { envelopeRoot } from "../lib/adapters/envelope.ts";
-import { nodeReadOnlyFs } from "../lib/adapters/fs.ts";
+import { nodeReadOnlyFs, sha256 } from "../lib/adapters/fs.ts";
 import { ADAPTERS } from "../lib/adapters/index.ts";
 import type { ReadOnlyFs } from "../lib/adapters/types.ts";
 import { liveRoleHosts, updateSkills } from "../lib/gateway-commands.ts";
 import { readReceipt, receiptView, scopeStateDir } from "../lib/journal/receipts.ts";
 import { rollbackGeneration } from "../lib/journal/rollback.ts";
 import { readExcludeBlock } from "../lib/modes/git-exclude.ts";
-import { findMarkerBlock } from "../lib/modes/marker-block.ts";
+import { findMarkerBlock, upsertMarkerBlock } from "../lib/modes/marker-block.ts";
+import { withStateSession } from "../lib/journal/recover.ts";
 import { isLegacyManifest } from "../lib/adapters/cursor/drop-adapter.ts";
 import { parseInstruction, projectInstruction } from "../lib/roles/instruction.ts";
 import { parseWorkflow, projectWorkflow } from "../lib/roles/workflow.ts";
@@ -460,6 +473,130 @@ describe("round 6 edges", () => {
         adapter.plan(input(view, { [join(rules, "guide.mdc")]: write.hash })),
       ).rejects.toThrow(join(rules, "Guide.mdc"));
     });
+  });
+});
+
+describe("round 7 edges", () => {
+  /** A case-sensitive view where `Guide.mdc` is a separate file, `other`. */
+  const siblingView = (rules: string, other: string): ReadOnlyFs => {
+    const alias = (target: string) => (target === join(rules, "Guide.mdc") ? other : target);
+    return {
+      ...nodeReadOnlyFs,
+      lstat: (target) => nodeReadOnlyFs.lstat(alias(target)),
+      readFile: (target) => nodeReadOnlyFs.readFile(alias(target)),
+      readdir: async (target) =>
+        (await nodeReadOnlyFs.readdir(target)).map((item) =>
+          item.name === basename(other) ? Object.assign(item, { name: "Guide.mdc" }) : item,
+        ),
+      stat: (target) => nodeReadOnlyFs.stat(alias(target)),
+    };
+  };
+
+  for (const [label, onDisk] of [
+    ["an intact older version", "version A\n"],
+    ["a locally edited version", "edited by hand\n"],
+  ] as const) {
+    test(`an owned guide.mdc (${label}) beside a sibling holding the new bytes is rejected`, async () => {
+      await withWorld({}, async (world) => {
+        const rules = join(world.home, ".cursor/rules");
+        const adapter = ADAPTERS.forHost("cursor", "user-explode")!;
+        const input = (fs: ReadOnlyFs, owned: Record<string, string>) => ({
+          env: { cwd: world.repo, home: world.home },
+          fs,
+          host: "cursor",
+          kept: {
+            description: "",
+            items: [{ ...RULE, name: "guide" }],
+            pluginId: PLUGIN,
+            skills: [],
+            version: "1",
+          },
+          mode: "user-explode" as const,
+          options: {
+            ownedHashes: owned,
+            ownerOf: Object.fromEntries(Object.keys(owned).map((key) => [key, PLUGIN])),
+          },
+          owned: [],
+          role: "instruction" as const,
+          scope: "user" as const,
+        });
+        const requested = (await adapter.plan(input(nodeReadOnlyFs, {}))).ops.find(
+          (op) => op.kind === "write-file",
+        )!;
+        if (requested.kind !== "write-file") {
+          throw new Error("expected a write");
+        }
+        await mkdir(rules, { recursive: true });
+        // The receipt owns version A at the exact spelling; the user's sibling
+        // already holds the requested bytes (version B).
+        await writeFile(join(rules, "guide.mdc"), onDisk);
+        await writeFile(join(rules, "sibling.txt"), requested.content);
+        const owned = { [join(rules, "guide.mdc")]: sha256("version A\n") };
+        await expect(
+          adapter.plan(input(siblingView(rules, join(rules, "sibling.txt")), owned)),
+        ).rejects.toThrow(
+          `Destination collision with local or unowned content: ${join(rules, "Guide.mdc")}`,
+        );
+        expect(await readOrNull(join(rules, "guide.mdc"))).toBe(onDisk);
+      });
+    });
+  }
+
+  test("a byte-order mark before the frontmatter keeps the instruction's scope", () => {
+    const source = '\uFEFF---\npaths: ["src/**"]\n---\nBody\n';
+    expect(splitFrontmatter(source, "x").data).toEqual({ paths: ["src/**"] });
+    const instruction = parseInstruction(source, "markdown-instruction", "x");
+    expect(instruction.activation).toEqual({ globs: ["src/**"], kind: "glob" });
+    expect(projectInstruction(instruction, "agents-md").lost).toEqual([
+      { effect: "widening", field: "activation", from: "glob-scoped (src/**)", to: "always-on" },
+    ]);
+  });
+
+  test("rolling back two marker writes to one edited file restores neither block", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "ai-skills-rollback-twice-")));
+    try {
+      const project = join(root, "project");
+      await mkdir(project, { recursive: true });
+      const agents = join(project, "AGENTS.md");
+      const intro = "intro\n";
+      await writeFile(agents, intro);
+      const first = upsertMarkerBlock(intro, "alpha", "Rule A\n");
+      const second = upsertMarkerBlock(first, "beta", "Rule B\n");
+      const shared = (content: string, expectHash: string) => ({
+        op: {
+          content: new TextEncoder().encode(content),
+          expectHash,
+          hash: sha256(content),
+          kind: "write-file" as const,
+          path: agents,
+          shared: true as const,
+        },
+        origin: { adapter: "gateway", host: "", owner: "" },
+        roots: [agents],
+      });
+      const scope = {
+        env: { cwd: project, home: root },
+        report: () => {},
+        scope: "project" as const,
+      };
+      await withStateSession(scope, (session) =>
+        session.transact({
+          kind: "install",
+          next: {
+            artifactDigest: null,
+            fingerprints: { adapters: {}, policy: null },
+            plugins: {},
+          },
+          ops: [shared(first, sha256(intro)), shared(second, sha256(first))],
+        }),
+      );
+      await writeFile(agents, `${second}footer\n`);
+      const result = await rollbackGeneration({ ...scope, env: scope.env });
+      expect(result.kept).toEqual([]);
+      expect(await readFile(agents, "utf8")).toBe(`${intro}footer\n`);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
   });
 });
 

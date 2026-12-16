@@ -239,15 +239,25 @@ export async function planProjectedFiles(
       // This package's entry as a distinct file (a case-sensitive volume) is
       // a rename: the new spelling is written and the old one retires below.
     }
-    if (unownedVariants.length > 1) {
-      // Several other spellings: nothing here can say which one is meant.
+    // On a case-insensitive volume the exact spelling "exists" because it is
+    // the sibling itself; only a separate exact file stands beside it.
+    let exactBeside = false;
+    for (const variant of exists ? unownedVariants : []) {
+      if (await distinctFiles(input.fs, variant, dest)) {
+        exactBeside = true;
+      }
+    }
+    if (unownedVariants.length > 1 || exactBeside) {
+      // Several other spellings, or another spelling beside the exact
+      // destination (owned or not, edited or not): replacing or skipping
+      // either would leave the other active, so nothing is written until
+      // the collision is resolved. An identical sibling never bypasses it.
       unresolved.push(...unownedVariants);
       continue;
     }
     if (unownedVariants.length === 1) {
-      // Someone else's entry under another spelling: the collision rules
-      // apply to it exactly as to the destination itself, whether or not
-      // this package also owns the exact spelling.
+      // Someone else's entry under another spelling, with no exact
+      // destination: the collision rules apply to it as to the destination.
       target = unownedVariants[0]!;
       exists = true;
       ownsDest = false;

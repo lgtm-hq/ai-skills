@@ -123,6 +123,9 @@ async function planRollback(
   const txn = await loadGeneration(dir, receipt);
   const ops: PlannedOp[] = [];
   const kept: string[] = [];
+  // Shared-file text as the inverses planned so far leave it, so a later
+  // inverse on the same path builds on it instead of re-reading the disk.
+  const texts = new Map<string, string | null>();
   const remaining: string[] = [];
   const simulated = new Map<string, string | null>();
   const occupied = new Set<string>();
@@ -209,15 +212,30 @@ async function planRollback(
         ) {
           // A shared file edited around its managed blocks: the blocks this
           // generation wrote are undone by key and hash, every other byte stays.
-          const undone = await undoMarkerBlocks(txn, op, pre, current, label, keep);
+          const undone = await undoMarkerBlocks(
+            txn,
+            op,
+            pre,
+            current,
+            label,
+            keep,
+            texts.get(op.path),
+          );
           if (undone !== null) {
-            push(undone);
-            simulated.set(op.path, undone.kind === "write-file" ? undone.hash : null);
+            push(undone.op);
+            simulated.set(op.path, undone.op.kind === "write-file" ? undone.op.hash : null);
+            texts.set(op.path, undone.text);
           }
           removeCreated(begin.missing, base);
           break;
         }
         if (current === resultHash(op)) {
+          if (op.kind === "write-file" && op.shared) {
+            texts.set(
+              op.path,
+              pre.kind === "file" ? decodeShared(await txn.readObject("pre", pre.hash)) : null,
+            );
+          }
           if (pre.kind === "file") {
             const content = await txn.readObject("pre", pre.hash);
             push({
@@ -351,17 +369,17 @@ async function undoMarkerBlocks(
   current: string,
   label: string,
   keep: (path: string, why: string) => void,
-): Promise<JournalOp | null> {
-  // As `readShared` reads them: a byte-order mark stays part of the text.
-  const decode = (bytes: Uint8Array) =>
-    new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  simulated?: string | null,
+): Promise<{ op: JournalOp; text: string | null } | null> {
+  const decode = decodeShared;
   let written: string;
   let before: string;
   let text: string;
   try {
     written = decode(await txn.readObject("post", op.hash));
     before = pre.kind === "file" ? decode(await txn.readObject("pre", pre.hash)) : "";
-    text = decode(await readFile(op.path));
+    // The text an earlier-planned inverse on this path leaves, else the disk.
+    text = typeof simulated === "string" ? simulated : decode(await readFile(op.path));
   } catch {
     keep(op.path, `edited locally since ${label}`);
     return null;
@@ -408,19 +426,27 @@ async function undoMarkerBlocks(
     return null;
   }
   if (text === "" && pre.kind === "absent") {
-    return { expectHash: current, kind: "remove-owned", path: op.path };
+    return { op: { expectHash: current, kind: "remove-owned", path: op.path }, text: null };
   }
   const content = new TextEncoder().encode(text);
   return {
-    ...(op.confined ? { confined: true as const } : {}),
-    content,
-    expectHash: current,
-    hash: sha256(content),
-    kind: "write-file",
-    ...(op.mode === undefined ? {} : { mode: op.mode }),
-    path: op.path,
-    shared: true,
+    op: {
+      ...(op.confined ? { confined: true as const } : {}),
+      content,
+      expectHash: current,
+      hash: sha256(content),
+      kind: "write-file",
+      ...(op.mode === undefined ? {} : { mode: op.mode }),
+      path: op.path,
+      shared: true,
+    },
+    text,
   };
+}
+
+/** Shared-file bytes as `readShared` reads them: a byte-order mark stays in the text. */
+function decodeShared(bytes: Uint8Array): string {
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 }
 
 /**
