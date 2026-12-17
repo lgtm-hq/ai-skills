@@ -221,6 +221,54 @@ def test_parity_drift_and_missing_evidence(tmp_path: Path) -> None:
     assert_that(exc.value.code).is_equal_to(1)
 
 
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ("", "must be a mapping"),
+        ("- ide\n", "must be a mapping"),
+        ("interface: ide\nversion: '1.0'\n", "string 'state'"),
+        ("interface: 1\nversion: '1.0'\nstate: partial\n", "string 'interface'"),
+        ("interface: ide\nversion: true\nstate: partial\n", "string 'version'"),
+        (
+            "interface: ide\nversion: '1.0'\nstate: partial\npolicy: [x]\n",
+            "'policy' must be a string",
+        ),
+    ],
+)
+def test_parity_rejects_malformed_evidence(
+    tmp_path: Path,
+    content: str,
+    message: str,
+) -> None:
+    """Name the evidence file when a record is empty, not a mapping or incomplete."""
+    _write_fake_repo(repo_root=tmp_path)
+    path = (
+        tmp_path / "docs/parity/evidence/cursor/ide/none/skill-user-user-explode.yaml"
+    )
+    path.parent.mkdir(parents=True)
+    path.write_text(content, encoding="utf-8")
+    with tmp_path.joinpath("README.md").open("a", encoding="utf-8") as stream:
+        stream.write("\n<!-- parity:start -->\n<!-- parity:end -->\n")
+    with pytest.raises(mod.ParityEvidenceError, match=message) as exc:
+        mod.render_readme(repo_root=tmp_path)
+    assert_that(str(exc.value)).contains(
+        "docs/parity/evidence/cursor/ide/none/skill-user-user-explode.yaml",
+    )
+
+
+def test_parity_accepts_numeric_version(tmp_path: Path) -> None:
+    """Render an unquoted numeric version instead of failing on its type."""
+    _write_fake_repo(repo_root=tmp_path)
+    path = (
+        tmp_path / "docs/parity/evidence/cursor/ide/none/skill-user-user-explode.yaml"
+    )
+    path.parent.mkdir(parents=True)
+    path.write_text("interface: ide\nversion: 2\nstate: partial\n", encoding="utf-8")
+    with tmp_path.joinpath("README.md").open("a", encoding="utf-8") as stream:
+        stream.write("\n<!-- parity:start -->\n<!-- parity:end -->\n")
+    assert_that(mod.render_readme(repo_root=tmp_path)).contains("IDE 2 partial")
+
+
 def test_repo_readme_plugin_suffix_matches_marketplace_name() -> None:
     """Host install suffixes match the generated Claude marketplace name."""
 

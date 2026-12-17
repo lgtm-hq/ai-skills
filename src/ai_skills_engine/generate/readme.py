@@ -128,6 +128,46 @@ def _render_plugins_section(*, bundles: BundlesDocument) -> str:
     )
 
 
+class ParityEvidenceError(ValueError):
+    """A parity evidence record is malformed."""
+
+
+def _evidence_cell(*, path: Path, repo_root: Path) -> dict[str, str]:
+    """Load one parity evidence record and check the fields the README uses.
+
+    Args:
+        path: Evidence YAML file.
+        repo_root: Repository root, used to name the file in errors.
+
+    Returns:
+        The ``interface``, ``version``, ``state`` and ``policy`` values as strings.
+
+    Raises:
+        ParityEvidenceError: If the file is not a mapping or a required field is
+            missing or has the wrong type.
+    """
+    name = path.relative_to(repo_root).as_posix()
+    cell = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(cell, dict):
+        raise ParityEvidenceError(f"{name}: parity evidence must be a mapping")
+    fields: dict[str, str] = {}
+    for key in ("interface", "version", "state"):
+        value = cell.get(key)
+        valid = isinstance(value, (str, int, float)) and not isinstance(value, bool)
+        if not valid or (key != "version" and not isinstance(value, str)):
+            raise ParityEvidenceError(
+                f"{name}: parity evidence needs a string {key!r}",
+            )
+        fields[key] = str(value)
+    policy = cell.get("policy", "none")
+    if not isinstance(policy, str):
+        raise ParityEvidenceError(
+            f"{name}: parity evidence 'policy' must be a string",
+        )
+    fields["policy"] = policy
+    return fields
+
+
 def _render_parity(*, repo_root: Path) -> str:
     """Summarize skill invocation without conflating policy and host support.
 
@@ -148,8 +188,8 @@ def _render_parity(*, repo_root: Path) -> str:
         root = repo_root / "docs/parity/evidence" / host
         results = []
         for path in sorted(root.rglob("skill-user-user-explode.yaml")):
-            cell = yaml.safe_load(path.read_text(encoding="utf-8"))
-            if cell.get("policy", "none") != "none":
+            cell = _evidence_cell(path=path, repo_root=repo_root)
+            if cell["policy"] != "none":
                 continue
             label = f"{cell['interface'].upper()} {cell['version']} {cell['state']}"
             results.append(
