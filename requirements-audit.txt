@@ -45,7 +45,7 @@ sortedcontainers==2.4.0
 tabulate==0.10.0
 tomlkit==0.15.3
 types-jsonschema==4.26.0.20261006
-types-pyyaml==6.0.12.20261216
+types-pyyaml==6.0.12.20261217
 typing-extensions==4.16.0
 typing-inspection==0.4.5
 watchdog==7.1.1
