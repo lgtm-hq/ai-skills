@@ -166,8 +166,18 @@ def _policy_violations(source: str) -> list[str]:
             continue
         try:
             # Use Lintro's boolean coercion and default, rather than duplicating them.
+            # Like Lintro's loader, validate only the schema fields: other keys
+            # are plugin options or retired keys, never part of the model.
             tool_config = LintroToolConfig.model_validate(
-                {"enabled": settings} if isinstance(settings, bool) else settings,
+                (
+                    {"enabled": settings}
+                    if isinstance(settings, bool)
+                    else {
+                        key: value
+                        for key, value in settings.items()
+                        if key in LintroToolConfig.model_fields
+                    }
+                ),
             )
         except ValidationError:
             violations.append(f"{name}: invalid tool configuration")
