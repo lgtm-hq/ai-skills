@@ -130,7 +130,7 @@ packages:
 vendors:
   - id: mattpocock
     repo: mattpocock/skills
-    sha: de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e
+    sha: 0cf239c83ccd814b53e8d526dd7bef0e9a49aca3
     branch: main
     displayRef: latest
     license: MIT
@@ -190,7 +190,7 @@ vendors:
             - claude-api
   - id: anthropics-claude-code
     repo: anthropics/claude-plugins-official
-    sha: 60e6c443233dcc096fe1b0f571d009689815ad92
+    sha: 03ee161f621d745fa84a4b88e935cebdbf446fd3
     branch: main
     displayRef: latest
     license: Apache-2.0
@@ -422,7 +422,7 @@ vendors:
                 - readme-src-rules-caveman-activate-md
   - id: davidondrej
     repo: davidondrej/skills
-    sha: 0977a37190acefe7069e9068833456636679e1cb
+    sha: 261d054d2f446b2b9b56e3df720abfa24f49f5f3
     branch: main
     displayRef: latest
     license: MIT
