@@ -81,12 +81,12 @@
       "path": "skills/engineering/wizard"
     },
     {
-      "name": "chief-of-staff",
-      "path": "skills/in-progress/chief-of-staff"
-    },
-    {
       "name": "claude-handoff",
       "path": "skills/in-progress/claude-handoff"
+    },
+    {
+      "name": "ea",
+      "path": "skills/in-progress/ea"
     },
     {
       "name": "loop-me",
@@ -129,10 +129,6 @@
       "path": "skills/misc/scaffold-exercises"
     },
     {
-      "name": "setup-pre-commit",
-      "path": "skills/misc/setup-pre-commit"
-    },
-    {
       "name": "grill-me",
       "path": "skills/productivity/grill-me"
     },
@@ -164,7 +160,7 @@
   "vendor": {
     "id": "mattpocock",
     "repo": "mattpocock/skills",
-    "sha": "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e",
+    "sha": "0cf239c83ccd814b53e8d526dd7bef0e9a49aca3",
     "skillRoots": [
       "skills"
     ]

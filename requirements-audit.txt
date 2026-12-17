@@ -13,18 +13,18 @@ execnet==2.1.2
 h11==0.16.0
 httpcore==1.0.9
 httpx==0.29.0
-hypothesis==6.171.0
+hypothesis==6.177.1
 identify==2.6.20
 idna==3.22
 iniconfig==2.3.1
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 librt==0.17.0 ; platform_python_implementation != 'PyPy'
-lintro==0.184.2
+lintro==0.190.0
 loguru==0.8.0
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
 mdurl==0.1.2
-mypy==2.4.1
+mypy==2.5.0
 mypy-extensions==1.2.0
 packaging==26.4
 pathspec==1.1.1
@@ -35,7 +35,7 @@ pygments==2.21.0
 pytest==9.2.0
 pytest-cov==7.1.0
 pytest-timeout==2.4.0
-pytest-xdist==3.8.0
+pytest-xdist==3.9.0
 pyyaml==6.0.3
 referencing==0.37.0
 rich==15.0.0
@@ -43,8 +43,9 @@ ripgrep==15.1.0
 rpds-py==2026.9.1
 sortedcontainers==2.4.0
 tabulate==0.10.0
+tomlkit==0.15.3
 types-jsonschema==4.26.0.20261006
-types-pyyaml==6.0.12.20261206
+types-pyyaml==6.0.12.20261216
 typing-extensions==4.16.0
 typing-inspection==0.4.5
 watchdog==7.1.1

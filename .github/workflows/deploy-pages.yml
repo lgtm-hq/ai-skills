@@ -117,7 +117,7 @@ jobs:
       - name: Upload Pages artifact
         if: steps.revision.outputs.deploy == 'true'
         # yamllint disable-line rule:line-length
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: apps/site/dist
 
@@ -129,6 +129,6 @@ jobs:
       pages: write
       id-token: write
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-pages.yml@3323bedd7965d9e7bf5f3867d6a5ceca45534129 # v0.120.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-deploy-pages.yml@9f2b1698caade148e31967969a008b96983196cf # v0.125.0
     with:
       egress-policy: block
