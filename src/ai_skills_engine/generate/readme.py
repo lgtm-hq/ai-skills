@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regenerate the generated parts of README.md from repository sources.
 
-Two things in README.md are derived, not hand-written:
+Three things in README.md are derived, not hand-written:
 
 1. The plugin table between the ``<!-- plugins:start -->`` and
    ``<!-- plugins:end -->`` markers — built from ``bundles.yaml`` group
@@ -10,6 +10,7 @@ Two things in README.md are derived, not hand-written:
    ``@lgtm-hq/ai-skills@X.Y.Z``, ``gh release download vX.Y.Z``) and the
    prose npm↔tag pair (`` `@X.Y.Z` ↔ `vX.Y.Z` ``) — synced to the
    ``version`` in ``pyproject.toml``.
+3. The managed skill table from host directories and parity evidence.
 
 Usage:
     uv run python scripts/generate_readme.py          # rewrite README.md
@@ -24,12 +25,17 @@ import sys
 import tomllib
 from pathlib import Path
 
+import yaml
+
 from ai_skills_engine.generate.marketplace import (
     BundlesDocument,
     load_validated_bundles,
 )
+from ai_skills_engine.install.gateway import DIRECTORIES
 from ai_skills_engine.paths import resolve_repo_root
 
+PARITY_START = "<!-- parity:start -->"
+PARITY_END = "<!-- parity:end -->"
 PLUGINS_START = "<!-- plugins:start -->"
 PLUGINS_END = "<!-- plugins:end -->"
 
@@ -122,6 +128,78 @@ def _render_plugins_section(*, bundles: BundlesDocument) -> str:
     )
 
 
+class ParityEvidenceError(ValueError):
+    """A parity evidence record is malformed."""
+
+
+def _evidence_cell(*, path: Path, repo_root: Path) -> dict[str, str]:
+    """Load one parity evidence record and check the fields the README uses.
+
+    Args:
+        path: Evidence YAML file.
+        repo_root: Repository root, used to name the file in errors.
+
+    Returns:
+        The ``interface``, ``version``, ``state`` and ``policy`` values as strings.
+
+    Raises:
+        ParityEvidenceError: If the file is not a mapping or a required field is
+            missing or has the wrong type.
+    """
+    name = path.relative_to(repo_root).as_posix()
+    cell = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(cell, dict):
+        raise ParityEvidenceError(f"{name}: parity evidence must be a mapping")
+    fields: dict[str, str] = {}
+    for key in ("interface", "version", "state"):
+        value = cell.get(key)
+        valid = isinstance(value, (str, int, float)) and not isinstance(value, bool)
+        if not valid or (key != "version" and not isinstance(value, str)):
+            raise ParityEvidenceError(
+                f"{name}: parity evidence needs a string {key!r}",
+            )
+        fields[key] = str(value)
+    policy = cell.get("policy", "none")
+    if not isinstance(policy, str):
+        raise ParityEvidenceError(
+            f"{name}: parity evidence 'policy' must be a string",
+        )
+    fields["policy"] = policy
+    return fields
+
+
+def _render_parity(*, repo_root: Path) -> str:
+    """Summarize skill invocation without conflating policy and host support.
+
+    Args:
+        repo_root: Repository containing the host probe records.
+
+    Returns:
+        One row per managed host, with separate results for each interface.
+    """
+    lines = [
+        PARITY_START,
+        "<!-- Generated from managed destinations and docs/parity/evidence. -->",
+        "",
+        "| Host argument | User directory | Skill evidence without admin policy |",
+        "| --- | --- | --- |",
+    ]
+    for host, directory in DIRECTORIES.items():
+        root = repo_root / "docs/parity/evidence" / host
+        results = []
+        for path in sorted(root.rglob("skill-user-user-explode.yaml")):
+            cell = _evidence_cell(path=path, repo_root=repo_root)
+            if cell["policy"] != "none":
+                continue
+            label = f"{cell['interface'].upper()} {cell['version']} {cell['state']}"
+            results.append(
+                f"[{_pipe_cell(label)}]({path.relative_to(repo_root).as_posix()})"
+            )
+        evidence = ", ".join(results) or "unverified"
+        lines.append(f"| `-a {host}` | `~/{directory}` | {evidence} |")
+    return "\n".join([*lines, "", PARITY_END])
+
+
 def _current_version(*, repo_root: Path) -> str:
     """Read the project version from ``pyproject.toml``.
 
@@ -170,7 +248,7 @@ def render_readme(*, repo_root: Path) -> str:
         Full README markdown with a fresh plugin table and version pins.
 
     Raises:
-        ValueError: If the plugin markers are missing or out of order.
+        ValueError: If required section markers are missing or out of order.
     """
     readme_path = repo_root / "README.md"
     text = readme_path.read_text(encoding="utf-8")
@@ -182,6 +260,25 @@ def render_readme(*, repo_root: Path) -> str:
     bundles = load_validated_bundles(repo_root=repo_root)
     section = _render_plugins_section(bundles=bundles)
     text = text[:start] + section + text[end + len(PLUGINS_END) :]
+    # Downstream catalogs without a parity matrix only generate plugins.
+    if (
+        (repo_root / "docs/parity/evidence").is_dir()
+        or PARITY_START in text
+        or PARITY_END in text
+    ):
+        if (
+            text.count(PARITY_START) != 1
+            or text.count(PARITY_END) != 1
+            or text.index(PARITY_END) < text.index(PARITY_START)
+        ):
+            raise ValueError(
+                f"README.md must contain {PARITY_START} before {PARITY_END}"
+            )
+        text = (
+            text[: text.index(PARITY_START)]
+            + _render_parity(repo_root=repo_root)
+            + text[text.index(PARITY_END) + len(PARITY_END) :]
+        )
     return _sync_version_pins(
         text=text,
         version=_current_version(repo_root=repo_root),
@@ -199,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(
         description=(
-            "Regenerate the README plugin table from bundles.yaml and "
+            "Regenerate the README plugin and host tables and "
             "sync release-tag pins to pyproject.toml"
         ),
     )

@@ -11,6 +11,21 @@ document:
 - **[Contributing (org)](https://github.com/lgtm-hq/.github/blob/main/CONTRIBUTING.md)**
 - **[Code of Conduct](./CODE_OF_CONDUCT.md)**
 
+## Repository layout
+
+- `skills/<name>/SKILL.md` holds each skill. `AGENTS.md` indexes them.
+- `ai-skills.yaml` declares packages and vendor imports. The engine generates
+  `bundles.yaml`, `vendors.yaml` and the Claude, Cursor and Codex marketplaces.
+- `src/ai_skills_engine/` owns builds and managed delivery. `npm/ai-skills/`
+  contains the launcher and earlier TypeScript gateway code.
+- `vendor-indexes/` and `NOTICE.md` record vendor metadata and licenses.
+- `docs/` holds guides, the glossary, decisions and host evidence.
+- `scripts/`, `tests/` and `.github/workflows/` cover generation, checks and releases.
+
+For public changes, follow the
+[human-facing docs standard](skills/stand-general/SKILL.md#human-facing-documentation)
+and [agent documentation contract](docs/agent-native.md).
+
 ## What belongs in this repo
 
 - **Manifest:** `ai-skills.yaml` is the source of truth for publication and
@@ -169,7 +184,8 @@ document:
   from the artifact index (do not edit by hand); see
   [ADR 0002](docs/adr/0002-neutral-metadata-generated-adapters.md).
 - **README plugin table:** the `## Plugins` table in `README.md` is generated
-  from `bundles.yaml`. Release-tag / npm-version pins are generated from
+  from `bundles.yaml`. The host table uses managed destinations and
+  `docs/parity/evidence/`. Release-tag and registry pins come from
   `pyproject.toml`. Regenerate with `uv run python scripts/generate_readme.py`.
 - **Architecture decisions:** settled plugin-canonical _why_ lives in
   [`docs/adr/`](docs/adr/README.md). Implementation PRs follow accepted ADRs;
@@ -205,8 +221,7 @@ repository by walking up from cwd for `pyproject.toml` and `skills/`, or accept
 Tests import and monkeypatch the real package modules, never the script shims.
 The ordinary Python suite needs neither Bun nor npm dependencies.
 `uv build` produces the typed wheel; runtime dependencies are separate from dev
-tooling. Consumer runtime bundling and install commands are subsequent work under
-ADR 0008.
+tooling. See the [source quickstart](docs/quickstart.md) for a local install.
 
 Direct `python3 scripts/<name>.py` and executable shims load this checkout's
 `src/` through a single bootstrap in `scripts/ci/npm/_engine_bootstrap.py`.
@@ -350,9 +365,8 @@ uv run python scripts/manage_vendors.py refresh
 uv run python scripts/manage_vendors.py check
 ```
 
-`add`/`update` still leave two edits for a human: add or update the vendor bullet in
-**`README.md`** and record the change under the Unreleased section of
-**`CHANGELOG.md`**. The script prints this reminder and never edits those files.
+After `add` or `update`, check the generated vendor entry in `NOTICE.md` and
+record the change under Unreleased in `CHANGELOG.md`.
 
 ### Vendor authoring: `init`, `validate` and `add`
 
@@ -747,56 +761,15 @@ bodies must not assume one agent's features or tool names.
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  subgraph sources [Repo sources]
-    SK["skills/**/SKILL.md"]
-    BY["bundles.yaml"]
-    VY["vendors.yaml"]
-  end
-  subgraph bake [Bake / publish]
-    DATA["npm data/: bundles.json, vendors.json, vendor-indexes/"]
-    BAKED["plugins-baked/ (publish-time, gitignored)"]
-    PKG["@lgtm-hq/ai-skills"]
-  end
-  subgraph gateway [Gateway CLI]
-    UI["Clack home/cart wizard"]
-    LOCK["ai-skills-lock.json / ~/.ai-skills/lock.json"]
-  end
-  subgraph escape [Escape hatch]
-    add["bunx skills add …"]
-  end
-  subgraph dirs [Agent config]
-    c["~/.claude/skills"]
-    u["~/.cursor/skills"]
-    x["~/.codex/skills …"]
-  end
-  SK --> BY
-  BY --> DATA
-  VY --> DATA
-  VY --> BAKED
-  DATA --> PKG
-  PKG --> UI
-  UI --> LOCK
-  UI --> c
-  UI --> u
-  UI --> x
-  PKG -.-> add
-  add --> c
-  add --> u
-  add --> x
-```
+The [Python engine](docs/adr/0008-engine-runtime-build-and-install-planes.md)
+resolves the manifest and pinned vendor inputs into a committed lock.
+An offline build reproduces the [artifacts](docs/artifacts.md) from that lock
+and the source cache. Host adapters generate plugin envelopes.
 
-Native hosts install **plugins** (see README Install). The **gateway** package
-`@lgtm-hq/ai-skills` (`sk` / `skill`) currently projects a plugin through
-`--bundle`; install globally with `bun add -g @lgtm-hq/ai-skills`, or for a
-pinned, install-free run use `bunx --package=@lgtm-hq/ai-skills@X.Y.Z sk`.
-Its Clack home/cart UI still loads baked `data/bundles.json` and vendor indexes
-shipped inside the npm package (produced from `bundles.yaml` / `vendors.yaml`
-at publish time), writes a gateway lockfile, and installs into agent skill
-directories. The [Vercel Labs `skills` CLI](https://github.com/vercel-labs/skills)
-remains the escape hatch for direct catalog installs; first-party skill paths
-stay flat (`skills/<name>/`).
+The TypeScript launcher on main selects a platform runtime and catalog at the
+same version. The engine verifies artifacts, applies policy and writes user
+skill files with receipts. The [earlier gateway](docs/legacy-v1.md) used
+separate TypeScript adapters and its own journal.
 
 ## CI and releases
 
@@ -817,6 +790,11 @@ Version bumps and **CHANGELOG.md** updates flow through **`lgtm-hq/lgtm-ci`**
 [reusable workflows](https://github.com/lgtm-hq/lgtm-ci), called from this repo
 with **full SHA pins** on `uses:` (see `.github/workflows/release-version-pr.yml`
 and `release-auto-tag.yml`).
+
+Before merging a version PR, check the README quickstart against the staged
+launcher. The release workflow updates the package pin and Git tag together.
+The README tests check both against `pyproject.toml`. Keep historical gateway
+commands in the [legacy guide](docs/legacy-v1.md).
 
 Skill retirements and other deletions belong under **`### Removed`** in
 `CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/)), not

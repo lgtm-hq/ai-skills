@@ -8,20 +8,15 @@
 
 ## Skill CLI and agents
 
-Native hosts install **plugins** — see [README](./README.md#install). The gateway
-(`sk`) still shells out to the upstream [**Vercel Labs `skills` CLI**][skills-cli].
-For CLI-only bugs or agent detection issues, check upstream documentation and
-issues first; open an issue here if the fix belongs in our **`skills/`** tree or
-documented install steps.
+Include the package version, host, scope and exact error in installation
+reports. Remove personal paths and credentials. See the
+[install guide](README.md#install)
+for the current release and the [gateway guide](docs/legacy-v1.md) for older
+installations. Report problems with managed installs here.
 
-**Updates:** use host plugin update, or `sk update -y --global -a cursor`.
-The package slug form (`skills update lgtm-hq/ai-skills`) is
-not supported by the current CLI — see
-[issue #22](https://github.com/lgtm-hq/ai-skills/issues/22).
-For retired skills after an upgrade, see **Removed** entries in
-[CHANGELOG.md](./CHANGELOG.md).
-
-[skills-cli]: https://github.com/vercel-labs/skills
+Update marketplace plugins through the host. For Engine v2, follow the
+[managed update instructions](docs/quickstart.md#update-remove-or-recover).
+Check [the changelog](CHANGELOG.md) for retired skills.
 
 ## Organization resources
 

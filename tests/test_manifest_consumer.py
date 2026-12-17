@@ -92,6 +92,10 @@ def test_actual_legacy_reader_acceptance_before_publication(
     shutil.copytree(src=tmp_path / "skills", dst=consumer / "skills")
     shutil.copy2(src=ROOT / "pyproject.toml", dst=consumer / "pyproject.toml")
     shutil.copy2(src=ROOT / "README.md", dst=consumer / "README.md")
+    for cell in (ROOT / "docs/parity/evidence").rglob("skill-user-user-explode.yaml"):
+        target = consumer / cell.relative_to(ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src=cell, dst=target)
     readme_bytes = (consumer / "README.md").read_bytes()
     for name, document in legacy_documents(data).items():
         (consumer / name).write_text(dump_document(document))

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import tomllib
+import warnings
 from pathlib import Path
 
 import pytest
@@ -137,38 +139,134 @@ ungrouped: []
     assert_that(rendered).contains("[beta](skills/beta/SKILL.md)")
 
 
-def test_repo_readme_install_paths_are_plugin_level() -> None:
-    """Distinguish managed bundles from individual upstream installs."""
-
-    readme = (
-        Path(__file__)
-        .resolve()
-        .parents[1]
-        .joinpath("README.md")
-        .read_text(
-            encoding="utf-8",
-        )
+def test_repo_readme_install_paths_and_budget() -> None:
+    """Keep the launcher quickstart short and verify the installed receipt."""
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(
+        encoding="utf-8",
     )
-
-    assert_that(readme).contains(
-        "claude plugin marketplace add lgtm-hq/ai-skills@v",
+    lines = readme.splitlines()
+    start = lines.index("```bash")
+    commands = lines[start + 1 : lines.index("```", start + 1)]
+    assert_that(len(lines)).is_less_than_or_equal_to(200)
+    if len(lines) > 150:
+        warnings.warn("README exceeds the 150-line target", stacklevel=2)
+    assert_that(start + 1).is_less_than_or_equal_to(40)
+    assert_that(len(commands)).is_less_than_or_equal_to(3)
+    assert_that(commands[1:]).is_equal_to(
+        [
+            "sk install -y --scope user -a cursor --bundle review",
+            "sk doctor -a cursor",
+        ],
     )
-    assert_that(readme).contains("claude plugin install git-pr@ai-skills")
-    assert_that(readme).contains("copilot plugin marketplace add lgtm-hq/ai-skills")
-    assert_that(readme).contains("copilot plugin install git-pr@ai-skills")
-    assert_that(readme).contains("sk install -y --scope user -a cursor --bundle review")
-    assert_that(readme).contains("git clone https://github.com/lgtm-hq/ai-skills.git")
-    assert_that(readme).contains("~/.cursor/plugins/local/ai-skills")
-    assert_that(readme).contains("mkdir -p ~/.cursor/plugins/local")
-    assert_that(readme).contains("Harness-agnostic by construction")
     assert_that(readme).contains(
+        "docs/legacy-v1.md",
+        "docs/quickstart.md",
+        "attestation=verified",
         "`--skill <id>` is an alias for `--bundle <id>`",
-        "npx skills add lgtm-hq/ai-skills --skill commit",
-        "unmanaged and updated separately from `sk update`",
+        "claude plugin marketplace add lgtm-hq/ai-skills@v",
+        "copilot plugin marketplace add lgtm-hq/ai-skills",
+        "https://lgtm-hq.github.io/ai-skills/llms.txt",
     )
     assert_that(readme).does_not_match(r"--all\b")
-    assert_that(readme).does_not_contain("Toggle skills")
-    assert_that(readme).does_not_contain("The seven first-party plugins")
+
+
+def test_readme_launcher_pin_matches_prose_and_project_version() -> None:
+    """Keep the install command, release guidance and marketplace tag in sync."""
+    root = Path(__file__).resolve().parents[1]
+    with (root / "pyproject.toml").open("rb") as project:
+        version = tomllib.load(project)["project"]["version"]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    install = readme.split("## Install\n", 1)[1].split("\n## ", 1)[0]
+    intro, commands = install.split("```bash\n", 1)
+    assert_that(intro).contains(f"`@{version}` ↔ `v{version}`")
+    assert_that(commands.splitlines()[0]).is_equal_to(
+        f"bun add --global --ignore-scripts @lgtm-hq/ai-skills@{version}",
+    )
+    assert_that(readme).contains(
+        f"claude plugin marketplace add lgtm-hq/ai-skills@v{version}`",
+    )
+    assert_that(install).does_not_contain("git clone", "--projector")
+    assert_that(readme.lower()).does_not_contain("unreleased")
+
+
+def test_parity_drift_and_missing_evidence(tmp_path: Path) -> None:
+    """Reject hand edits and distinguish policy results from unassessed hosts."""
+    _write_fake_repo(repo_root=tmp_path)
+    root = tmp_path / "docs/parity/evidence/cursor/ide"
+    for policy, state in (("none", "partial"), ("restricted", "policy-blocked")):
+        path = root / policy / "skill-user-user-explode.yaml"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            f"interface: ide\nversion: '1.0'\npolicy: {policy}\nstate: {state}\n",
+            encoding="utf-8",
+        )
+    readme = tmp_path / "README.md"
+    with pytest.raises(ValueError, match="parity:start"):
+        mod.render_readme(repo_root=tmp_path)
+    with readme.open("a", encoding="utf-8") as stream:
+        stream.write("\n<!-- parity:start -->\n<!-- parity:end -->\n")
+    args = ["--repo-root", str(tmp_path)]
+    assert_that(mod.main(args)).is_zero()
+    rendered = readme.read_text(encoding="utf-8")
+    assert_that(rendered).contains(
+        "IDE 1.0 partial",
+        "| `-a copilot` | `~/.copilot/skills` | unverified |",
+        "| Core Workflow |",
+    )
+    assert_that(rendered).does_not_contain("policy-blocked")
+    assert_that(mod.main([*args, "--check"])).is_zero()
+    readme.write_text(rendered.replace("partial", "supported"), encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        mod.main([*args, "--check"])
+    assert_that(exc.value.code).is_equal_to(1)
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ("", "must be a mapping"),
+        ("- ide\n", "must be a mapping"),
+        ("interface: ide\nversion: '1.0'\n", "string 'state'"),
+        ("interface: 1\nversion: '1.0'\nstate: partial\n", "string 'interface'"),
+        ("interface: ide\nversion: true\nstate: partial\n", "string 'version'"),
+        (
+            "interface: ide\nversion: '1.0'\nstate: partial\npolicy: [x]\n",
+            "'policy' must be a string",
+        ),
+    ],
+)
+def test_parity_rejects_malformed_evidence(
+    tmp_path: Path,
+    content: str,
+    message: str,
+) -> None:
+    """Name the evidence file when a record is empty, not a mapping or incomplete."""
+    _write_fake_repo(repo_root=tmp_path)
+    path = (
+        tmp_path / "docs/parity/evidence/cursor/ide/none/skill-user-user-explode.yaml"
+    )
+    path.parent.mkdir(parents=True)
+    path.write_text(content, encoding="utf-8")
+    with tmp_path.joinpath("README.md").open("a", encoding="utf-8") as stream:
+        stream.write("\n<!-- parity:start -->\n<!-- parity:end -->\n")
+    with pytest.raises(mod.ParityEvidenceError, match=message) as exc:
+        mod.render_readme(repo_root=tmp_path)
+    assert_that(str(exc.value)).contains(
+        "docs/parity/evidence/cursor/ide/none/skill-user-user-explode.yaml",
+    )
+
+
+def test_parity_accepts_numeric_version(tmp_path: Path) -> None:
+    """Render an unquoted numeric version instead of failing on its type."""
+    _write_fake_repo(repo_root=tmp_path)
+    path = (
+        tmp_path / "docs/parity/evidence/cursor/ide/none/skill-user-user-explode.yaml"
+    )
+    path.parent.mkdir(parents=True)
+    path.write_text("interface: ide\nversion: 2\nstate: partial\n", encoding="utf-8")
+    with tmp_path.joinpath("README.md").open("a", encoding="utf-8") as stream:
+        stream.write("\n<!-- parity:start -->\n<!-- parity:end -->\n")
+    assert_that(mod.render_readme(repo_root=tmp_path)).contains("IDE 2 partial")
 
 
 def test_repo_readme_plugin_suffix_matches_marketplace_name() -> None:
@@ -184,7 +282,8 @@ def test_repo_readme_plugin_suffix_matches_marketplace_name() -> None:
 
     assert_that(readme).contains(f"claude plugin install git-pr@{name}")
     assert_that(readme).contains(f"copilot plugin install git-pr@{name}")
-    assert_that(readme).contains(f"~/.cursor/plugins/local/{name}")
+    gateway = (repo_root / "docs/legacy-v1.md").read_text(encoding="utf-8")
+    assert_that(gateway).contains(f"~/.cursor/plugins/local/{name}")
 
 
 def test_render_readme_syncs_version_pins_to_pyproject(tmp_path: Path) -> None:
