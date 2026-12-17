@@ -6,7 +6,7 @@
 UV_VERSION="0.13.17"
 # Checksum consumed by scripts sourcing this file.
 # shellcheck disable=SC2034
-UV_INSTALLER_SHA256="ff643032562f2ad4a85b0553e8c00193521b244b8dfbabaa8b10d4a02b8969b7"
+UV_INSTALLER_SHA256="36f357cce9558b7679f91d20c67afb0f8d48f5d782c377683ce72bf85f1142bc"
 # URL consumed by scripts sourcing this file.
 # shellcheck disable=SC2034
 UV_INSTALLER_URL="https://astral.sh/uv/${UV_VERSION}/install.sh"
