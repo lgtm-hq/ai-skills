@@ -60,7 +60,7 @@ jobs:
     with:
       job-name: Build and check documentation site
       test-job-name: Test documentation site
-      node-version: '24'
+      node-version: '26'
       package-manager: bun
       site-working-directory: apps/site
       cache-dependency-path: apps/site/bun.lock
@@ -144,7 +144,7 @@ jobs:
         # yamllint disable-line rule:line-length
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24'
+          node-version: '26'
       - name: Build site at the root base
         env:
           ASTRO_BASE: /
@@ -162,7 +162,7 @@ jobs:
           url: http://127.0.0.1:4321/
           package-manager: bun
           bun-version: ${{ steps.bun-version.outputs.bun-version }}
-          node-version: '24'
+          node-version: '26'
           install-dependencies: 'false'
           working-directory: apps/site
           config-path: lighthouserc.json
