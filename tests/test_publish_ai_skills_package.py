@@ -31,7 +31,9 @@ ARCHIVES = [
 # A recording npm client backed by a directory: `publish` stores the record
 # the registry would serve, `view` answers from it or reports E404. A
 # `lookup-error` file makes every view fail; names listed in `unlisted` are
-# accepted by publish but never become visible.
+# accepted by publish but never become visible; `lag` maps names to how many
+# verification views report E404 before the published record shows up. Like
+# npm, a view prints nothing when the record has none of the requested fields.
 NPM_STUB = """
 import base64, hashlib, json, sys, tarfile
 from pathlib import Path
@@ -74,11 +76,21 @@ elif args[0] == "view":
         elif not arg.startswith("--"):
             fields.append(arg)
     path = entry(args[1])
+    lag = root / "lag"
+    if lag.exists() and "version" in fields:
+        left = json.loads(lag.read_text())
+        name = args[1].rpartition("@")[0]
+        if left.get(name, 0) > 0:
+            left[name] -= 1
+            lag.write_text(json.dumps(left))
+            path = root / "absent"
     if not path.exists():
         print(json.dumps({"error": {"code": "E404", "summary": "No match found"}}))
         sys.exit(1)
     record = json.loads(path.read_text())
-    print(json.dumps({field: record[field] for field in fields if field in record}))
+    selected = {field: record[field] for field in fields if field in record}
+    if selected:
+        print(json.dumps(selected))
 """.replace("PROVENANCE_URL", PROVENANCE)
 
 
@@ -104,14 +116,18 @@ def _seed(
     *,
     tag: str = "next",
     provenance: bool = True,
+    dist: tuple[str, ...] = ("dist.integrity", "dist.shasum"),
 ) -> None:
     """Record a version as already on the registry with the given bytes."""
-    record = {
-        "version": VERSION,
-        "dist-tags": {tag: VERSION},
+    digests = {
         "dist.integrity": "sha512-"
         + base64.b64encode(hashlib.sha512(payload).digest()).decode(),
         "dist.shasum": _shasum(payload),
+    }
+    record = {
+        "version": VERSION,
+        "dist-tags": {tag: VERSION},
+        **{field: digests[field] for field in dist},
     }
     if provenance:
         record["dist.attestations.provenance.predicateType"] = PROVENANCE
@@ -212,6 +228,53 @@ def test_rerun_skips_identical_packages_and_publishes_the_rest(release: Path) ->
         assert_that(result.stdout).contains(
             f"already published, identical: {name}@{VERSION}"
         )
+
+
+def test_rerun_with_the_whole_set_identical_publishes_nothing(release: Path) -> None:
+    """A rerun after a verification timeout only re-verifies."""
+    for path, name in ARCHIVES:
+        _seed(release, name, (release / path).read_bytes())
+    result = _run(release, live=True)
+    assert_that(result.returncode).described_as(result.stderr).is_zero()
+    assert_that(_published(release)).is_empty()
+    assert_that(result.stdout).contains("verified 7 packages at 1.2.3 on dist-tag next")
+
+
+def test_lagging_registry_passes_once_it_catches_up(release: Path) -> None:
+    """Verification retries only the packages that are not visible yet."""
+    (release / "lag").write_text(json.dumps({BASE: 2, BASE + "-artifacts": 1}))
+    result = _run(release, live=True, attempts=4)
+    assert_that(result.returncode).described_as(result.stderr).is_zero()
+    assert_that(result.stdout).contains(
+        "check 1/4): " + BASE + "-artifacts " + BASE,
+        "check 2/4): " + BASE + "\n",
+        "verified 7 packages at 1.2.3 on dist-tag next",
+    )
+    views = _calls(release, "view")
+    for name, count in ((BASE, 4), (BASE + "-artifacts", 3), (ARCHIVES[1][1], 2)):
+        checks = [call for call in views if call.startswith(f"view {name}@")]
+        assert_that(checks).described_as(name).is_length(count)
+
+
+@pytest.mark.parametrize(
+    ("dist", "message"),
+    [
+        ((), "returned no dist digests for " + BASE),
+        (("dist.integrity",), "unexpected npm view output for " + BASE),
+    ],
+)
+def test_lookup_without_digests_fails_without_publishing(
+    release: Path, dist: tuple[str, ...], message: str
+) -> None:
+    """Only E404 means absent; a record without both digests is unknown."""
+    path, name = ARCHIVES[-1]
+    _seed(release, name, (release / path).read_bytes(), dist=dist)
+    result = _run(release, live=True)
+    assert_that(result.returncode).is_not_zero()
+    assert_that(_published(release)).is_empty()
+    assert_that(result.stderr).contains(message)
+    if not dist:
+        assert_that(result.stderr).contains(REGISTRY)
 
 
 def test_different_published_package_fails_before_any_publish(

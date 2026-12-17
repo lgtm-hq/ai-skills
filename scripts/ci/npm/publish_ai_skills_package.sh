@@ -37,7 +37,7 @@ done
 
 [[ "${LIVE:-0}" == 1 ]] || exit 0
 
-# Print the registry's dist digests for a spec, nothing if it is not published.
+# Print the registry's dist digests for a spec, nothing if npm reports E404.
 # Any failure other than npm's E404 is fatal: an unknown state is not "absent".
 # npm 11 (bundled with the Node used in CI) prints the --json error object on
 # stdout, and stderr carries only the human-readable lines.
@@ -47,9 +47,13 @@ registry_digests() {
   out="$(npm view "$spec" dist.integrity dist.shasum --json --registry "$NPM_REGISTRY" 2>"$err")" || rc=$?
   if ((rc == 0)); then
     rm -f "$err"
-    # Older npm clients report a missing version of an existing package as
-    # empty output; npm 11 reports E404 instead.
-    [[ -z "${out//[[:space:]]/}" ]] && return 0
+    # Only E404 means absent. Empty output with exit 0 (for example a mirror
+    # whose version record lacks the dist fields) is an unknown state.
+    if [[ -z "${out//[[:space:]]/}" ]]; then
+      echo "::error::npm view returned no dist digests for $spec from $NPM_REGISTRY;" \
+        "cannot tell whether it is published, refusing to publish" >&2
+      return 1
+    fi
     jq -ce '{integrity: ."dist.integrity", shasum: ."dist.shasum"}
       | select((.integrity | type) == "string" and (.shasum | type) == "string")' \
       <<<"$out" || {
