@@ -39,6 +39,8 @@ done
 
 # Print the registry's dist digests for a spec, nothing if it is not published.
 # Any failure other than npm's E404 is fatal: an unknown state is not "absent".
+# npm 11 (bundled with the Node used in CI) prints the --json error object on
+# stdout, and stderr carries only the human-readable lines.
 registry_digests() {
   local spec="$1" out rc=0 err
   err="$(mktemp)"
@@ -66,13 +68,16 @@ registry_digests() {
   return 1
 }
 
-publish_flags=(--access public --tag "$dist_tag" --registry "$NPM_REGISTRY" --provenance --ignore-scripts)
+# Compare the whole set with the registry before the first write, so a
+# conflicting version stops the run with nothing published. The archives are
+# release assets or a reproducible bun pack, so a rerun yields the same bytes.
+to_publish=()
 for i in "${!archives[@]}"; do
   archive="${archives[$i]}"
   spec="${names[$i]}@$version"
   remote="$(registry_digests "$spec")"
   if [[ -z "$remote" ]]; then
-    npm publish "$archive" "${publish_flags[@]}"
+    to_publish+=("$archive")
     continue
   fi
   integrity="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
@@ -88,25 +93,40 @@ for i in "${!archives[@]}"; do
   exit 1
 done
 
+publish_flags=(--access public --tag "$dist_tag" --registry "$NPM_REGISTRY" --provenance --ignore-scripts)
+for archive in "${to_publish[@]}"; do
+  npm publish "$archive" "${publish_flags[@]}"
+done
+
 # The registry can lag behind a publish; confirm the whole set before success.
+# A skipped package keeps the dist-tag its first publish set. Trusted publishing
+# cannot move dist-tags, so a rerun must use the original tag; otherwise this
+# check fails rather than reporting a release that is not on the tag.
 attempts="${NPM_VERIFY_ATTEMPTS:-6}"
 delay="${NPM_VERIFY_DELAY:-10}"
 pending=("${names[@]}")
+err="$(mktemp)"
+trap 'rm -f "$err"' EXIT
 for ((attempt = 1; ; attempt++)); do
   missing=()
+  : >"$err"
   for name in "${pending[@]}"; do
     out="$(npm view "$name@$version" version dist-tags dist.attestations.provenance.predicateType \
-      --json --registry "$NPM_REGISTRY" 2>/dev/null)" || out=""
+      --json --registry "$NPM_REGISTRY" 2>>"$err")" || true
     jq -e --arg version "$version" --arg tag "$dist_tag" '
       .version == $version and .["dist-tags"][$tag] == $version and
       (.["dist.attestations.provenance.predicateType"] | type == "string" and startswith("https://slsa.dev/provenance/"))' \
-      <<<"$out" >/dev/null 2>&1 || missing+=("$name")
+      <<<"$out" >/dev/null 2>&1 || {
+        missing+=("$name")
+        echo "$name@$version: ${out:-no output}" >>"$err"
+      }
   done
   if ((${#missing[@]} == 0)); then
     echo "verified ${#names[@]} packages at $version on dist-tag $dist_tag with provenance"
     exit 0
   fi
   if ((attempt >= attempts)); then
+    cat "$err" >&2
     echo "::error::not on the registry at $version (dist-tag $dist_tag, with provenance)" \
       "after $attempts checks: ${missing[*]}" >&2
     exit 1

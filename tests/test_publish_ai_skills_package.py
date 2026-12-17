@@ -214,7 +214,7 @@ def test_rerun_skips_identical_packages_and_publishes_the_rest(release: Path) ->
         )
 
 
-def test_different_published_package_fails_before_the_launcher(
+def test_different_published_package_fails_before_any_publish(
     release: Path,
 ) -> None:
     """Registry bytes that differ from the release stop the run, naming both."""
@@ -222,7 +222,7 @@ def test_different_published_package_fails_before_the_launcher(
     _seed(release, name, b"something else")
     result = _run(release, live=True)
     assert_that(result.returncode).is_not_zero()
-    assert_that(_published(release)).is_equal_to([p for p, _ in ARCHIVES[:3]])
+    assert_that(_published(release)).is_empty()
     assert_that(result.stderr).contains(
         f"{name}@{VERSION}",
         _shasum((release / path).read_bytes()),
