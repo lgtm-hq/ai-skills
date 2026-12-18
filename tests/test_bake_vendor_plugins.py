@@ -1062,6 +1062,40 @@ def test_bake_never_edits_tag_text_inside_an_attribute(tmp_path: Path) -> None:
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(
+            '<div title="\n\nfoo "> bar\n\n<a href=../../docs/guide.md?a&#61;b>\n\n'
+            '<img src=x onerror=alert(1) title="">\n',
+            id="block",
+        ),
+        pytest.param(
+            'p <b title="\nfoo "> q <a href=../../docs/guide.md?a&#61;b> r '
+            '<i title="">\n',
+            id="inline",
+        ),
+    ],
+)
+def test_bake_never_adds_quotes_across_blocks(tmp_path: Path, body: str) -> None:
+    """The cross-block breakout inputs are delivered byte for byte."""
+    baked, coverage = _bake_alpha(tmp_path, body)
+    assert_that(baked).ends_with(body)
+    assert_that(coverage).contains("`../../docs/guide.md?a=b` (unrewritable)")
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_bake_rewrites_link_after_stray_markup(tmp_path: Path) -> None:
+    """A ``<script>`` in a code span no longer hides a later link."""
+    prefix = "Add a `<script>` tag\n\n"
+    baked, _coverage = _bake_alpha(
+        tmp_path, prefix + 'See <a href="../../docs/guide.md">x</a>\n'
+    )
+    url = f"https://github.com/owner/example/blob/{_SHA}/docs/guide.md"
+    assert_that(baked).ends_with(prefix + f'See <a href="{url}">x</a>\n')
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
 def test_check_rejects_dead_link_missing_from_bake_lock(tmp_path: Path) -> None:
     """``--check`` accepts only dead links the bake itself recorded."""
     vendor_root = tmp_path / "vendor-src"

@@ -269,8 +269,8 @@ def test_html_edit_outside_html_is_refused() -> None:
         value="x.md",
         html=True,
         image=False,
-        tag_start=body.index("<a"),
-        tag_end=body.index(">") + 1,
+        tag='<a href="x.md">',
+        tag_value=(9, 13),
     )
     edited, refused = apply_edits(body=body, edits=[(fake, "https://h/x.md")])
     assert_that(edited).is_equal_to(body)
@@ -462,3 +462,95 @@ def test_link_after_script_with_lengthening_characters_is_rewritten(tree: Path) 
         f"<script>{'\u0130' * 12}{inside}</script>\n\n"
         f'<a href="{BLOB}/docs/guide.md">in</a>\n'
     )
+
+
+BREAKOUTS = [
+    pytest.param(
+        '<div title="\n\nfoo "> bar\n\n<a href=../docs/guide.md?a&#61;b>\n\n'
+        '<img src=x onerror=alert(1) title="">\n',
+        id="block",
+    ),
+    pytest.param(
+        'p <b title="\nfoo "> q <a href=../docs/guide.md?a&#61;b> r <i title="">\n',
+        id="inline",
+    ),
+]
+
+
+@pytest.mark.parametrize("text", BREAKOUTS)
+def test_quotes_are_never_added_across_blocks(tree: Path, text: str) -> None:
+    """An attribute left open across blocks cannot be closed by an edit."""
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(text)
+    assert_that(output.count('"')).is_equal_to(text.count('"'))
+    assert_that({(item.original, str(item.reason)) for item in outcomes}).contains(
+        ("../docs/guide.md?a=b", "unrewritable")
+    )
+
+
+def test_unquoted_value_needing_quotes_is_refused(tree: Path) -> None:
+    """An unquoted value whose URL would need quotes is refused and reported."""
+    text = "<a href=../docs/guide.md?a&#61;b>g</a>\n"
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(text)
+    assert_that([str(item.reason) for item in outcomes]).is_equal_to(["unrewritable"])
+
+
+def test_many_false_candidates_stop_at_the_parse_budget(tree: Path) -> None:
+    """800 false candidates no longer cost about 2N parses (was 30 s)."""
+    text = "[r](*b*)\n" + "".join(f"x{index}*a ](*b*) z\n" for index in range(800))
+    started = time.perf_counter()
+    output, outcomes = _rewrite(tree, text)
+    assert_that(time.perf_counter() - started).is_less_than(10.0)
+    assert_that(output).is_equal_to(text)
+    assert_that([item.original for item in outcomes]).is_equal_to(["*b*"])
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        pytest.param("Add a `<script>` tag\n\n", id="script-in-code-span"),
+        pytest.param("```html\n<style>\n```\n\n", id="style-in-fence"),
+        pytest.param("if a <b and c then\n\n", id="stray-less-than"),
+        pytest.param("<!-->\n\n", id="empty-comment"),
+        pytest.param("<!--->\n\n", id="empty-comment-dash"),
+    ],
+)
+def test_stray_markup_before_a_link_does_not_hide_it(tree: Path, prefix: str) -> None:
+    """Each HTML token is tokenized on its own, so the link is rewritten."""
+    link = '<a href="../docs/guide.md">x</a>\n'
+    output, outcomes = _rewrite(tree, prefix + "See " + link)
+    assert_that(output).is_equal_to(
+        prefix + f'See <a href="{BLOB}/docs/guide.md">x</a>\n'
+    )
+    assert_that([item.reason for item in outcomes]).is_equal_to([None])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            "<script>\nvar s = \"</scriptx><a href='../docs/guide.md'>\";\n</script>\n",
+            id="longer-end-tag-name",
+        ),
+        pytest.param(
+            '<script><!--<script></script><a href="../docs/guide.md">--></script>\n',
+            id="double-escaped",
+        ),
+    ],
+)
+def test_script_content_is_never_rewritten(tree: Path, text: str) -> None:
+    """Text inside a script, including its escape states, is not markup."""
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(text)
+    assert_that(outcomes).is_empty()
+
+
+def test_noscript_links_are_rewritten(tree: Path) -> None:
+    """Without scripting, <noscript> content is markup like any other."""
+    text = '<noscript><a href="../docs/guide.md">x</a></noscript>\n'
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(
+        f'<noscript><a href="{BLOB}/docs/guide.md">x</a></noscript>\n'
+    )
+    assert_that([item.reason for item in outcomes]).is_equal_to([None])

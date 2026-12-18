@@ -87,3 +87,38 @@ def test_srcset_keeps_commas_inside_urls() -> None:
     assert_that([value[start:end] for start, end in srcset_urls(value)]).is_equal_to(
         ["a,b.png", "c.png", "d.png", "e.png"]
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            "<script><!--<script></script><a href=1>--></script><a href=2>",
+            [("script", 0), ("a", 51)],
+            id="double-escaped-script",
+        ),
+        pytest.param(
+            "<script><!--</script><a href=1>",
+            [("script", 0), ("a", 21)],
+            id="escaped-script-closes",
+        ),
+        pytest.param(
+            "<script><!--></script><a href=1>",
+            [("script", 0), ("a", 22)],
+            id="empty-escape",
+        ),
+        pytest.param("<!--><a href=1>", [("a", 5)], id="empty-comment"),
+        pytest.param("<!---><a href=1>", [("a", 6)], id="empty-comment-dash"),
+        pytest.param("<!-- x --!><a href=1>", [("a", 11)], id="bang-comment-end"),
+        pytest.param(
+            "<noscript><a href=1></noscript>",
+            [("noscript", 0), ("a", 10)],
+            id="noscript-is-markup",
+        ),
+    ],
+)
+def test_comments_and_script_states_follow_the_tokenizer(
+    text: str, expected: list[tuple[str, int]]
+) -> None:
+    """Comments end and script escape states as the HTML tokenizer has them."""
+    assert_that(_names(text)).is_equal_to(expected)

@@ -20,6 +20,8 @@ _WHITESPACE = " \t\n\r\f"
 # a string's length (U+0130 becomes two code points) and maps some non-ASCII
 # letters to ASCII (U+212A KELVIN SIGN becomes "k").
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+# Raw-text elements as rendered without scripting (GitHub, most viewers), so
+# <noscript> content is ordinary markup. <script> has its own escape states.
 _RAW_TEXT = frozenset(
     {
         "script",
@@ -30,7 +32,6 @@ _RAW_TEXT = frozenset(
         "iframe",
         "noembed",
         "noframes",
-        "noscript",
         "plaintext",
     }
 )
@@ -104,13 +105,26 @@ def ascii_lower(text: str) -> str:
     return text.translate(_ASCII_LOWER)
 
 
+def _closing(name: str) -> str:
+    """Pattern for an appropriate end tag, ASCII case-insensitive.
+
+    Args:
+        name: Lower-case element name.
+
+    Returns:
+        Regular expression source matching ``</name`` before a delimiter.
+    """
+    return "</" + re.escape(name) + r"(?=[ \t\n\r\f/>])"
+
+
 def _raw_text_end(text: str, name: str, index: int) -> int:
     """Find where a raw-text element's content ends, on the original text.
 
     The search is case-insensitive for ASCII only and runs on ``text``
     itself, so the returned offset is always an offset into ``text``. Like
     the HTML tokenizer, ``</name`` closes the element only when whitespace,
-    ``/`` or ``>`` follows.
+    ``/`` or ``>`` follows. ``<script>`` follows the tokenizer's escaped and
+    double-escaped states, so ``<!--<script></script>-->`` does not end it.
 
     Args:
         text: Input.
@@ -120,11 +134,66 @@ def _raw_text_end(text: str, name: str, index: int) -> int:
     Returns:
         Offset of the closing ``</name``, or the end of the input.
     """
-    pattern = re.compile(
-        "</" + re.escape(name) + r"(?=[ \t\n\r\f/>])", flags=re.IGNORECASE | re.ASCII
+    flags = re.IGNORECASE | re.ASCII
+    if name != "script":
+        match = re.compile(_closing(name), flags).search(text, index)
+        return len(text) if match is None else match.start()
+    data = re.compile("<!--|" + _closing("script"), flags)
+    escaped = re.compile(
+        "-->|" + _closing("script") + r"|<script(?=[ \t\n\r\f/>])", flags
     )
-    match = pattern.search(text, index)
-    return len(text) if match is None else match.start()
+    double = re.compile("-->|" + _closing("script"), flags)
+    state = "data"
+    while True:
+        if state == "data":
+            match = data.search(text, index)
+            if match is None:
+                return len(text)
+            if match[0].startswith("</"):
+                return match.start()
+            # "<!-->" and "<!--->" end the escape at once: let the dashes count.
+            state, index = "escaped", match.end() - 2
+        elif state == "escaped":
+            match = escaped.search(text, index)
+            if match is None:
+                return len(text)
+            if match[0] == "-->":
+                state, index = "data", match.end()
+            elif match[0].startswith("</"):
+                return match.start()
+            else:
+                state, index = "double", match.end()
+        else:
+            match = double.search(text, index)
+            if match is None:
+                return len(text)
+            state = "data" if match[0] == "-->" else "escaped"
+            index = match.end()
+
+
+def _comment_end(text: str, index: int) -> int:
+    """Find the end of a comment starting at ``index`` as the tokenizer does.
+
+    ``<!-->`` and ``<!--->`` are complete (empty) comments; otherwise the
+    comment ends at ``-->`` or ``--!>``.
+
+    Args:
+        text: Input.
+        index: Offset of ``<!--``.
+
+    Returns:
+        Offset just after the comment, or the end of the input.
+    """
+    if text.startswith("<!-->", index):
+        return index + 5
+    if text.startswith("<!--->", index):
+        return index + 6
+    ends = [
+        found + len(marker)
+        for marker in ("-->", "--!>")
+        if (found := text.find(marker, index + 4)) >= 0
+    ]
+    return min(ends, default=len(text))
 
 
 def _skip_whitespace(text: str, index: int) -> int:
@@ -206,8 +275,7 @@ def tags(text: str) -> Iterator[Tag]:
     index = 0
     while (index := text.find("<", index)) >= 0:
         if text.startswith("<!--", index):
-            close = text.find("-->", index + 4)
-            index = len(text) if close < 0 else close + 3
+            index = _comment_end(text, index)
             continue
         following = text[index + 1 : index + 2]
         if following in {"!", "?"}:

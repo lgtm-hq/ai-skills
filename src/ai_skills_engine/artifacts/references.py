@@ -3,6 +3,7 @@
 import html as html_text
 import json
 import re
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
@@ -32,6 +33,9 @@ _HTML_LINKS = {"a": frozenset({"href"}), "img": frozenset({"src", "srcset"})}
 _UNQUOTED_UNSAFE = re.compile(r"""[\s"'=<>`]""")
 _HTML_TOKENS = frozenset({"html_inline", "html_block"})
 _CODE_TOKENS = frozenset({"fence", "code_block", "code_inline"})
+# Parses the positional proof may spend on one file before it gives up and
+# reports the remaining candidates as unrewritable.
+PROOF_PARSES = 64
 _RELATIVE = re.compile(r"""(?<![\w/])(?:\.\.?/)+[^\s<>"'`\[\](){}]+""")
 
 
@@ -117,8 +121,8 @@ class Destination:
         uses: How often the parser reports it (a reference definition counts
             once per use); zero for HTML.
         quoted: Whether an HTML value sits inside quotes.
-        tag_start: Offset of the HTML tag containing the value.
-        tag_end: Offset just after that tag.
+        tag: Source text of the HTML tag containing the value.
+        tag_value: ``(start, end)`` of the value within ``tag``.
     """
 
     start: int
@@ -128,8 +132,8 @@ class Destination:
     image: bool
     uses: int = 0
     quoted: bool = True
-    tag_start: int = 0
-    tag_end: int = 0
+    tag: str = ""
+    tag_value: tuple[int, int] = (0, 0)
 
 
 @dataclass(frozen=True)
@@ -143,8 +147,8 @@ class _Candidate:
         html: Whether the span is an HTML attribute value.
         image: Whether an HTML candidate is an image source.
         quoted: Whether an HTML value sits inside quotes.
-        tag_start: Offset of the containing HTML tag.
-        tag_end: Offset just after that tag.
+        tag: Source text of the containing HTML tag.
+        tag_value: ``(start, end)`` of the value within ``tag``.
     """
 
     start: int
@@ -153,8 +157,8 @@ class _Candidate:
     html: bool
     image: bool = False
     quoted: bool = True
-    tag_start: int = 0
-    tag_end: int = 0
+    tag: str = ""
+    tag_value: tuple[int, int] = (0, 0)
 
 
 def _destination_start(body: str, start: int) -> int:
@@ -214,6 +218,103 @@ def _link_attributes(text: str) -> Iterator[tuple[Tag, Attribute, int, int]]:
                 yield tag, attribute, attribute.start, attribute.end
 
 
+def _line_mapper(
+    content: str, lines: Sequence[str], starts: Sequence[int], first: int
+) -> Callable[[int], int | None]:
+    """Map offsets in a token's content back to the body.
+
+    CommonMark strips container prefixes and indentation from the lines of a
+    block, so each content line is matched as a suffix of its body line.
+
+    Args:
+        content: Token content.
+        lines: Body lines without line endings.
+        starts: Body offset of each line.
+        first: Body line of the content's first line.
+
+    Returns:
+        Content offset to body offset, or None when a line cannot be matched.
+    """
+    content_lines = content.split("\n")
+    content_starts, offset = [], 0
+    bases: list[int | None] = []
+    for number, line in enumerate(content_lines):
+        content_starts.append(offset)
+        offset += len(line) + 1
+        index = first + number
+        if index >= len(lines):
+            bases.append(None)
+            continue
+        source = lines[index].rstrip("\r")
+        trimmed = source.rstrip()
+        if source.endswith(line):
+            bases.append(starts[index] + len(source) - len(line))
+        elif trimmed.endswith(line):
+            bases.append(starts[index] + len(trimmed) - len(line))
+        else:
+            bases.append(None)
+
+    def mapped(position: int) -> int | None:
+        number = bisect_right(content_starts, position) - 1
+        base = bases[number]
+        return None if base is None else base + position - content_starts[number]
+
+    return mapped
+
+
+def _html_candidates(body: str) -> Iterator[_Candidate]:
+    """Read link attributes from each HTML token CommonMark produced.
+
+    Tokenizing each HTML token on its own keeps a stray ``<`` in prose or
+    code from shifting the scan. Each value is mapped back to the body and
+    must read the same there, or it is not a candidate (and is reported).
+
+    Args:
+        body: Markdown body.
+
+    Yields:
+        HTML candidates.
+    """
+    lines = body.split("\n")
+    starts, offset = [], 0
+    for line in lines:
+        starts.append(offset)
+        offset += len(line) + 1
+    for token in _COMMONMARK.parse(src=body):
+        if token.map is None:
+            continue
+        if token.type == "html_block":
+            pieces = [(token.content, 0)]
+        elif token.type == "inline" and token.children:
+            pieces, cursor = [], 0
+            for child in token.children:
+                if child.type != "html_inline":
+                    continue
+                found = token.content.find(child.content, cursor)
+                if found >= 0:
+                    pieces.append((child.content, found))
+                    cursor = found + len(child.content)
+        else:
+            continue
+        mapper = _line_mapper(token.content, lines, starts, token.map[0])
+        for text, base in pieces:
+            for tag, attribute, start, end in _link_attributes(text):
+                literal = text[start:end]
+                at = None if "\n" in literal else mapper(base + start)
+                if at is None or body[at : at + len(literal)] != literal:
+                    continue
+                yield _Candidate(
+                    start=at,
+                    end=at + len(literal),
+                    value=html_text.unescape(literal),
+                    html=True,
+                    image=tag.name == "img",
+                    quoted=attribute.quote != "",
+                    tag=text[tag.start : tag.end],
+                    tag_value=(start - tag.start, end - tag.start),
+                )
+
+
 def _candidates(body: str, known: frozenset[str]) -> list[_Candidate]:
     """Locate every span that may be a destination, without proving it.
 
@@ -239,19 +340,7 @@ def _candidates(body: str, known: frozenset[str]) -> list[_Candidate]:
             found.append(
                 _Candidate(start=start, end=parsed.pos, value=value, html=False)
             )
-    for tag, attribute, start, end in _link_attributes(body):
-        found.append(
-            _Candidate(
-                start=start,
-                end=end,
-                value=html_text.unescape(body[start:end]),
-                html=True,
-                image=tag.name == "img",
-                quoted=attribute.quote != "",
-                tag_start=tag.start,
-                tag_end=tag.end,
-            )
-        )
+    found.extend(_html_candidates(body))
     kept: list[_Candidate] = []
     for item in sorted(found, key=lambda item: (item.start, item.end)):
         if not kept or item.start >= kept[-1].end:
@@ -367,7 +456,8 @@ def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
     the token structure and the original destinations exactly. When it does
     not, the candidates are split and proven in halves, so a false candidate
     is tied to its position and excluded on its own (one parse when nothing
-    is wrong; a few more per false candidate).
+    is wrong; a few more per false candidate). The halving stops after
+    :data:`PROOF_PARSES` parses; candidates not proven by then are reported.
 
     Args:
         body: Markdown body without frontmatter.
@@ -404,8 +494,15 @@ def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
             return None
         return proof
 
+    budget = [PROOF_PARSES]
+
     def prove(indices: Sequence[int]) -> list[int]:
-        if not indices or substitute(indices) is not None:
+        if not indices:
+            return []
+        if budget[0] <= 0:
+            return []
+        budget[0] -= 1
+        if substitute(indices) is not None:
             return list(indices)
         if len(indices) == 1:
             return []
@@ -448,8 +545,8 @@ def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
             html=True,
             image=candidates[index].image,
             quoted=candidates[index].quoted,
-            tag_start=candidates[index].tag_start,
-            tag_end=candidates[index].tag_end,
+            tag=candidates[index].tag,
+            tag_value=candidates[index].tag_value,
         )
         for index in real_html
         if candidates[index].html
@@ -462,42 +559,43 @@ def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
     return tuple(sorted(proven, key=lambda item: item.start)), unproven
 
 
-def _html_value(destination: Destination, new: str) -> str:
-    """Write a replacement HTML attribute value safely.
+def _html_value(destination: Destination, new: str) -> str | None:
+    """Write a replacement HTML attribute value without adding any quote.
+
+    The value is entity-escaped, so it carries no quote character. An
+    unquoted value that would need quoting is refused: a quote added here
+    could close an attribute the rendered document still has open.
 
     Args:
         destination: Proven HTML destination of a real attribute.
         new: Replacement URL.
 
     Returns:
-        Entity-escaped value, quoted only when the tokenized attribute was
-        unquoted and the new value needs quotes.
+        Replacement text for the value span, or None to refuse the edit.
     """
     escaped = html_text.escape(new, quote=True)
     if not destination.quoted and _UNQUOTED_UNSAFE.search(escaped):
-        return f'"{escaped}"'
+        return None
     return escaped
 
 
-def _tag_keeps_shape(body: str, destination: Destination, value: str) -> bool:
+def _tag_keeps_shape(destination: Destination, value: str) -> bool:
     """Check one HTML edit against its own tag before applying it.
 
     The edited tag must tokenize to exactly one tag with the same name and
-    attribute names, and the edited attribute must decode to the new URL.
+    attribute names, spanning the whole edited text.
 
     Args:
-        body: Original body.
         destination: Proven HTML destination.
-        value: Escaped replacement text for its span.
+        value: Replacement text for its value span.
 
     Returns:
         Whether the edit leaves the tag's shape intact.
     """
-    source = body[destination.tag_start : destination.tag_end]
-    start = destination.start - destination.tag_start
-    end = destination.end - destination.tag_start
-    edited = source[:start] + value + source[end:]
-    before, after = list(html_tags.tags(source)), list(html_tags.tags(edited))
+    start, end = destination.tag_value
+    edited = destination.tag[:start] + value + destination.tag[end:]
+    before = list(html_tags.tags(destination.tag))
+    after = list(html_tags.tags(edited))
     return (
         len(before) == len(after) == 1
         and before[0].signature() == after[0].signature()
@@ -512,12 +610,12 @@ def apply_edits(
     """Replace destination spans in one pass and verify the result once.
 
     Markdown destinations are written in angle brackets; HTML attribute values
-    are entity-escaped in place. Each HTML edit must first keep its own tag's
-    name and attribute names, or it is refused. The edited body is then
-    reparsed once: its token structure and code, its Markdown destinations
-    and every HTML tag's name and attribute names must be as expected. When
-    that fails with HTML edits, they are all refused and the Markdown edits
-    are verified alone.
+    are entity-escaped in place and never gain a quote. Each HTML edit must
+    first keep its own tag's name and attribute names, or it is refused. The
+    edited body is then reparsed once: its token structure and code, its
+    Markdown destinations and every HTML tag's name and attribute names must
+    be as expected. When that fails with HTML edits, they are all refused and
+    the Markdown edits are verified alone.
 
     Args:
         body: Markdown body the destinations were proven in.
@@ -536,7 +634,7 @@ def apply_edits(
     for destination, new in ordered:
         if destination.html:
             value = _html_value(destination, new)
-            if not _tag_keeps_shape(body, destination, value):
+            if value is None or not _tag_keeps_shape(destination, value):
                 refused.add(destination)
                 continue
             planned.append((destination, value))
