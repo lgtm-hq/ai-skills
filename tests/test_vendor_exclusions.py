@@ -890,7 +890,7 @@ def test_bake_escapes_reasons_in_coverage(tmp_path: Path) -> None:
     coverage = (tmp_path / "plugins-baked/COVERAGE.md").read_text(encoding="utf-8")
     assert_that(coverage).contains(
         "- `example-vendor`: EXCLUDED `skills/beta` by `skills/beta`: "
-        r"See \`x\`, \*y\*, \[link\](https://example.test) and \<b\>\!"
+        r"See \`x\`, \*y\*, \[link\](https\://example.test) and \<b\>\!"
     )
 
 
