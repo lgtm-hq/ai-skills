@@ -57,7 +57,7 @@ jobs:
     with:
       egress-policy: block
       job-name: '🛠️ Lintro Code Quality'
-      tooling-ref: '9f2b1698caade148e31967969a008b96983196cf' # v0.125.0
+      tooling-ref: 'd32fe5be31c94d894616db15e433f7ec76865bd3' # v0.126.0
       # Override the reusable default so CI matches
       # pyproject.toml's canonical lintro pin and validate-lintro-version.yml.
       # yamllint disable-line rule:line-length
@@ -70,11 +70,11 @@ jobs:
       && github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.fork == false
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-quality-summary.yml@9f2b1698caade148e31967969a008b96983196cf # v0.125.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-publish-quality-summary.yml@d32fe5be31c94d894616db15e433f7ec76865bd3 # v0.126.0
     with:
       egress-policy: block
       exit-code: ${{ needs.quality.outputs.exit-code }}
-      tooling-ref: '9f2b1698caade148e31967969a008b96983196cf' # v0.125.0
+      tooling-ref: 'd32fe5be31c94d894616db15e433f7ec76865bd3' # v0.126.0
     permissions:
       contents: read
       pull-requests: write
@@ -83,12 +83,12 @@ jobs:
     name: Run pytest suite
     needs: quality
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-python.yml@9f2b1698caade148e31967969a008b96983196cf # v0.125.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-test-python.yml@d32fe5be31c94d894616db15e433f7ec76865bd3 # v0.126.0
     with:
       egress-policy: block
       python-version: '3.13'
       test-path: tests
-      tooling-ref: '9f2b1698caade148e31967969a008b96983196cf' # v0.125.0
+      tooling-ref: 'd32fe5be31c94d894616db15e433f7ec76865bd3' # v0.126.0
     permissions:
       # actions: write is required at compile time by the reusable
       # workflow's aggregate job (matrix mode only, skipped here), which
@@ -102,12 +102,12 @@ jobs:
   validate:
     needs: quality
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-validate.yml@9f2b1698caade148e31967969a008b96983196cf # v0.125.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-validate.yml@d32fe5be31c94d894616db15e433f7ec76865bd3 # v0.126.0
     with:
       job-name: '📚 Validate Skill Structure'
       setup-commands: bash scripts/install-validate-deps.sh
       script: scripts/validate.sh
-      tooling-ref: '9f2b1698caade148e31967969a008b96983196cf' # v0.125.0
+      tooling-ref: 'd32fe5be31c94d894616db15e433f7ec76865bd3' # v0.126.0
       egress-policy: block
       egress-preset: github-tooling
       # Harden-runner pre reads inputs only. setup installs ripgrep via apt and
@@ -162,12 +162,12 @@ jobs:
       contents: read
       pull-requests: write
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-validate.yml@9f2b1698caade148e31967969a008b96983196cf # v0.125.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-validate.yml@d32fe5be31c94d894616db15e433f7ec76865bd3 # v0.126.0
     with:
       job-name: '🍞 Bake vendor plugins'
       setup-commands: bash scripts/install-validate-deps.sh
       script: scripts/ci/bake_vendor_plugins_gate.sh
-      tooling-ref: '9f2b1698caade148e31967969a008b96983196cf' # v0.125.0
+      tooling-ref: 'd32fe5be31c94d894616db15e433f7ec76865bd3' # v0.126.0
       egress-policy: block
       egress-preset: github-tooling
       # Same allowlist as validate: uv/PyPI plus GitHub tarball hosts.
@@ -218,12 +218,12 @@ jobs:
       contents: read
       pull-requests: write
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-validate.yml@9f2b1698caade148e31967969a008b96983196cf # v0.125.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-validate.yml@d32fe5be31c94d894616db15e433f7ec76865bd3 # v0.126.0
     with:
       job-name: '🔒 Lock check and offline build'
       setup-commands: bash scripts/install-validate-deps.sh
       script: scripts/ci/lock_build_gate.sh
-      tooling-ref: '9f2b1698caade148e31967969a008b96983196cf' # v0.125.0
+      tooling-ref: 'd32fe5be31c94d894616db15e433f7ec76865bd3' # v0.126.0
       egress-policy: block
       egress-preset: github-tooling
       # Same allowlist as the vendor bake: uv/PyPI plus GitHub tarball hosts.
