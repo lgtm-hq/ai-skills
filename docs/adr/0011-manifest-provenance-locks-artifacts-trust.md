@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-11-01
 - Amended by: [ADR 0012](./0012-vendor-content-policy.md) (vendor content
-  policy, proposed)
+  policy, accepted)
 
 ## Context
 
@@ -193,8 +193,9 @@ resolve to that capability or a resource in its declared closure.
 [ADR 0012](./0012-vendor-content-policy.md) section 3 scopes this closure rule
 to functional resources, the files a capability needs in order to work. Links
 in vendor documentation that point outside the payload are rewritten to the
-pinned upstream URL instead of being bundled. Missing, undeclared and unsafe
-targets fail the build, including references several hops away. Cycles are
+pinned upstream URL instead of being bundled. For functional resources,
+missing, undeclared and unsafe targets still fail the build, including
+references several hops away. Cycles are
 permitted only when their complete closure is declared.
 
 Projection feeds the normal inventory, selection, ingestion, lineage, deny and

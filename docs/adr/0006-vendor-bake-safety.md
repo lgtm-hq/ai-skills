@@ -1,9 +1,9 @@
 # ADR 0006: Vendor bake safety: no execute, path rejection, coverage reports
 
-- Status: Accepted
+- Status: Accepted (amended 2026-12-17)
 - Date: 2026-08-27
 - Amended by: [ADR 0012](./0012-vendor-content-policy.md) (vendor content
-  policy, proposed)
+  policy, accepted)
 - Evidence: [plugin-engine-lab DECISIONS.md][lab-decisions]
   (coverage report; symlink/path-escape validation; caveman hooks)
 
@@ -36,6 +36,10 @@ guessing: location carries meaning.
 **Never execute vendor content** during bake or install. Hooks and other
 runnable vendor files are an explicit trust decision; default is omit
 (caveman baked skills-only in the lab).
+[ADR 0012](./0012-vendor-content-policy.md) section 1 replaces the omit
+default: runnable vendor files are delivered, not dropped, and stay denied by
+default until a consumer grants them under
+[ADR 0011](./0011-manifest-provenance-locks-artifacts-trust.md).
 
 **Reject** symlinks at bake time, with two documented exceptions.
 Content-free navigation aliases outside every ingested tree (declared

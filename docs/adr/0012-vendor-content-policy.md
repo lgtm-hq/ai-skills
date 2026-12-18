@@ -1,6 +1,6 @@
 # ADR 0012: Vendor content policy
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-17
 - Amends: [ADR 0006](./0006-vendor-bake-safety.md) (vendor bake safety),
   [ADR 0011](./0011-manifest-provenance-locks-artifacts-trust.md) (manifest,
@@ -27,15 +27,15 @@ whole.
 ### 1. Distributor, not editor
 
 Per vendor, ai-skills decides the pin, the declared slice (which roots and which
-roles) and the license. Inside a declared slice every valid item is delivered,
-with its README. Nothing is removed for preference.
+roles) and the license. Inside a declared slice, ai-skills delivers everything
+the vendor offers, each item in its own role: skills, agents, MCP servers, hooks,
+instructions, workflows, scripts, and the interdependent files those items need
+to work. Each skill ships with its README. Nothing is removed for preference.
 
-Everything a vendor offers is in scope for delivery through the unified
-interface: skills, instructions, agents, workflows, hooks and MCP servers.
-Lifecycle and integration capabilities stay denied by default and run only under
-a consumer grant (ADR 0011). They are delivered, not dropped. Until the adapters
-for those roles exist, the coverage report lists them as present upstream and
-not yet deliverable.
+Executable surfaces stay governed by the trust policy in ADR 0011. They are
+denied by default and run only after a consumer grants them. They are delivered,
+not dropped. Until the adapters for a role exist, the coverage report lists its
+items as present upstream and not yet deliverable.
 
 This replaces the sentence "Bake is a curation contract, not a mirror" in ADR 0006.
 
@@ -117,11 +117,11 @@ the pin does not move until they are resolved.
 
 Known limit. Vendor content is not committed
 ([ADR 0007](./0007-publish-time-vendor-bake.md)), so these checks read the
-manifest, the lock and the generated catalog. They do not read the vendor's
-prose or scripts. An automated content review of the delivered files is planned
-as backlog work ([#745](https://github.com/lgtm-hq/ai-skills/issues/745)) and is
-not part of this decision. Until it exists, nothing reads the vendor's prose or
-scripts, neither a person nor a model. Meanwhile, three things protect consumers
+manifest, the lock and the generated catalog. No person and no model reads the
+vendor's prose or scripts until an automated content review of the delivered
+files exists. That review is backlog work
+([#745](https://github.com/lgtm-hq/ai-skills/issues/745)) and is not part of
+this decision. Meanwhile, three things protect consumers
 from a hostile revision: executable surfaces are denied by default and grants
 bind the delivered digest (ADR 0011); merging does not publish; a pin can be
 held or a vendor retired under section 5.
@@ -146,7 +146,3 @@ plane.
   the pin. Change reports are computed from source bytes plus the rewrite list.
 - Following moved targets needs commit history in the source cache and a lock
   format change.
-- Between now and the content review, no reviewer reads vendor prose or scripts.
-- The caveman `artifactResources` block is deleted. Caveman's three cavecrew
-  agents ship as agents (role `specialist`) under section 1, not as resources of
-  the `cavecrew` skill.
