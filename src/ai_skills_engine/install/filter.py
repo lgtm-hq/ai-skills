@@ -16,6 +16,7 @@ from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.inventory import Inventory
 from ai_skills_engine.install.policy import Policy
 from ai_skills_engine.install.selectors import DenyRule, Selector, SelectorKind
+from ai_skills_engine.manifest.policy import requirement_reason, role_block_reason
 from ai_skills_engine.trust.evaluate import evaluate
 from ai_skills_engine.trust.surface import EXECUTABLE
 
@@ -111,7 +112,9 @@ def _removed(
             prefix = "policy-blocked: " if record["role"] in EXECUTABLE else ""
             removed[key] = prefix + hit.reason()
         elif roles is not None and record["role"] not in roles:
-            removed[key] = f"policy-blocked: role {record['role']}"
+            removed[key] = "policy-blocked: " + role_block_reason(
+                role=record["role"], rules=policy.role_rules(record["role"])
+            )
         elif record["role"] in EXECUTABLE:
             reason, _ = evaluate(record=record, policy=policy)
             if reason:
@@ -159,6 +162,25 @@ def filter_inventory(
         policy,
     )
     kept = sorted(key for key in inventory.capabilities if key not in removed)
+    # Install selects whole packages, so every capability arrives by default:
+    # one that requires a role the consumer blocks is left out and reported
+    # with the blocking rules, instead of failing the whole selection.
+    role_blocked = {
+        key: reason.removeprefix("policy-blocked: ")
+        for key, reason in removed.items()
+        if key in inventory.capabilities
+        and policy.role_rules(inventory.capabilities[key]["role"])
+        and reason.startswith("policy-blocked: role ")
+    }
+    for key in list(kept):
+        blocked = {
+            target: role_blocked[target]
+            for target in inventory.closure(key)[0]
+            if target in role_blocked
+        }
+        if blocked:
+            removed[key] = "policy-blocked: " + requirement_reason(blocked=blocked)
+            kept.remove(key)
     violations = []
     for key in kept:
         capabilities, resources = inventory.closure(key)

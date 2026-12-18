@@ -54,7 +54,9 @@ and [agent documentation contract](docs/agent-native.md).
   anchors would update multiple vendors. Repository, branch and other field
   spellings retain their existing validation rules.
   Legacy output rejects payload roles/paths it cannot represent; it never
-  invents install behavior for newer declarations.
+  invents install behavior for newer declarations. One `requires` edge is
+  representable: a mapped skill requiring an agent its own package lists under
+  `agents`, because the legacy plugin always ships those agents.
   `uv run ai-skills-engine inventory --json` observes local payloads, stable
   qualified IDs, sorted SHA-256/mode records, direct declared edges and shared
   resources. Both inventory and `manifest validate` include inventory diagnostics
@@ -477,7 +479,10 @@ Per plugin:
   guess. Duplicate YAML keys are rejected.
 - `agents` — optional non-empty list of kebab-case agent markdown
   component names (the stem of `agents/*.md` files to ingest). Omit the
-  key rather than `null`. This is not a host-id allowlist.
+  key rather than `null`. This is not a host-id allowlist. Each agent is
+  also a `specialist` capability in the artifact plane; a skill that needs
+  one declares it under `capabilities.<skill>.requires` (for example
+  `caveman/caveman:specialist/cavecrew-builder`).
 
 ```yaml
     plugins:
@@ -529,6 +534,18 @@ is the review point.
   collisions against other baked plugins or first-party `skills/` names,
   and on agent-stem collisions across baked plugins. Coverage and
   collision reports are CI job output, not committed files.
+- List, under "Not yet deliverable" in `COVERAGE.md`, every hook and MCP
+  server a slice's plugin root declares: inline or by path in
+  `.claude-plugin/`, `.codex-plugin/` or `.cursor-plugin/plugin.json`, and
+  the default `hooks/hooks.json` and `.mcp.json`. A slice's plugin root is
+  the nearest directory above its `skillsRoot` with a host plugin manifest,
+  or else the parent of `skillsRoot`. The bake reads these files as data and
+  never copies or runs them; no adapter delivers the lifecycle or
+  integration role yet ([ADR 0012](docs/adr/0012-vendor-content-policy.md)).
+  Event and server names must be identifiers, all report text is escaped,
+  and a declaration that is too large, too deep, has too many entries or is
+  malformed is listed as skipped with a fixed cause instead of failing the
+  bake. `BAKE.json` records them so `--check` re-renders the same report.
 - Stage the complete tree in a temp directory and publish it with an
   atomic directory exchange so `plugins-baked/` is never absent or mixed,
   then mirror onto the original destination inode so resident shells keep

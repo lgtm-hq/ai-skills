@@ -31,6 +31,7 @@ from ai_skills_engine.install.profile import (
 )
 from ai_skills_engine.install.selectors import DenyRule
 from ai_skills_engine.manifest.edit import patch_document
+from ai_skills_engine.manifest.policy import role_block_reason
 from ai_skills_engine.manifest.policy_schema import policy_schema
 from ai_skills_engine.registry.registry import load_unique_yaml_text
 from ai_skills_engine.trust.evaluate import evaluate, grants, proposal
@@ -164,7 +165,12 @@ def _review(*, root: Path, path: Path, directory: Path | None, key: str) -> Docu
         raise InstallError(f"policy-blocked: {hit.reason()}")
     roles = policy.roles
     if roles is not None and record["role"] not in roles:
-        raise InstallError(f"policy-blocked: role {record['role']}")
+        raise InstallError(
+            "policy-blocked: "
+            + role_block_reason(
+                role=record["role"], rules=policy.role_rules(record["role"])
+            )
+        )
     reason, _ = evaluate(record=record, policy=policy)
     if reason not in {
         None,
