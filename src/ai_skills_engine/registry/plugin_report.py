@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 from ai_skills_engine.registry.exclusions import SKILL_MARKER, exclusion_for
 from ai_skills_engine.registry.ingest_checks import safe_diagnostic
 from ai_skills_engine.registry.plugin_bake_result import PluginBakeResult
+from ai_skills_engine.registry.report_text import code_span, inline_text
 from ai_skills_engine.registry.vendor import Vendor
 
 _GENERATED_HEADING = "do not edit — regenerate via scripts/bake_vendor_plugins.py"
@@ -138,13 +139,15 @@ def _not_delivered(
         )
         if match is not None:
             lines.append(
-                f"- `{vendor.id}`: EXCLUDED `{directory}` by `{match.path}`: "
-                f"{match.reason}"
+                f"- {code_span(vendor.id)}: EXCLUDED {code_span(directory)} by "
+                f"{code_span(match.path)}: {inline_text(match.reason)}"
             )
-        elif path in unusable:
-            lines.append(f"- `{vendor.id}`: SKIPPED `{path}`: {unusable[path]}")
         else:
-            lines.append(f"- `{vendor.id}`: SKIPPED `{path}`: not declared")
+            cause = unusable.get(path, "not declared")
+            lines.append(
+                f"- {code_span(vendor.id)}: SKIPPED {code_span(path)}: "
+                f"{inline_text(cause)}"
+            )
     return lines
 
 

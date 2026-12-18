@@ -93,6 +93,18 @@ def bake_vendor_plugins(
             vendor=vendor.id,
             exclusions=vendor.exclude,
             items=((path, SKILL_MARKER) for path in discovered),
+            delivered=(
+                *(
+                    (PurePosixPath(path).parent.as_posix(), SKILL_MARKER)
+                    for result in results
+                    for path in result.ingested_skill_md
+                ),
+                *(
+                    (f"{_AGENTS_DIRECTORY}/{stem}.md", None)
+                    for result in results
+                    for stem in result.agent_stems
+                ),
+            ),
         )
         output_root.mkdir(parents=True, exist_ok=True)
         for plugin in vendor.plugins:

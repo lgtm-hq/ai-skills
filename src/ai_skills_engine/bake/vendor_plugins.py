@@ -103,6 +103,16 @@ _COVERAGE_INPUT_KEYS = (
     "agentCollisions",
     "explodeNameCount",
 )
+UNUSABLE_SKILL = "unusable SKILL.md"
+INVALID_FRONTMATTER = "SKILL.md frontmatter is not valid YAML"
+_FRONTMATTER_CAUSES = {
+    "SKILL.md is missing YAML frontmatter": "SKILL.md has no YAML frontmatter",
+    "SKILL.md frontmatter must be a mapping": "SKILL.md frontmatter is not a mapping",
+    "SKILL.md frontmatter is missing name": "SKILL.md frontmatter has no name",
+}
+UNUSABLE_CAUSES = frozenset(
+    {UNUSABLE_SKILL, INVALID_FRONTMATTER, *_FRONTMATTER_CAUSES.values()}
+)
 
 
 def first_party_skill_names(*, repo_root: Path) -> frozenset[str]:
@@ -483,10 +493,26 @@ def _unusable_skills(
         text = read_bounded(
             path=vendor_root / path, vendor=vendor.id, limits=vendor.ingest_limits
         ).decode("utf-8", errors="replace")
-        # One line per report entry, keeping the parser's whole message.
-        reason = frontmatter_error(text=text) or "unusable SKILL.md"
-        unusable[path] = safe_diagnostic(" ".join(reason.split()))
+        unusable[path] = _unusable_cause(text=text)
     return unusable
+
+
+def _unusable_cause(*, text: str) -> str:
+    """Name why a ``SKILL.md`` is unusable, from a fixed vocabulary.
+
+    The parser's message quotes vendor bytes, and both ``COVERAGE.md`` and
+    ``BAKE.json`` ship in the npm package, so only the cause is recorded.
+
+    Args:
+        text: ``SKILL.md`` content.
+
+    Returns:
+        One of :data:`UNUSABLE_CAUSES`.
+    """
+    error = frontmatter_error(text=text)
+    if error is None:
+        return UNUSABLE_SKILL
+    return _FRONTMATTER_CAUSES.get(error, INVALID_FRONTMATTER)
 
 
 def _materialize_vendor_tree(
@@ -1125,6 +1151,9 @@ def _unusable_by_vendor_from_lock(
         if any(not isinstance(reason, str) for reason in entries.values()):
             msg = f"{label} must map paths to strings"
             raise TypeError(msg)
+        if not set(entries.values()) <= UNUSABLE_CAUSES:
+            msg = f"{label} records a cause outside the fixed vocabulary"
+            raise ValueError(msg)
         if not set(entries) <= set(skipped_by_vendor.get(vendor_id, ())):
             msg = f"{label} names a path that was not skipped"
             raise ValueError(msg)

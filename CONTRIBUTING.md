@@ -459,37 +459,54 @@ exclude:
 ```
 
 - `path` is an exact file, a directory (its whole tree) or a glob, relative to
-  the vendor repository root. Globs use Python's `PurePath.full_match`: `*`
-  stays inside one path segment and a whole `**` segment spans any number of
-  them. Matching is case-sensitive. There is no negation, ordering or condition:
-  the exclusions are one union per vendor.
-- `reason` is required: 1 to 200 characters, not blank.
-- An exclusion removes whole items: a skill directory (also matched by its
-  `SKILL.md`), an agent or other capability file, or a resource. A path inside
-  a delivered skill does not remove that file.
+  the vendor repository root. Globs use Python's `PurePath.full_match`: `*` and
+  `?` stay inside one path segment, a whole `**` segment spans any number of
+  them, and `[...]` is a character class (`[!...]` negates it). Dot-directories
+  get no special treatment: `*` matches `.hidden`. Braces and a bare `!` are
+  literal: `{a,b}` is not expanded and `!` does not negate. Matching is
+  case-sensitive. There is no negation, ordering or condition: the exclusions
+  are one union per vendor.
+- `reason` is required: one line of 1 to 200 characters, not blank, with no
+  line breaks or other control characters. Reports escape it as Markdown text.
+- An exclusion removes whole items: a skill directory, an agent or other
+  capability file, or a resource. The exact path of a skill's `SKILL.md` also
+  removes the skill, but a glob never matches through `SKILL.md`: `**/*.md`
+  fails instead of removing every skill. Write `skills/*` to name skill
+  directories.
+- An exclusion never removes part of a delivered item. Vendor files depend on
+  each other (shared scripts, skills that call skills, commands quoted in
+  prose), so dropping one file out of preference is unsafe. A path inside a
+  delivered skill fails with "exclude the whole skill, or use a security
+  exclusion". Security exclusions, which drop an unsafe item together with
+  everything that depends on it, are tracked in
+  [#755](https://github.com/lgtm-hq/ai-skills/issues/755).
 - Exclusions apply to skills discovered by `skills: '*'` or by `skillRoots`, and
   to every item a vendor's own manifest declares. An exclusion covering an item
   the consumer mapping lists by name (`skills`, `extraSkills`, `extraFiles`,
-  `agents`) fails: edit the mapping instead. Files declared under
-  `artifactResources` cannot be excluded, and excluding a capability that
-  `artifactResources.bindings` binds fails until the binding is removed.
+  `agents`) fails: edit the mapping instead. So does one covering a file that
+  `artifactResources` declares, or a capability that `artifactResources.bindings`
+  binds. An exclusion that removes a capability or resource that a kept
+  capability `requires` or uses fails, naming both: exclude both, or neither.
 - An exclusion that removes nothing, or a repeated path, fails, naming the
   vendor and the path. The same rules apply to `inventory`, `lock`, `build`,
   `repin` and the compatibility bake.
-- The lock's `filters.exclude` records the paths. Reasons are never digested,
-  so editing only a reason leaves `ai-skills.lock` unchanged.
+- The lock's `filters.excludePaths` records the paths, apart from the
+  `filters.exclude` selectors. Reasons are never digested, so editing only a
+  reason leaves `ai-skills.lock` unchanged.
 - Excluded items are listed with their reason: `inventory` output has an
   `excluded` list, and the re-pin report's **Coverage** section has a
   `not delivered` line for each excluded item and for each skill below a mapped
   root that no package declares. The compatibility bake's `COVERAGE.md` has a
   "Not delivered" section that gives each skipped `SKILL.md` its cause:
-  excluded (with the exclusion and its reason), unusable frontmatter, or not
-  declared.
+  excluded (with the exclusion and its reason), a fixed unusable-`SKILL.md`
+  cause such as "SKILL.md frontmatter is not valid YAML", or not declared.
 - This catalog writes every exclusion as a path with a reason. The compatibility
   output (`vendors.yaml`) carries path exclusions; a plain-string exclusion fails
   compatibility publication, naming the vendor.
-- A link to an excluded file is a link outside the delivered payload, so the
-  vendor link rule rewrites it to the pinned upstream URL (ADR 0012 section 3).
+- Exclusions do not rewrite links. An excluded file stays in the extracted
+  vendor tree that link checks read; how links that leave the delivered payload
+  are rewritten to the pinned upstream URL is ADR 0012 section 3, implemented
+  separately ([#738](https://github.com/lgtm-hq/ai-skills/issues/738)).
 
 ### Vendor plugin slices
 

@@ -6,8 +6,11 @@ network or runs vendor content.
 """
 
 import json
+import re
 import shutil
-from pathlib import Path
+import time
+from dataclasses import replace
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
@@ -19,10 +22,15 @@ from ai_skills_engine import cli
 from ai_skills_engine.artifacts.drift import manifest_digest
 from ai_skills_engine.inventory import load_inventory
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
-from ai_skills_engine.lockfile import read_lock
+from ai_skills_engine.inventory.exclusions import apply_exclusions
+from ai_skills_engine.lockfile import dumps, loads, read_lock
+from ai_skills_engine.lockmodel.filters import Filters
+from ai_skills_engine.manifest.capability import Capability
 from ai_skills_engine.manifest.edit import dump_document
 from ai_skills_engine.manifest.legacy import legacy_documents, render_legacy
 from ai_skills_engine.manifest.load import load_manifest, read_document
+from ai_skills_engine.manifest.package import Package
+from ai_skills_engine.manifest.vendor import Vendor as ManifestVendor
 from ai_skills_engine.registry.exclusions import (
     MAX_REASON_LENGTH,
     check_exclusion,
@@ -153,6 +161,19 @@ def _errors(root: Path, vendor: Path) -> str:
         ("skills/*", "skills/drafts/one", "SKILL.md", True),
         ("skills/Beta", "skills/beta", "SKILL.md", False),
         ("skills/beta/notes.md", "skills/beta", "SKILL.md", False),
+        ("skills/*/SKILL.md", "skills/beta", "SKILL.md", False),
+        ("**/*.md", "skills/beta", "SKILL.md", False),
+        ("**/*.md", "agents/draft.md", None, True),
+        ("skills/*", "skills/.hidden", "SKILL.md", True),
+        ("**/one", "skills/.cache/one", "SKILL.md", True),
+        ("skills/.hidden", "skills/.hidden", "SKILL.md", True),
+        ("skills/{a,b}", "skills/a", "SKILL.md", False),
+        ("skills/{a,b}", "skills/{a,b}", "SKILL.md", True),
+        ("skills/!a", "skills/b", "SKILL.md", False),
+        ("skills/!a", "skills/!a", "SKILL.md", True),
+        ("skills/[!a]*", "skills/beta", "SKILL.md", True),
+        ("skills/[!a]*", "skills/alpha", "SKILL.md", False),
+        ("skills/?eta", "skills/beta", "SKILL.md", True),
     ],
     ids=[
         "exact-marker",
@@ -165,6 +186,19 @@ def _errors(root: Path, vendor: Path) -> str:
         "glob-ancestor",
         "case-sensitive",
         "never-part-of-item",
+        "glob-never-through-marker",
+        "markdown-glob-skips-skills",
+        "markdown-glob-agent-file",
+        "star-matches-dot-directory",
+        "double-star-crosses-dot-directory",
+        "exact-dot-directory",
+        "braces-not-expanded",
+        "braces-literal",
+        "bang-not-negation",
+        "bang-literal",
+        "class-negation",
+        "class-negation-miss",
+        "question-mark",
     ],
 )
 def test_exclusion_matches_whole_items(
@@ -174,6 +208,66 @@ def test_exclusion_matches_whole_items(
     exclusion = PathExclusion(path=pattern, reason="Fixture.")
     match = exclusion_for(path=path, exclusions=(exclusion,), marker=marker)
     assert_that(match is not None).is_equal_to(expected)
+    full_match = any(
+        candidate.full_match(pattern, case_sensitive=True)
+        for candidate in (PurePosixPath(path), *PurePosixPath(path).parents[:-1])
+    )
+    # The precompiled matcher agrees with ``PurePath.full_match``.
+    assert_that(match is not None).is_equal_to(
+        full_match or (marker is not None and pattern == f"{path}/{marker}")
+    )
+
+
+@pytest.mark.parametrize(
+    ("pattern", "message"),
+    [
+        ("**/*.md", r"exclusion '\*\*/\*\.md' matches 'skills/beta/SKILL\.md'"),
+        (
+            "skills/*/SKILL.md",
+            (
+                r"exclusion 'skills/\*/SKILL\.md' matches 'skills/beta/SKILL\.md'; a "
+                r"glob must name whole skill directories \(such as 'skills/beta'\), "
+                r"never their SKILL\.md"
+            ),
+        ),
+    ],
+    ids=["every-markdown", "every-skill-md"],
+)
+def test_glob_through_skill_md_is_refused(pattern: str, message: str) -> None:
+    """A glob reaching skills only through ``SKILL.md`` fails, naming the skill."""
+    with pytest.raises(ValueError, match="vendor v: " + message):
+        require_matched(
+            vendor="v",
+            exclusions=(PathExclusion(path=pattern, reason="Fixture."),),
+            items=(("skills/beta", "SKILL.md"), ("agents/a.md", None)),
+        )
+
+
+@pytest.mark.parametrize(
+    ("pattern", "noun", "item"),
+    [
+        ("skills/keep/notes.md", "skill", "skills/keep"),
+        ("skills/keep/scripts/**", "skill", "skills/keep"),
+        ("skills/*/scripts", "skill", "skills/keep"),
+        ("shared/data/input.txt", "item", "shared/data"),
+    ],
+    ids=["file", "glob-below", "glob-across-skills", "resource-directory"],
+)
+def test_exclusion_inside_a_delivered_item_points_to_the_rule(
+    pattern: str, noun: str, item: str
+) -> None:
+    """A path inside a delivered item fails, pointing at the whole-item rule."""
+    with pytest.raises(ValueError) as error:
+        require_matched(
+            vendor="v",
+            exclusions=(PathExclusion(path=pattern, reason="Fixture."),),
+            items=(("skills/keep", "SKILL.md"), ("shared/data", None)),
+        )
+    assert_that(str(error.value)).is_equal_to(
+        f"vendor v: exclusion {pattern!r} is inside the delivered {noun} "
+        f"{item!r}, and an exclusion never removes part of an item: exclude the "
+        f"whole {noun}, or use a security exclusion (#755)"
+    )
 
 
 def test_unmatched_exclusion_names_vendor_and_path() -> None:
@@ -193,9 +287,9 @@ def test_unmatched_exclusion_names_vendor_and_path() -> None:
 
 
 def test_explicit_files_are_not_matched_as_skills() -> None:
-    """A ``SKILL.md`` pattern never claims an explicitly listed plain file."""
-    exclusions = (PathExclusion(path="**/SKILL.md", reason="Every skill."),)
-    reject_explicit(vendor="v", exclusions=exclusions, path="LICENSE", marker=None)
+    """A ``SKILL.md`` path never claims an explicitly listed plain file."""
+    exclusions = (PathExclusion(path="skills/keep/SKILL.md", reason="Stub."),)
+    reject_explicit(vendor="v", exclusions=exclusions, path="skills/keep", marker=None)
     with pytest.raises(ValueError, match="vendor v: exclusion"):
         reject_explicit(vendor="v", exclusions=exclusions, path="skills/keep")
 
@@ -206,38 +300,87 @@ def test_explicit_files_are_not_matched_as_skills() -> None:
         ("skills/x", ""),
         ("skills/x", "   "),
         ("skills/x", "r" * (MAX_REASON_LENGTH + 1)),
+        ("skills/x", "First line.\n## Forged heading"),
+        ("skills/x", "Carriage\rreturn."),
+        ("skills/x", "Line\u2028separator."),
+        ("skills/x", "C1\x85control."),
         ("/skills/x", "Absolute."),
         ("skills/../x", "Escape."),
         ("skills/x/", "Trailing slash."),
         ("skills\\x", "Backslash."),
+        ("skills/\x85x", "C1 control in the path."),
     ],
-    ids=["empty", "blank", "long", "absolute", "dotdot", "trailing", "backslash"],
+    ids=[
+        "empty",
+        "blank",
+        "long",
+        "newline",
+        "carriage-return",
+        "line-separator",
+        "c1-control",
+        "absolute",
+        "dotdot",
+        "trailing",
+        "backslash",
+        "path-c1-control",
+    ],
 )
 def test_check_exclusion_rejects_bad_paths_and_reasons(path: str, reason: str) -> None:
-    """Every exclusion needs a canonical relative path and a short reason."""
+    """Every exclusion needs a canonical relative path and a one-line reason."""
     with pytest.raises(ValueError, match="vendor v: exclude"):
         check_exclusion(path=path, reason=reason, label="vendor v")
+
+
+def test_a_missing_reason_has_its_own_error() -> None:
+    """Leaving out the reason says so, instead of a generic shape error."""
+    message = (
+        "vendor v: exclude 'skills/x' has no reason; every exclusion needs one of "
+        "1 to 200 characters saying why it is not delivered"
+    )
+    with pytest.raises(ValueError, match=re.escape(message)):
+        check_exclusion(path="skills/x", reason=None, label="vendor v")
+    with pytest.raises(ValueError, match=re.escape(message)):
+        parse_exclusions([{"path": "skills/x"}], label="vendor v")
 
 
 def test_registry_parse_requires_path_and_reason_once() -> None:
     """``vendors.yaml`` accepts only ``{path, reason}`` objects, without repeats."""
     assert_that(parse_exclusions([EXACT], label="vendor v")).is_length(1)
-    for value in (["skills/x"], [{"path": "skills/x"}], [DIRECTORY, DIRECTORY]):
+    for value in (
+        ["skills/x"],
+        [{"path": "skills/x"}],
+        [{**EXACT, "extra": 1}],
+        [DIRECTORY, DIRECTORY],
+    ):
         with pytest.raises(ValueError, match="vendor v"):
             parse_exclusions(value, label="vendor v")
 
 
 @pytest.mark.parametrize(
-    ("item", "valid"),
+    ("item", "message"),
     [
-        ("consumer/other:skill/x", True),
-        (DIRECTORY, True),
-        ({"path": "skills/x"}, False),
-        ({"path": "skills/x", "reason": ""}, False),
-        ({"path": "skills/x", "reason": "r" * (MAX_REASON_LENGTH + 1)}, False),
-        ({"path": "/skills/x", "reason": "Absolute."}, False),
-        ({"path": "skills/\u0001x", "reason": "Control."}, False),
-        ({"path": "skills/x", "reason": "Fine.", "extra": 1}, False),
+        ("consumer/other:skill/x", None),
+        (DIRECTORY, None),
+        ({"path": "skills/x"}, "exclude 'skills/x' has no reason"),
+        ({"path": "skills/x", "reason": ""}, "needs a reason of 1 to 200"),
+        (
+            {"path": "skills/x", "reason": "r" * (MAX_REASON_LENGTH + 1)},
+            "needs a reason of 1 to 200",
+        ),
+        (
+            {"path": "skills/x", "reason": "One.\n## Forged"},
+            "reason must be one line without control characters",
+        ),
+        (
+            {"path": "skills/x", "reason": "One.\u2028Two."},
+            "reason must be one line without control characters",
+        ),
+        ({"path": "/skills/x", "reason": "Absolute."}, "relative, canonical path"),
+        ({"path": "skills/\u0001x", "reason": "Control."}, "relative, canonical"),
+        (
+            {"path": "skills/x", "reason": "Fine.", "extra": 1},
+            "path exclusion: 'extra' does not match any of the regexes: '^x-'",
+        ),
     ],
     ids=[
         "string",
@@ -245,20 +388,22 @@ def test_registry_parse_requires_path_and_reason_once() -> None:
         "no-reason",
         "empty",
         "long",
+        "newline",
+        "line-separator",
         "absolute",
         "control",
         "extra",
     ],
 )
 def test_schema_accepts_strings_and_reasoned_objects(
-    tmp_path: Path, item: object, valid: bool
+    tmp_path: Path, item: object, message: str | None
 ) -> None:
     """Consumer manifests keep plain strings; objects need a path and a reason."""
     path = _consumer(tmp_path, [item]) / "ai-skills.yaml"
-    if valid:
+    if message is None:
         assert_that(load_manifest(path).vendors[0].exclude).is_length(1)
     else:
-        with pytest.raises(ValueError, match="exclude"):
+        with pytest.raises(ValueError, match=re.escape(message)):
             load_manifest(path)
 
 
@@ -380,7 +525,20 @@ def test_inventory_excludes_a_manifest_vendor_file(tmp_path: Path) -> None:
         (
             [{"path": "skills/keep/notes.md", "reason": "Part of a skill."}],
             {},
-            "vendor vendor: exclusion 'skills/keep/notes.md' matches nothing",
+            (
+                "vendor vendor: exclusion 'skills/keep/notes.md' is inside the "
+                "delivered skill 'skills/keep', and an exclusion never removes part of "
+                "an item: exclude the whole skill, or use a security exclusion (#755)"
+            ),
+        ),
+        (
+            [{"path": "**/*.md", "reason": "Every Markdown file."}],
+            {},
+            (
+                "vendor vendor: exclusion '**/*.md' matches 'skills/beta/SKILL.md'; a "
+                "glob must name whole skill directories (such as 'skills/beta'), never "
+                "their SKILL.md"
+            ),
         ),
         (
             [{"path": "skills/keep", "reason": "Listed."}],
@@ -398,7 +556,14 @@ def test_inventory_excludes_a_manifest_vendor_file(tmp_path: Path) -> None:
             "vendor vendor: duplicate exclude path 'skills/drafts'",
         ),
     ],
-    ids=["unmatched", "partial", "listed-skill", "extra-skill", "duplicate"],
+    ids=[
+        "unmatched",
+        "inside-skill",
+        "markdown-glob",
+        "listed-skill",
+        "extra-skill",
+        "duplicate",
+    ],
 )
 def test_inventory_rejects_unusable_exclusions(
     tmp_path: Path, exclude: list[object], mapping: dict[str, object], message: str
@@ -410,22 +575,96 @@ def test_inventory_rejects_unusable_exclusions(
     assert_that(_errors(root, vendor)).contains(message)
 
 
-def test_inventory_rejects_excluding_a_bound_capability(tmp_path: Path) -> None:
-    """Excluding a capability that ``artifactResources`` binds fails, naming it."""
+_PROJECTION = {
+    "version": 1,
+    "resources": [
+        {"id": "license", "path": "LICENSE"},
+        {"id": "data", "path": "shared/data"},
+    ],
+    "bindings": {"skill/beta": ["license"]},
+}
+
+
+@pytest.mark.parametrize(
+    ("exclude", "message"),
+    [
+        (
+            EXACT,
+            (
+                "vendor vendor: exclusion 'skills/beta/SKILL.md' covers 'skills/beta', "
+                "which artifactResources binds; remove that binding first"
+            ),
+        ),
+        (
+            {"path": "LICENSE", "reason": "Not needed."},
+            (
+                "vendor vendor: exclusion 'LICENSE' covers 'LICENSE', which "
+                "artifactResources declares; remove it from artifactResources instead"
+            ),
+        ),
+        (
+            {"path": "shared", "reason": "Not needed."},
+            (
+                "vendor vendor: exclusion 'shared' covers 'shared/data', which "
+                "artifactResources declares; remove it from artifactResources instead"
+            ),
+        ),
+        (
+            {"path": "shared/data/input.txt", "reason": "Not needed."},
+            (
+                "vendor vendor: exclusion 'shared/data/input.txt' is inside the "
+                "delivered item 'shared/data'"
+            ),
+        ),
+    ],
+    ids=["bound-capability", "resource-file", "resource-parent", "inside-resource"],
+)
+def test_inventory_never_drops_artifact_resources(
+    tmp_path: Path, exclude: dict[str, str], message: str
+) -> None:
+    """An exclusion reaching ``artifactResources`` fails instead of shipping it."""
     vendor = _vendor_tree(tmp_path / "vendor")
     shutil.rmtree(vendor / "skills/in-progress")
-    root = _consumer(
-        tmp_path / "consumer",
-        [EXACT],
-        artifactResources={
-            "version": 1,
-            "resources": [{"id": "license", "path": "LICENSE"}],
-            "bindings": {"skill/beta": ["license"]},
-        },
+    (vendor / "shared/data").mkdir(parents=True)
+    (vendor / "shared/data/input.txt").write_text("Data.\n", encoding="utf-8")
+    root = _consumer(tmp_path / "consumer", [exclude], artifactResources=_PROJECTION)
+    assert_that(_errors(root, vendor)).contains(message)
+
+
+def test_inventory_rejects_removing_a_required_capability(tmp_path: Path) -> None:
+    """Excluding what a kept capability requires fails, naming both."""
+    vendor = tmp_path / "vendor"
+    shutil.copytree(ROOT / "tests/fixtures/vendors/manifest", vendor)
+    manifest = vendor / "ai-skills.yaml"
+    document = read_document(manifest)
+    document["packages"][0]["capabilities"][0]["requires"] = [
+        "fixture-vendor/core:skill/beta"
+    ]
+    manifest.write_text(dump_document(document), encoding="utf-8")
+    root = tmp_path / "consumer"
+    root.mkdir()
+    (root / "ai-skills.yaml").write_text(
+        dump_document(
+            {
+                "apiVersion": "ai-skills.dev/v1",
+                "publisher": {"id": "consumer"},
+                "vendors": [
+                    {
+                        "id": "vendor",
+                        "repo": "fixture-org/manifest",
+                        "sha": PIN,
+                        "exclude": [{"path": "skills/beta", "reason": "Unused."}],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
     )
     assert_that(_errors(root, vendor)).contains(
-        "vendor vendor: an exclusion covers 'skills/beta', which artifactResources "
-        "binds; remove that binding first"
+        "vendor vendor: exclusion 'skills/beta' removes "
+        "'fixture-vendor/core:skill/beta', which the kept "
+        "'fixture-vendor/core:skill/alpha' depends on; exclude both, or drop the "
+        "exclusion"
     )
 
 
@@ -459,7 +698,9 @@ def test_lock_ignores_a_reason_change(
     assert_that(cli.main([*args, "lock"])).is_zero()
     lock = root / "ai-skills.lock"
     first = lock.read_bytes()
-    assert_that(read_lock(lock).vendors[0].filters.exclude).is_equal_to(
+    filters = read_lock(lock).vendors[0].filters
+    assert_that(filters.exclude).is_empty()
+    assert_that(filters.exclude_paths).is_equal_to(
         (EXACT["path"], DIRECTORY["path"], GLOB["path"])
     )
     _consumer(
@@ -469,6 +710,34 @@ def test_lock_ignores_a_reason_change(
     assert_that(cli.main([*args, "lock", "--check"])).is_zero()
     assert_that(cli.main([*args, "lock"])).is_zero()
     assert_that(lock.read_bytes()).is_equal_to(first)
+
+
+def test_lock_keeps_selectors_and_paths_apart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Selectors and paths lock in separate lists, even with the same text."""
+    vendor = _vendor_tree(tmp_path / "vendor")
+    monkeypatch.setattr(
+        bake_vendor_plugins, "_fetch_vendor_tree", _Upstream(vendor).fetch
+    )
+    root = _consumer(tmp_path / "consumer", [EXACT, DIRECTORY, GLOB])
+    assert_that(cli.main(["--repo-root", str(root), "lock"])).is_zero()
+    lock = read_lock(root / "ai-skills.lock")
+    raw = json.loads((root / "ai-skills.lock").read_text(encoding="utf-8"))
+    assert_that(raw["vendors"][0]["filters"]).is_equal_to(
+        {
+            "include": [],
+            "exclude": [],
+            "excludePaths": [EXACT["path"], DIRECTORY["path"], GLOB["path"]],
+        }
+    )
+    selector = Filters(exclude=("vendor/skills",))
+    path = Filters(exclude_paths=("vendor/skills",))
+    assert_that(selector).is_not_equal_to(path)
+    assert_that(selector.to_json()).does_not_contain_key("excludePaths")
+    for filters in (selector, path):
+        changed = replace(lock, vendors=(replace(lock.vendors[0], filters=filters),))
+        assert_that(loads(dumps(changed)).vendors[0].filters).is_equal_to(filters)
 
 
 def test_lock_fails_on_an_unmatched_exclusion(
@@ -559,8 +828,7 @@ def test_bake_lists_every_undelivered_skill_with_its_cause(tmp_path: Path) -> No
             + EXACT["reason"],
             (
                 "- `example-vendor`: SKIPPED `skills/broken/SKILL.md`: "
-                "invalid YAML in SKILL.md frontmatter: mapping values are not "
-                'allowed here in "<unicode string>", line 2, column 5: x: a: b ^'
+                "SKILL.md frontmatter is not valid YAML"
             ),
             "- `example-vendor`: EXCLUDED `skills/drafts/one` by `skills/drafts`: "
             + DIRECTORY["reason"],
@@ -574,12 +842,34 @@ def test_bake_lists_every_undelivered_skill_with_its_cause(tmp_path: Path) -> No
     )
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
     lock_path = tmp_path / "plugins-baked/BAKE.json"
-    lock = json.loads(lock_path.read_text(encoding="utf-8"))
-    lock["coverageInputs"]["unusableByVendor"]["ghost-vendor"] = {
-        "skills/x/SKILL.md": "Invented."
-    }
-    lock_path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
-    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_equal_to(1)
+    pristine = lock_path.read_text(encoding="utf-8")
+    # Vendor frontmatter bytes never reach the shipped report or bake lock.
+    for text in (coverage, pristine):
+        assert_that(text).does_not_contain("x: a: b")
+    for vendor_id, path, cause in (
+        ("ghost-vendor", "skills/x/SKILL.md", "SKILL.md has no YAML frontmatter"),
+        ("example-vendor", "skills/broken/SKILL.md", "## Forged heading"),
+    ):
+        lock = json.loads(pristine)
+        lock["coverageInputs"]["unusableByVendor"][vendor_id] = {path: cause}
+        lock_path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+        assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_equal_to(1)
+
+
+def test_bake_escapes_reasons_in_coverage(tmp_path: Path) -> None:
+    """A reason renders as literal Markdown text in ``COVERAGE.md``."""
+    vendor = _vendor_tree(tmp_path / "vendor-src")
+    shutil.rmtree(vendor / "skills/in-progress")
+    reason = "See `x`, *y*, [link](https://example.test) and <b>!"
+    _registry(tmp_path, _exclude_yaml({"path": "skills/beta", "reason": reason}))
+    bake_vendor_plugins.bake(
+        repo_root=tmp_path, vendor_trees={"example-vendor": vendor}
+    )
+    coverage = (tmp_path / "plugins-baked/COVERAGE.md").read_text(encoding="utf-8")
+    assert_that(coverage).contains(
+        "- `example-vendor`: EXCLUDED `skills/beta` by `skills/beta`: "
+        r"See \`x\`, \*y\*, \[link\](https://example.test) and \<b\>\!"
+    )
 
 
 @pytest.mark.parametrize(
@@ -595,8 +885,32 @@ def test_bake_lists_every_undelivered_skill_with_its_cause(tmp_path: Path) -> No
             "[keep]",
             "vendor example-vendor: exclusion 'skills/keep' covers 'skills/keep'",
         ),
+        (
+            _exclude_yaml({"path": "skills/keep/notes.md", "reason": "Part."}),
+            '"*"',
+            (
+                r"exclusion 'skills/keep/notes\.md' is inside the delivered skill "
+                r"'skills/keep'.*use a security exclusion \(#755\)"
+            ),
+        ),
+        (
+            _exclude_yaml({"path": "skills/keep/notes.md", "reason": "Part."}),
+            "[keep]",
+            (
+                r"exclusion 'skills/keep/notes\.md' is inside the delivered skill "
+                r"'skills/keep'"
+            ),
+        ),
+        (
+            _exclude_yaml({"path": "**/*.md", "reason": "Every Markdown file."}),
+            '"*"',
+            (
+                r"exclusion '\*\*/\*\.md' matches 'skills/[a-z/-]+/SKILL\.md'; a glob "
+                "must name whole skill directories"
+            ),
+        ),
     ],
-    ids=["unmatched", "listed"],
+    ids=["unmatched", "listed", "inside-skill", "inside-listed-skill", "md-glob"],
 )
 def test_bake_rejects_unusable_exclusions(
     tmp_path: Path, exclude: str, skills: str, message: str
@@ -629,12 +943,27 @@ def test_repin_coverage_lists_excluded_items() -> None:
         if item.kind == "not delivered"
     ]
     assert_that(lines).is_equal_to(
-        [("skills/beta", "excluded by skills/beta/SKILL.md: " + EXACT["reason"])]
+        [("skills/beta", "excluded by `skills/beta/SKILL.md`: " + EXACT["reason"])]
     )
     assert_that(render_markdown(report)).contains(
-        "- not delivered `skills/beta` (excluded by skills/beta/SKILL.md: "
+        "- not delivered `skills/beta` (excluded by `skills/beta/SKILL.md`: "
         + EXACT["reason"]
         + ")"
+    )
+
+
+def test_repin_coverage_escapes_the_reason() -> None:
+    """A reason cannot add Markdown structure to the re-pin report."""
+    case = load_case(REPIN / "updated.input.json")
+    report = compare(
+        **case,
+        excluded=(
+            ExcludedItem("upstream", "skills/beta", "skills/b`eta", "*Bold* <i>"),
+        ),
+    )
+    assert_that(render_markdown(report)).contains(
+        r"- not delivered `skills/beta` (excluded by ``skills/b`eta``: "
+        r"\*Bold\* \<i\>)"
     )
 
 
@@ -654,3 +983,41 @@ def test_repin_coverage_reports_undeclared_skills_below_roots() -> None:
             if item.kind == "not delivered"
         ]
     ).is_equal_to([("skills/extra", "not declared")])
+
+
+def test_matching_5000_items_against_51_exclusions_is_fast() -> None:
+    """Precompiled patterns keep a large vendor well under a second.
+
+    The previous per-call ``full_match`` took about 5 seconds here; the bound
+    leaves several times the measured headroom for slow CI runners.
+    """
+    package = Package(
+        id="skills",
+        capabilities=tuple(
+            Capability(
+                path=f"group-{group}/skills/skill-{number}", id=f"s{group}-{number}"
+            )
+            for group in range(50)
+            for number in range(100)
+        ),
+    )
+    vendor = ManifestVendor(
+        id="vendor",
+        repo="upstream/skills",
+        sha=PIN,
+        exclude=(
+            *(
+                PathExclusion(path=f"group-{group}/skills/*-99", reason="Stale.")
+                for group in range(50)
+            ),
+            PathExclusion(path="group-0/skills/skill-0/SKILL.md", reason="Stub."),
+        ),
+    )
+    start = time.perf_counter()
+    kept, excluded = apply_exclusions(
+        vendor=vendor, declarations=((package, {}),), imported=True
+    )
+    elapsed = time.perf_counter() - start
+    assert_that(excluded).is_length(51)
+    assert_that(kept[0][0].capabilities).is_length(4949)
+    assert_that(elapsed).is_less_than(1.5)

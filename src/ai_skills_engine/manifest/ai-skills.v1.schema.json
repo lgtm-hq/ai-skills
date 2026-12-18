@@ -633,16 +633,17 @@
       "type": "object",
       "properties": {
         "path": {
-          "description": "Exact file, directory or glob relative to the vendor repository root.",
+          "description": "Exact file, directory or glob relative to the vendor repository root. It names whole items: never a file inside a delivered skill.",
           "type": "string",
           "minLength": 1,
-          "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)(?:\\.{1,2})?(?:/|$))[^\\u0000-\\u001f\\u007f]+$"
+          "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)(?:\\.{1,2})?(?:/|$))[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+$"
         },
         "reason": {
+          "description": "Why the items are not delivered: one line, shown in coverage reports.",
           "type": "string",
           "minLength": 1,
           "maxLength": 200,
-          "pattern": "\\S"
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+$"
         }
       },
       "required": ["path", "reason"],

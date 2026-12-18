@@ -11,11 +11,13 @@ from ai_skills_engine.manifest.resource_record import Resource
 from ai_skills_engine.manifest.vendor import Vendor
 from ai_skills_engine.registry.exclusions import (
     SKILL_MARKER,
+    Item,
     check_exclusion,
     exclusion_for,
     reject_explicit,
     require_matched,
 )
+from ai_skills_engine.registry.path_exclusion import PathExclusion
 
 type Declarations = tuple[tuple[Package, dict[str, str]], ...]
 
@@ -65,11 +67,107 @@ def _explicit_paths(
     return frozenset(paths | files), frozenset(files)
 
 
+def _reject_artifact_resources(
+    *,
+    vendor: Vendor,
+    exclusions: tuple[PathExclusion, ...],
+    declarations: Declarations,
+) -> tuple[Item, ...]:
+    """Fail when an exclusion covers a file ``artifactResources`` delivers.
+
+    Args:
+        vendor: Consumer vendor declaration.
+        exclusions: Validated exclusions in manifest order.
+        declarations: Packages before exclusion.
+
+    Returns:
+        Every artifact resource path, delivered whatever the exclusions say.
+
+    Raises:
+        ValueError: Naming the vendor, the exclusion and the resource path.
+    """
+    paths = sorted(
+        {
+            resource.path
+            for package, _ in declarations
+            if package.artifact_resources is not None
+            for resource in package.artifact_resources.resources
+        }
+    )
+    for path in paths:
+        if (match := exclusion_for(path=path, exclusions=exclusions)) is not None:
+            raise ValueError(
+                f"vendor {vendor.id}: exclusion {match.path!r} covers {path!r}, "
+                "which artifactResources declares; remove it from "
+                "artifactResources instead"
+            )
+    return tuple((path, None) for path in paths)
+
+
+def _reject_broken_dependencies(
+    *,
+    vendor: Vendor,
+    publisher: str,
+    found: Declarations,
+    filtered: Declarations,
+    excluded: set[ExcludedItem],
+) -> None:
+    """Fail when an exclusion removes an item something kept relies on.
+
+    Args:
+        vendor: Consumer vendor declaration.
+        publisher: Publisher id the vendor's packages are delivered under.
+        found: Packages before exclusion.
+        filtered: Packages after exclusion.
+        excluded: Items removed, with their covering exclusion.
+
+    Raises:
+        ValueError: Naming the vendor, the exclusion, the removed capability
+            or resource, and the kept capability that requires or uses it,
+            or the ``artifactResources`` binding.
+    """
+    by_path = {item.path: item.exclusion for item in excluded}
+    removed: dict[str, str] = {}
+    for (package, _), (kept, _) in zip(found, filtered, strict=True):
+        kept_resources = {item.path for item in kept.resources}
+        for resource in package.resources:
+            if resource.path not in kept_resources:
+                removed[f"{publisher}/{package.id}:resource/{resource.id}"] = (
+                    resource.path
+                )
+        kept_paths = {item.path for item in kept.capabilities}
+        for item in package.capabilities:
+            if item.path in kept_paths:
+                continue
+            removed[f"{publisher}/{package.id}:{item.role}/{item.id}"] = item.path
+            projection = package.artifact_resources
+            if (
+                projection is not None
+                and f"{item.role}/{item.id}" in projection.bindings
+            ):
+                raise ValueError(
+                    f"vendor {vendor.id}: exclusion {by_path[item.path]!r} covers "
+                    f"{item.path!r}, which artifactResources binds; remove that "
+                    "binding first"
+                )
+    for kept, _ in filtered:
+        for item in kept.capabilities:
+            for target in (*item.requires, *item.resources):
+                if (path := removed.get(target)) is not None:
+                    raise ValueError(
+                        f"vendor {vendor.id}: exclusion {by_path[path]!r} removes "
+                        f"{target!r}, which the kept "
+                        f"'{publisher}/{kept.id}:{item.role}/{item.id}' "
+                        "depends on; exclude both, or drop the exclusion"
+                    )
+
+
 def apply_exclusions(
     *,
     vendor: Vendor,
     declarations: Sequence[tuple[Package, dict[str, str]]],
     imported: bool,
+    publisher: str | None = None,
 ) -> tuple[Declarations, tuple[ExcludedItem, ...]]:
     """Drop every capability and resource that a path exclusion covers.
 
@@ -78,13 +176,17 @@ def apply_exclusions(
         declarations: Mapped or imported packages with their aliases.
         imported: The packages come from the vendor's own manifest, so every
             item is excludable. Otherwise only discovered skills are.
+        publisher: Publisher id of the packages' identities; defaults to the
+            vendor alias, as for a mapped vendor.
 
     Returns:
         Declarations without excluded items, and the excluded items, sorted.
 
     Raises:
-        ValueError: On an invalid exclusion, one that matches nothing, or one
-            that covers an item the consumer mapping declares explicitly.
+        ValueError: On an invalid exclusion, one that matches nothing or only
+            part of a delivered item, or one that removes an item the consumer
+            mapping declares explicitly, an ``artifactResources`` file or
+            binding, or a capability a kept capability requires.
     """
     found = tuple(declarations)
     exclusions = tuple(
@@ -107,6 +209,9 @@ def apply_exclusions(
                 path=path,
                 marker=None if path in non_skills else SKILL_MARKER,
             )
+    artifact_files = _reject_artifact_resources(
+        vendor=vendor, exclusions=exclusions, declarations=found
+    )
     items: list[Capability | Resource] = []
     for package, _ in found:
         items.extend(package.capabilities)
@@ -115,6 +220,7 @@ def apply_exclusions(
         vendor=vendor.id,
         exclusions=exclusions,
         items=((item.path, _marker(item)) for item in items),
+        delivered=artifact_files,
     )
     excluded: set[ExcludedItem] = set()
 
@@ -149,19 +255,11 @@ def apply_exclusions(
         )
         for package, aliases in found
     )
-    for (package, _), (kept, _) in zip(found, filtered, strict=True):
-        projection = package.artifact_resources
-        kept_paths = {item.path for item in kept.capabilities}
-        if projection is not None and (
-            bound := sorted(
-                item.path
-                for item in package.capabilities
-                if item.path not in kept_paths
-                and f"{item.role}/{item.id}" in projection.bindings
-            )
-        ):
-            raise ValueError(
-                f"vendor {vendor.id}: an exclusion covers {bound[0]!r}, which "
-                "artifactResources binds; remove that binding first"
-            )
+    _reject_broken_dependencies(
+        vendor=vendor,
+        publisher=publisher or vendor.id,
+        found=found,
+        filtered=filtered,
+        excluded=excluded,
+    )
     return filtered, tuple(sorted(excluded))

@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.provenance.context import origin_locator
 from ai_skills_engine.registry.registry import is_within_skill_roots
+from ai_skills_engine.registry.report_text import code_span, inline_text
 from ai_skills_engine.repin import index_diff
 from ai_skills_engine.repin.catalog_side import CatalogSide
 from ai_skills_engine.repin.change import Change
@@ -56,7 +57,11 @@ def _not_delivered(
         Change(
             subject=item.path,
             kind="not delivered",
-            detail=f"excluded by {item.exclusion}: {item.reason}",
+            # Markdown-escaped: the detail lands inside a report bullet.
+            detail=(
+                f"excluded by {code_span(item.exclusion)}: "
+                f"{inline_text(item.reason)}"
+            ),
         )
         for item in removed
     ]

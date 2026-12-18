@@ -325,6 +325,7 @@ def _collect(
                     else mapped_packages(vendor=vendor, root=vendor_root)
                 ),
                 imported=imported is not None,
+                publisher=imported.publisher.id if imported else vendor.id,
             )
             excluded.extend(vendor_excluded)
             for package, aliases in declarations:
