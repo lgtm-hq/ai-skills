@@ -10,10 +10,16 @@ cut off by the end of the input is not a tag.
 from __future__ import annotations
 
 import html
+import re
+import string
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 _WHITESPACE = " \t\n\r\f"
+# HTML lower-cases ASCII letters only. str.lower() follows Unicode, can change
+# a string's length (U+0130 becomes two code points) and maps some non-ASCII
+# letters to ASCII (U+212A KELVIN SIGN becomes "k").
+_ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 _RAW_TEXT = frozenset(
     {
         "script",
@@ -85,6 +91,42 @@ class Tag:
         return self.name, tuple(item.name for item in self.attributes)
 
 
+def ascii_lower(text: str) -> str:
+    """Lower-case ASCII letters only, as the HTML tokenizer does.
+
+    Args:
+        text: Tag or attribute name.
+
+    Returns:
+        The name with ``A``-``Z`` lowered; every other character unchanged,
+        so the length never changes.
+    """
+    return text.translate(_ASCII_LOWER)
+
+
+def _raw_text_end(text: str, name: str, index: int) -> int:
+    """Find where a raw-text element's content ends, on the original text.
+
+    The search is case-insensitive for ASCII only and runs on ``text``
+    itself, so the returned offset is always an offset into ``text``. Like
+    the HTML tokenizer, ``</name`` closes the element only when whitespace,
+    ``/`` or ``>`` follows.
+
+    Args:
+        text: Input.
+        name: Lower-case raw-text element name.
+        index: Offset just after the start tag.
+
+    Returns:
+        Offset of the closing ``</name``, or the end of the input.
+    """
+    pattern = re.compile(
+        "</" + re.escape(name) + r"(?=[ \t\n\r\f/>])", flags=re.IGNORECASE | re.ASCII
+    )
+    match = pattern.search(text, index)
+    return len(text) if match is None else match.start()
+
+
 def _skip_whitespace(text: str, index: int) -> int:
     """Advance past HTML whitespace.
 
@@ -124,7 +166,7 @@ def _attributes(text: str, index: int) -> tuple[list[Attribute], int] | None:
         index += 1  # The first character, even "=", belongs to the name.
         while index < len(text) and text[index] not in _WHITESPACE + "/>=":
             index += 1
-        name = text[start:index].lower()
+        name = ascii_lower(text[start:index])
         after = _skip_whitespace(text, index)
         if after >= len(text):
             return None
@@ -188,13 +230,12 @@ def tags(text: str) -> Iterator[Tag]:
         if parsed is None:
             return
         attributes, end = parsed
-        name = text[name_start:name_end].lower()
+        name = ascii_lower(text[name_start:name_end])
         if not closing:
             yield Tag(name=name, start=index, end=end, attributes=tuple(attributes))
         index = end
         if not closing and name in _RAW_TEXT:
-            close = text.lower().find("</" + name, index)
-            index = len(text) if close < 0 else close
+            index = _raw_text_end(text, name, index)
 
 
 def srcset_urls(value: str) -> Iterator[tuple[int, int]]:

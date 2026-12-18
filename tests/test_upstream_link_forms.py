@@ -451,3 +451,14 @@ def test_false_candidate_equal_to_a_real_destination_first_party() -> None:
         text=FALSE_TWIN + "[a](x)\n", replace=lambda raw: "y" if raw == "x" else None
     )
     assert_that(output).is_equal_to(FALSE_TWIN + "[a](<y>)\n")
+
+
+def test_link_after_script_with_lengthening_characters_is_rewritten(tree: Path) -> None:
+    """``İ`` in a script cannot shift the scan: only the link after it changes."""
+    inside = '<a href="../docs/guide.md">in</a>'
+    text = f"<script>{'\u0130' * 12}{inside}</script>\n\n" + inside + "\n"
+    output, _outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(
+        f"<script>{'\u0130' * 12}{inside}</script>\n\n"
+        f'<a href="{BLOB}/docs/guide.md">in</a>\n'
+    )
