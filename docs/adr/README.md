@@ -10,6 +10,9 @@ tracked in epic [#596](https://github.com/lgtm-hq/ai-skills/issues/596).
 Editorial edits (terminology, code-span formatting, dated clarifications that
 restate existing behavior) do not amend an accepted decision; amendments are
 marked in the Status column.
+An ADR that amends another takes effect when it is accepted. Until then the
+amended ADR keeps its status and links to the proposal at each changed rule, as
+ADR 0006 and ADR 0011 do for the proposed ADR 0012.
 
 ADR 0008 applies #562’s measured Python-first escape hatch: one bundled Python
 engine owns build and install behavior; strict TypeScript is the thin npm launcher.
