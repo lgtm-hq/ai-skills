@@ -14,6 +14,7 @@ import re
 import string
 from collections.abc import Iterator
 from dataclasses import dataclass
+from html.entities import html5
 
 _WHITESPACE = " \t\n\r\f"
 # HTML lower-cases ASCII letters only. str.lower() follows Unicode, can change
@@ -22,7 +23,7 @@ _WHITESPACE = " \t\n\r\f"
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 # Raw-text elements as rendered without scripting (GitHub, most viewers), so
 # <noscript> content is ordinary markup. <script> has its own escape states.
-_RAW_TEXT = frozenset(
+RAW_TEXT = frozenset(
     {
         "script",
         "style",
@@ -64,7 +65,9 @@ class Attribute:
         Returns:
             Decoded value, empty when the attribute has none.
         """
-        return "" if self.quote is None else html.unescape(text[self.start : self.end])
+        return (
+            "" if self.quote is None else decode_attribute(text[self.start : self.end])
+        )
 
 
 @dataclass(frozen=True)
@@ -92,6 +95,49 @@ class Tag:
         return self.name, tuple(item.name for item in self.attributes)
 
 
+_REFERENCE = re.compile(r"&(?:#[xX][0-9a-fA-F]+;?|#[0-9]+;?|[A-Za-z][A-Za-z0-9]*;?)")
+
+
+def _decode_reference(match: re.Match[str]) -> str:
+    """Decode one character reference the way an attribute value does.
+
+    A named reference without a semicolon is left alone when the character
+    after the longest legacy name is ``=`` or ASCII alphanumeric, so
+    ``&section=2`` stays as written instead of becoming ``§ion=2``.
+
+    Args:
+        match: One reference candidate.
+
+    Returns:
+        Decoded text for the matched span.
+    """
+    source = match[0]
+    if source.startswith("&#") or source.endswith(";"):
+        return html.unescape(source)
+    name = source[1:]
+    for length in range(len(name), 0, -1):
+        if name[:length] in html5:
+            following = (
+                name[length : length + 1] or match.string[match.end() : match.end() + 1]
+            )
+            if following == "=" or (following.isascii() and following.isalnum()):
+                return source
+            return html5[name[:length]] + name[length:]
+    return source
+
+
+def decode_attribute(value: str) -> str:
+    """Decode character references in an attribute value as browsers do.
+
+    Args:
+        value: Raw attribute value.
+
+    Returns:
+        Decoded value; legacy names before ``=`` or an alphanumeric stay raw.
+    """
+    return _REFERENCE.sub(_decode_reference, value)
+
+
 def ascii_lower(text: str) -> str:
     """Lower-case ASCII letters only, as the HTML tokenizer does.
 
@@ -117,7 +163,7 @@ def _closing(name: str) -> str:
     return "</" + re.escape(name) + r"(?=[ \t\n\r\f/>])"
 
 
-def _raw_text_end(text: str, name: str, index: int) -> int:
+def raw_text_end(text: str, name: str, index: int) -> int:
     """Find where a raw-text element's content ends, on the original text.
 
     The search is case-insensitive for ASCII only and runs on ``text``
@@ -302,8 +348,8 @@ def tags(text: str) -> Iterator[Tag]:
         if not closing:
             yield Tag(name=name, start=index, end=end, attributes=tuple(attributes))
         index = end
-        if not closing and name in _RAW_TEXT:
-            index = _raw_text_end(text, name, index)
+        if not closing and name in RAW_TEXT:
+            index = raw_text_end(text, name, index)
 
 
 def srcset_urls(value: str) -> Iterator[tuple[int, int]]:

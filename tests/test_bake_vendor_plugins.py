@@ -1096,6 +1096,17 @@ def test_bake_rewrites_link_after_stray_markup(tmp_path: Path) -> None:
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
 
 
+@pytest.mark.parametrize("query", ["section=2", "region=", "copy=", "lt=3"])
+def test_bake_keeps_legacy_entity_names_in_a_query(tmp_path: Path, query: str) -> None:
+    """The query survives as ``&amp;`` instead of turning into a symbol."""
+    baked, _coverage = _bake_alpha(
+        tmp_path, f'<a href="../../docs/guide.md?page=1&{query}">x</a>\n'
+    )
+    url = f"https://github.com/owner/example/blob/{_SHA}/docs/guide.md"
+    assert_that(baked).ends_with(f'<a href="{url}?page=1&amp;{query}">x</a>\n')
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
 def test_check_rejects_dead_link_missing_from_bake_lock(tmp_path: Path) -> None:
     """``--check`` accepts only dead links the bake itself recorded."""
     vendor_root = tmp_path / "vendor-src"

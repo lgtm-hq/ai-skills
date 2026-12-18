@@ -262,24 +262,30 @@ def _line_mapper(
     return mapped
 
 
-def _html_candidates(body: str) -> Iterator[_Candidate]:
+def _html_candidates(body: str) -> tuple[list[_Candidate], Counter[str]]:
     """Read link attributes from each HTML token CommonMark produced.
 
     Tokenizing each HTML token on its own keeps a stray ``<`` in prose or
     code from shifting the scan. Each value is mapped back to the body and
     must read the same there, or it is not a candidate (and is reported).
+    A ``<script>``, ``<style>``, ``<textarea>`` or ``<title>`` opened in an
+    HTML token runs, on the whole body, to its real end tag; anything inside
+    that range is script or text, whichever token CommonMark put it in.
 
     Args:
         body: Markdown body.
 
-    Yields:
-        HTML candidates.
+    Returns:
+        HTML candidates, and the values found inside raw-text ranges (they
+        are not links, so they are neither edited nor reported).
     """
     lines = body.split("\n")
     starts, offset = [], 0
     for line in lines:
         starts.append(offset)
         offset += len(line) + 1
+    collected: list[_Candidate] = []
+    raw: list[tuple[int, int]] = []
     for token in _COMMONMARK.parse(src=body):
         if token.map is None:
             continue
@@ -298,24 +304,41 @@ def _html_candidates(body: str) -> Iterator[_Candidate]:
             continue
         mapper = _line_mapper(token.content, lines, starts, token.map[0])
         for text, base in pieces:
+            for tag in html_tags.tags(text):
+                opened = (
+                    mapper(base + tag.end) if tag.name in html_tags.RAW_TEXT else None
+                )
+                if opened is not None:
+                    raw.append((opened, html_tags.raw_text_end(body, tag.name, opened)))
             for tag, attribute, start, end in _link_attributes(text):
                 literal = text[start:end]
                 at = None if "\n" in literal else mapper(base + start)
                 if at is None or body[at : at + len(literal)] != literal:
                     continue
-                yield _Candidate(
-                    start=at,
-                    end=at + len(literal),
-                    value=html_text.unescape(literal),
-                    html=True,
-                    image=tag.name == "img",
-                    quoted=attribute.quote != "",
-                    tag=text[tag.start : tag.end],
-                    tag_value=(start - tag.start, end - tag.start),
+                collected.append(
+                    _Candidate(
+                        start=at,
+                        end=at + len(literal),
+                        value=html_tags.decode_attribute(literal),
+                        html=True,
+                        image=tag.name == "img",
+                        quoted=attribute.quote != "",
+                        tag=text[tag.start : tag.end],
+                        tag_value=(start - tag.start, end - tag.start),
+                    )
                 )
+    inside = [
+        item for item in collected if any(low <= item.start < high for low, high in raw)
+    ]
+    return (
+        [item for item in collected if item not in inside],
+        Counter(item.value for item in inside),
+    )
 
 
-def _candidates(body: str, known: frozenset[str]) -> list[_Candidate]:
+def _candidates(
+    body: str, known: frozenset[str]
+) -> tuple[list[_Candidate], Counter[str]]:
     """Locate every span that may be a destination, without proving it.
 
     A Markdown candidate is kept only when its value is a destination the
@@ -327,7 +350,8 @@ def _candidates(body: str, known: frozenset[str]) -> list[_Candidate]:
         known: Destinations parsed from the original body.
 
     Returns:
-        Non-overlapping candidates in document order.
+        Non-overlapping candidates in document order, and HTML link values
+        found inside raw-text elements.
     """
     found = []
     for match in _CANDIDATES.finditer(body):
@@ -340,12 +364,13 @@ def _candidates(body: str, known: frozenset[str]) -> list[_Candidate]:
             found.append(
                 _Candidate(start=start, end=parsed.pos, value=value, html=False)
             )
-    found.extend(_html_candidates(body))
+    html, inside_raw_text = _html_candidates(body)
+    found.extend(html)
     kept: list[_Candidate] = []
     for item in sorted(found, key=lambda item: (item.start, item.end)):
         if not kept or item.start >= kept[-1].end:
             kept.append(item)
-    return kept
+    return kept, inside_raw_text
 
 
 def _walk(tokens: Sequence[Token]) -> Iterator[Token]:
@@ -440,7 +465,7 @@ def _html_values(contents: Iterable[str]) -> Counter[str]:
         Decoded values, to report any the proof could not locate.
     """
     return Counter(
-        html_text.unescape(content[start:end])
+        html_tags.decode_attribute(content[start:end])
         for content in contents
         for _tag, _attribute, start, end in _link_attributes(content)
     )
@@ -468,8 +493,8 @@ def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
     """
     original = _parse(body)
     expected = Counter(href for href, _image in original.hrefs if href)
-    in_html = _html_values(original.html)
-    candidates = _candidates(body, frozenset(expected))
+    candidates, inside_raw_text = _candidates(body, frozenset(expected))
+    in_html = _html_values(original.html) - inside_raw_text
     marker = "aisdest"
     while marker in body:
         marker += "x"
@@ -551,10 +576,13 @@ def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
         for index in real_html
         if candidates[index].html
     )
-    located = {item.value for item in proven if not item.html}
-    unproven = Counter(
-        {value: count for value, count in expected.items() if value not in located}
-    )
+    # Count per occurrence: a value proven at one position says nothing
+    # about another position the proof did not reach.
+    located: Counter[str] = Counter()
+    for item in proven:
+        if not item.html:
+            located[item.value] += item.uses
+    unproven = expected - located
     unproven.update(in_html - Counter(item.value for item in proven if item.html))
     return tuple(sorted(proven, key=lambda item: item.start)), unproven
 

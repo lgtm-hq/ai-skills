@@ -317,7 +317,9 @@ def test_unreadable_html_attribute_is_reported(
     tree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An attribute the tag scanner cannot read is reported, never skipped."""
-    monkeypatch.setattr(references, "_candidates", lambda _body, _known: [])
+    monkeypatch.setattr(
+        references, "_candidates", lambda _body, _known: ([], Counter())
+    )
     text = '<a href="../docs/guide.md">g</a>\n'
     output, outcomes = _rewrite(tree, text)
     assert_that(output).is_equal_to(text)
@@ -554,3 +556,51 @@ def test_noscript_links_are_rewritten(tree: Path) -> None:
         f'<noscript><a href="{BLOB}/docs/guide.md">x</a></noscript>\n'
     )
     assert_that([item.reason for item in outcomes]).is_equal_to([None])
+
+
+LEGACY_ENTITIES = ["section=2", "region=", "copy=", "lt=3"]
+
+
+@pytest.mark.parametrize("query", LEGACY_ENTITIES)
+def test_legacy_entity_names_in_a_query_are_kept(tree: Path, query: str) -> None:
+    """``&section=`` is a query, not ``§ion=``: attribute-mode decoding."""
+    text = f'<a href="../docs/guide.md?page=1&{query}">x</a>\n'
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(
+        f'<a href="{BLOB}/docs/guide.md?page=1&amp;{query}">x</a>\n'
+    )
+    assert_that([item.result for item in outcomes]).is_equal_to(
+        [f"{BLOB}/docs/guide.md?page=1&{query}"]
+    )
+
+
+def test_duplicate_link_past_the_parse_budget_is_reported(tree: Path) -> None:
+    """Unproven is counted per occurrence: the second ``*b*`` link is reported."""
+    (tree / "skill/*b*").write_text("b\n", encoding="utf-8")
+    middle = "".join(f"x{index}*a ](*b*) z\n" for index in range(800))
+    text = "[r](*b*)\n" + middle + "[s](*b*)\n"
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).ends_with("[s](*b*)\n")
+    assert_that(sorted(str(item.reason) for item in outcomes)).is_equal_to(
+        ["None", "unrewritable"]
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            "foo <script>var s = \"<a href='../docs/guide.md'>\";</script>\n",
+            id="inline-script",
+        ),
+        pytest.param(
+            '<div><script>\n\n<a href="../docs/guide.md">\n\n</script></div>\n',
+            id="script-across-blocks",
+        ),
+    ],
+)
+def test_script_split_across_tokens_is_never_rewritten(tree: Path, text: str) -> None:
+    """A script runs to its end tag on the whole body, across CommonMark tokens."""
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(text)
+    assert_that(outcomes).is_empty()

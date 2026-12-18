@@ -3,7 +3,12 @@
 import pytest
 from assertpy import assert_that
 
-from ai_skills_engine.artifacts.html_tags import ascii_lower, srcset_urls, tags
+from ai_skills_engine.artifacts.html_tags import (
+    ascii_lower,
+    decode_attribute,
+    srcset_urls,
+    tags,
+)
 
 LENGTHENING = "\u0130" * 12  # Each "İ" lower-cases to two code points.
 
@@ -122,3 +127,20 @@ def test_comments_and_script_states_follow_the_tokenizer(
 ) -> None:
     """Comments end and script escape states as the HTML tokenizer has them."""
     assert_that(_names(text)).is_equal_to(expected)
+
+
+@pytest.mark.parametrize(
+    ("raw", "decoded"),
+    [
+        pytest.param("?a=1&section=2", "?a=1&section=2", id="legacy-before-alnum"),
+        pytest.param("&region=", "&region=", id="legacy-before-equals"),
+        pytest.param("&copy=", "&copy=", id="copy-before-equals"),
+        pytest.param("&lt=3", "&lt=3", id="lt-before-equals"),
+        pytest.param("a&copy b", "a\u00a9 b", id="legacy-before-space"),
+        pytest.param("&amp;x&#61;&#x3D;", "&x==", id="terminated-and-numeric"),
+        pytest.param("&nosuch;", "&nosuch;", id="unknown-name"),
+    ],
+)
+def test_attribute_values_decode_like_browsers(raw: str, decoded: str) -> None:
+    """Named references without ``;`` stay raw before ``=`` or alphanumerics."""
+    assert_that(decode_attribute(raw)).is_equal_to(decoded)
