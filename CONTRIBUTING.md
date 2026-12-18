@@ -93,7 +93,8 @@ and [agent documentation contract](docs/agent-native.md).
   marketplace package and mapped vendor package. Narrowed exports or vendor
   selectors fail before either generated registry is written. An explicit
   include of every mapped package (qualified package IDs or a covering wildcard
-  such as `vendor/*`) and an empty exclude list are supported;
+  such as `vendor/*`) and vendor path exclusions (see
+  [Vendor path exclusions](#vendor-path-exclusions)) are supported;
   narrower selection requires a manifest-aware publisher. Exporting the reserved
   ungrouped package is rejected because legacy marketplaces cannot publish it.
   Non-empty capability `requires`/`resources` and local package `resources` also
@@ -118,7 +119,8 @@ and [agent documentation contract](docs/agent-native.md).
   (or a trailing wildcard), before destination aliases or content hashes are
   considered. A bare publisher is invalid. A trailing `*` is a raw string
   prefix, so `vendor/tools*` also matches `vendor/tools-extra`.
-  Resource exclusions are supported; file/path selectors are invalid. Exclusions,
+  Resource exclusions are supported; file/path selectors are invalid (a vendor
+  path exclusion is an object with a reason instead). Exclusions,
   consumer role restrictions, origin denies and collision skips veto expansion;
   a retained dependency on a vetoed target fails with the shortest chain and fix.
   Cyclic requirements are one selection unit. Namespace reports reserve declared
@@ -442,6 +444,50 @@ Two optional vendor fields keep installs working when upstream reorganizes
 
 When updating every plugin, one that cannot be refreshed (retired, or a source
 mismatch) is skipped with a warning; plugins named explicitly still fail loudly.
+
+### Vendor path exclusions
+
+A vendor entry in `ai-skills.yaml` may leave vendor items undelivered
+([ADR 0012](docs/adr/0012-vendor-content-policy.md), section 4). Each
+`exclude` item is either a plain string, which stays a capability or package
+selector (see **Selection** above), or a path with a reason:
+
+```yaml
+exclude:
+  - path: skills/in-progress/**
+    reason: Upstream work in progress; software-factory has invalid frontmatter.
+```
+
+- `path` is an exact file, a directory (its whole tree) or a glob, relative to
+  the vendor repository root. Globs use Python's `PurePath.full_match`: `*`
+  stays inside one path segment and a whole `**` segment spans any number of
+  them. Matching is case-sensitive. There is no negation, ordering or condition:
+  the exclusions are one union per vendor.
+- `reason` is required: 1 to 200 characters, not blank.
+- An exclusion removes whole items: a skill directory (also matched by its
+  `SKILL.md`), an agent or other capability file, or a resource. A path inside
+  a delivered skill does not remove that file.
+- Exclusions apply to skills discovered by `skills: '*'` or by `skillRoots`, and
+  to every item a vendor's own manifest declares. An exclusion covering an item
+  the consumer mapping lists by name (`skills`, `extraSkills`, `extraFiles`,
+  `agents`) fails: edit the mapping instead.
+- An exclusion that removes nothing, or a repeated path, fails, naming the
+  vendor and the path. The same rules apply to `inventory`, `lock`, `build`,
+  `repin` and the compatibility bake.
+- The lock's `filters.exclude` records the paths. Reasons are never digested,
+  so editing only a reason leaves `ai-skills.lock` unchanged.
+- Excluded items are listed with their reason: `inventory` output has an
+  `excluded` list, and the re-pin report's **Coverage** section has a
+  `not delivered` line for each excluded item and for each skill below a mapped
+  root that no package declares. The compatibility bake's `COVERAGE.md` has a
+  "Not delivered" section that gives each skipped `SKILL.md` its cause:
+  excluded (with the exclusion and its reason), unusable frontmatter, or not
+  declared.
+- This catalog writes every exclusion as a path with a reason. The compatibility
+  output (`vendors.yaml`) carries path exclusions; a plain-string exclusion fails
+  compatibility publication, naming the vendor.
+- A link to an excluded file is a link outside the delivered payload, so the
+  vendor link rule rewrites it to the pinned upstream URL (ADR 0012 section 3).
 
 ### Vendor plugin slices
 

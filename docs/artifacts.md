@@ -150,6 +150,10 @@ hostnames. It records everything needed to rebuild the artifacts byte for byte:
   `src/ai_skills_engine/` or `schemas/` therefore changes it: run
   `ai-skills-engine lock` and commit the regenerated lock with that change.
 - `vendors` lists every pinned import, including nested slash-qualified pins.
+  `filters` records the import's `include` selectors and its `exclude`
+  selectors and path-exclusion paths. A path exclusion's reason is left out of
+  `filters` and of `manifest.digest`, so editing only a reason never makes the
+  lock stale.
   `sourceDigest` is the SHA-256 of a canonical uncompressed tar of the extracted
   tree (sorted PAX entries, 0644/0755 file modes, link targets verbatim, no
   owners or times), never of the forge's compressed archive.
