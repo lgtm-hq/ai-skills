@@ -6,7 +6,13 @@ import json
 from collections import defaultdict
 from collections.abc import Mapping
 from pathlib import PurePosixPath
+from typing import Any
 
+from ai_skills_engine.artifacts.upstream_links import (
+    flatten_links,
+    render_link_sections,
+    sort_links,
+)
 from ai_skills_engine.registry.exclusions import SKILL_MARKER, exclusion_for
 from ai_skills_engine.registry.ingest_checks import safe_diagnostic
 from ai_skills_engine.registry.plugin_bake_result import PluginBakeResult
@@ -27,6 +33,7 @@ def render_coverage_report(
     agent_collisions: tuple[str, ...],
     explode_name_count: int,
     ingest_checks: dict[str, object] | None = None,
+    links: Mapping[str, list[dict[str, Any]]] | None = None,
 ) -> str:
     """Render the committed coverage / collision report.
 
@@ -41,6 +48,7 @@ def render_coverage_report(
         agent_collisions: Agent-stem collision lines.
         explode_name_count: Unique baked skill names when clean.
         ingest_checks: Fresh content scan and effective consumer policy.
+        links: Plugin ID to serialized per-file link records (ADR 0012).
 
     Returns:
         Markdown text with a trailing newline.
@@ -101,6 +109,17 @@ def render_coverage_report(
             "```",
             "",
         ]
+    )
+    lines.append("")
+    lines.extend(
+        render_link_sections(
+            sort_links(
+                record
+                for plugin_id, records in sorted((links or {}).items())
+                for record in flatten_links(plugin_id, records)
+            ),
+            level="##",
+        )
     )
     lines.extend(["", "## Collision report", ""])
     if collisions or agent_collisions:

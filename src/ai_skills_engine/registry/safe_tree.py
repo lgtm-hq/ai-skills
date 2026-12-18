@@ -213,7 +213,13 @@ def validate_tree(*, root: Path) -> None:
         contained_path(path=file_path, root=root)
 
 
-def validate_internal_references(*, root: Path) -> None:
+def validate_internal_references(
+    *,
+    root: Path,
+    left: frozenset[tuple[str, str]] = frozenset(),
+    host_variables: bool = False,
+    directories: bool = False,
+) -> None:
     """Reject markdown links that escape ``root`` or point at missing files.
 
     Destinations are taken from a CommonMark parse of each markdown file.
@@ -223,6 +229,11 @@ def validate_internal_references(*, root: Path) -> None:
 
     Args:
         root: Plugin tree to validate.
+        left: ``(file, destination)`` pairs, relative to ``root``, that the
+            vendor link rule (ADR 0012) left as upstream wrote them and
+            reported as dead.
+        host_variables: Skip vendor destinations containing ``${...}``.
+        directories: Also accept a destination naming a delivered folder.
 
     Raises:
         ValueError: If a relative markdown link escapes ``root`` or the
@@ -232,11 +243,17 @@ def validate_internal_references(*, root: Path) -> None:
         if file_path.suffix.lower() not in {".md", ".markdown"}:
             continue
         text = file_path.read_text(encoding="utf-8")
+        relative = file_path.relative_to(root).as_posix()
         for raw_target in iter_markdown_destinations(text=text):
+            if (relative, raw_target) in left or (
+                host_variables and "${" in unquote(raw_target)
+            ):
+                continue
             assert_relative_markdown_target(
                 raw_target=raw_target,
                 file_path=file_path,
                 root=root,
+                directories=directories,
             )
 
 
@@ -342,6 +359,7 @@ def assert_relative_markdown_target(
     raw_target: str,
     file_path: Path,
     root: Path,
+    directories: bool = False,
 ) -> None:
     """Fail closed when a relative markdown target is missing or escapes.
 
@@ -349,10 +367,11 @@ def assert_relative_markdown_target(
         raw_target: Link destination from the CommonMark parser.
         file_path: Markdown file that contains the link.
         root: Plugin tree the target must stay inside.
+        directories: Also accept an existing directory.
 
     Raises:
         ValueError: If the target escapes ``root`` or is not an existing
-            file.
+            file (or directory, when accepted).
     """
     target = _local_markdown_path(raw_target=raw_target)
     if target is None:
@@ -363,7 +382,7 @@ def assert_relative_markdown_target(
     except ValueError as exc:
         msg = f"path escape rejected: {raw_target}"
         raise ValueError(msg) from exc
-    if not resolved.is_file():
+    if not resolved.is_file() and not (directories and resolved.is_dir()):
         msg = f"internal reference missing: {raw_target}"
         raise ValueError(msg)
 

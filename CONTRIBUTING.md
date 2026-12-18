@@ -64,7 +64,10 @@ and [agent documentation contract](docs/agent-native.md).
   apart. Code fences and code spans are inert. External local links must stay
   within that capability's explicitly referenced resources; a resource
   declaration in another package alone does not grant access. Resource
-  Markdown uses the same boundary.
+  Markdown uses the same boundary. A vendor capability's own Markdown is the
+  exception (ADR 0012): a link outside its payload is rewritten to the pinned
+  upstream URL at build time, and a target missing at the pin is the warning
+  `inventory.dead-upstream-link` (see [artifacts](docs/artifacts.md)).
   Tree digests hash compact ASCII JSON arrays of sorted path/hash/mode triples;
   payload modes are canonical Git-like `0644` (no owner execute bit) or `0755`
   (owner execute bit set), for files in capability and resource payloads alike.
@@ -604,7 +607,16 @@ is the review point.
   re-renders `COVERAGE.md`, compares the lock to `vendors.yaml` and the
   local tree, and requires all four host manifests to match the
   pin-derived version. Relative Markdown links in baked plugin files
-  must resolve to a file inside the plugin.
+  must resolve to a file inside the plugin, except the dead links the bake
+  recorded.
+- Apply the vendor link rule (ADR 0012 section 3) after copying: a relative
+  Markdown or HTML link whose target is not a file or folder inside the
+  plugin is rewritten to the pinned upstream URL when the target exists in
+  the vendor tree, or left as upstream wrote it and recorded as dead (also
+  other schemes such as `tel:` and rewrites the parser cannot prove).
+  `COVERAGE.md` lists both under "Rewritten links" and "Dead upstream links",
+  and `BAKE.json` keeps the records so `--check` accepts exactly those dead
+  links.
 - Stamp plugin versions from `displayRef` when it is a `major.minor.patch`
   tag (optional `v` prefix and prerelease suffix); floating pins such as
   `latest` and non-tag prefixes such as `v1.2-not-a-version` use the
@@ -644,7 +656,11 @@ Sections: **Pin** (old → new, `displayRef`, compare link), **SemVer advice**
 (advisory level and every reason from `recommend_semver`), **Capabilities**
 (added, removed, changed and declared renames, with roles) plus "Unapplied:
 identical content at a new ID", **Files** per changed capability (`+`/`-`/`~`,
-capped at 50 lines), **Resources**, **Lineage**, **License and notice**,
+capped at 50 lines), **Rewritten links** and **Dead upstream links** (vendor
+links outside the payload at the new revision, with counts, each list capped at
+50; ADR 0012), **Link target changes** (rewritten links whose target content
+changed between the pins),
+**Resources**, **Lineage**, **License and notice**,
 **Coverage**, **Collisions**, **Selectors** with match counts, **Path drift** and
 **Digests** (`treeDigest`, `artifactDigest`). License and notice text is compared
 without the `Revision:` header of the generated `LICENSES/` files, so a bare pin

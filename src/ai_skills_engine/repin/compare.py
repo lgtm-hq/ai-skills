@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 
+from ai_skills_engine.artifacts.upstream_links import link_records
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.provenance.context import origin_locator
 from ai_skills_engine.registry.registry import is_within_skill_roots
@@ -214,5 +215,9 @@ def compare(
             after=new,
             before_artifacts=before.artifact_digests,
             after_artifacts=after.artifact_digests,
+        ),
+        links=link_records(new),
+        link_targets=index_diff.link_target_changes(
+            before=old, after=new, applied=applied
         ),
     )

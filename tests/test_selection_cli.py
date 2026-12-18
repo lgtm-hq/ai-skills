@@ -79,11 +79,19 @@ def test_plan_sees_vendor_exclusion_before_edge_resolution(
     )
 
 
-@pytest.mark.parametrize("omit", ["extraFiles", "resources"])
-def test_hard_case_vendor_mapping_truncated_resource_ingest_fails(
-    inventory_repo: tuple[Path, Path], omit: str
+@pytest.mark.parametrize(
+    ("omit", "valid"), [("extraFiles", False), ("resources", True)]
+)
+def test_hard_case_vendor_mapping_without_resource_grant_links_upstream(
+    inventory_repo: tuple[Path, Path], omit: str, valid: bool
 ) -> None:
-    """Missing ingest and missing resource grants retain the fail-closed link check."""
+    """A vendor doc link outside the granted payload is rewritten, not fatal.
+
+    ADR 0012 section 3: the vendor's link to its root ``NOTICE.md`` exists at
+    the pin, so it becomes a pinned upstream URL instead of requiring the file
+    to be ingested and granted as a resource. A granted resource that was not
+    ingested still fails, but not because of the link.
+    """
     root, vendor = inventory_repo
     document = read_document(root / "ai-skills.yaml")
     package = document["vendors"][0]["mapping"]["packages"][0]
@@ -93,10 +101,10 @@ def test_hard_case_vendor_mapping_truncated_resource_ingest_fails(
         package["capabilities"]["help"]["resources"] = []
     _write(root, document)
     result = load_selection(root, vendor_roots={"vendor": vendor})
-    assert_that(result.valid).is_false()
-    assert_that([item.code for item in result.diagnostics]).contains(
-        "inventory.undeclared-resource"
-    )
+    codes = [item.code for item in result.diagnostics]
+    assert_that(result.valid).is_equal_to(valid)
+    assert_that(codes).does_not_contain("inventory.undeclared-resource")
+    assert_that(codes).does_not_contain("inventory.dead-upstream-link")
 
 
 @pytest.mark.parametrize("field", ["include", "exclude"])

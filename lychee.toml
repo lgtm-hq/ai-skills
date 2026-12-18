@@ -1,0 +1,9 @@
+# Lychee reads this file from the repository root automatically; both
+# link-check jobs in .github/workflows/link-check.yml pick it up.
+
+# The upstream-links fixtures are vendor Markdown that tests feed to the link
+# rewriter (#738). They contain dead, out-of-repo, root-relative and
+# ${CLAUDE_SKILL_DIR} links on purpose, so checking them would only ever fail.
+# Keep this list narrow: every other Markdown file, including other test
+# fixtures, is still checked.
+exclude_path = ["^tests/fixtures/upstream-links/"]

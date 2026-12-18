@@ -62,7 +62,7 @@ destination in vendor Markdown:
 - Target outside it and present at the pinned commit: the destination is
   rewritten to the upstream URL at that commit (`blob/` for files, `tree/` for
   folders, the raw URL for images). A leading `/` is resolved from the
-  repository root. Fragments are kept.
+  repository root. Fragments and query strings are kept.
 - Target absent at the pinned commit: the engine looks for where it moved, using
   only the history of the pinned commit and a fixed rule. It starts from the
   newest commit on the first-parent chain that still had the target, and follows
@@ -70,6 +70,8 @@ destination in vendor Markdown:
   identical content, or failing that a newly added file with the same name and
   similar content. If that leads to a file present at the pinned commit, the
   link is rewritten to it. Otherwise the bytes are left as upstream wrote them.
+  Following moved targets is not implemented yet (#739); until it is, such a
+  link is left as upstream wrote it and reported as dead.
 - Destinations containing host variables are left unchanged and are not checked.
 
 None of these fails a build. Rewritten, moved and dead links are reported in the
@@ -86,7 +88,9 @@ the plugin" rule in ADR 0006. Both still apply to first-party content and to
 declared resources.
 
 Files with rewritten links are noted as modified in the generated notice for
-their origin.
+their origin. The legacy plane has no generated notice yet (#744); until it has
+one, its bake coverage report lists rewritten links, capped, and `BAKE.json`
+records all of them.
 
 ### 4. Exclusions and skips
 

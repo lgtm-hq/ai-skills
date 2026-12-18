@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
+from functools import partial
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
+from ai_skills_engine.artifacts.upstream_links import (
+    FileLinks,
+    Upstream,
+    host_variable,
+    rewrite_upstream_links,
+)
 from ai_skills_engine.frontmatter import (
     frontmatter_error,
     read_frontmatter_name,
     rewrite_frontmatter_name,
 )
+from ai_skills_engine.provenance.context import origin_locator
 from ai_skills_engine.registry.exclusions import (
     SKILL_MARKER,
     exclusion_for,
@@ -29,6 +38,7 @@ from ai_skills_engine.registry.plugin_version import plugin_version
 from ai_skills_engine.registry.registry import GLOB_METACHARS
 from ai_skills_engine.registry.safe_tree import (
     _copy_file_nofollow,
+    _local_markdown_path,
     contained_path,
     copy_tree,
     install_directory,
@@ -248,6 +258,7 @@ def _bake_plugin(
     skills_destination = destination / "skills"
     skills_destination.mkdir()
     rename_map = dict(plugin.rename_skills)
+    sources: dict[Path, Path] = {}
     ingested: list[str] = []
     explode_names: list[str] = []
     renamed: list[tuple[str, str]] = []
@@ -283,6 +294,7 @@ def _bake_plugin(
                 renamed=renamed,
                 allow_skip=plugin.skills == "*",
                 budget=budget,
+                sources=sources,
             )
 
     for explicit, marker in (
@@ -304,6 +316,7 @@ def _bake_plugin(
             renamed=renamed,
             allow_skip=False,
             budget=budget,
+            sources=sources,
         )
 
     applied = {old for old, _new in renamed}
@@ -318,6 +331,7 @@ def _bake_plugin(
         vendor_root=vendor_root,
         destination=destination,
         budget=budget,
+        sources=sources,
     )
     agent_stems = _copy_agents(
         vendor=vendor,
@@ -325,6 +339,7 @@ def _bake_plugin(
         vendor_root=vendor_root,
         destination=destination,
         budget=budget,
+        sources=sources,
     )
     if not ingested and not agent_stems:
         msg = f"plugin {plugin.id} ingested no skills or agents"
@@ -345,10 +360,23 @@ def _bake_plugin(
     ):
         generated.chmod(0o644)
     validate_tree(root=destination)
-    # Scan before interpreting links: malformed content cannot leak a value.
-    # Link validation is read-only, so one scan covers the published bytes.
+    # Scan before interpreting links: malformed content cannot leak a value
+    # through a link diagnostic. The rewrite below inserts only engine-built
+    # URLs, and ingest_record rescans the published bytes for BAKE.json.
     scan_plugin(root=destination, vendor=vendor, plugin=plugin)
-    validate_internal_references(root=destination)
+    links = rewrite_plugin_links(
+        destination=destination,
+        sources=sources,
+        upstream=Upstream(
+            root=vendor_root, origin=origin_locator(vendor.repo), sha=vendor.sha
+        ),
+    )
+    validate_internal_references(
+        root=destination,
+        left=dead_links(links),
+        host_variables=True,
+        directories=True,
+    )
     return PluginBakeResult(
         plugin_id=plugin.id,
         version=version,
@@ -356,7 +384,89 @@ def _bake_plugin(
         explode_names=tuple(explode_names),
         agent_stems=agent_stems,
         renamed=tuple(renamed),
+        links=links,
     )
+
+
+def dead_links(links: tuple[FileLinks, ...]) -> frozenset[tuple[str, str]]:
+    """List destinations the link rule left as upstream wrote them.
+
+    Args:
+        links: Per-file link records.
+
+    Returns:
+        ``(file, destination)`` pairs that internal-reference checks skip.
+    """
+    return frozenset(
+        (item.file, outcome.original)
+        for item in links
+        for outcome in item.outcomes
+        if not outcome.rewritten
+    )
+
+
+def _inside_plugin(raw: str, *, file: Path, root: Path) -> str | None:
+    """Keep a destination that resolves to a delivered file or folder.
+
+    Args:
+        raw: Parsed destination.
+        file: Baked Markdown file containing it.
+        root: Baked plugin root.
+
+    Returns:
+        ``raw`` when it already resolves inside the plugin, otherwise None.
+    """
+    local = _local_markdown_path(raw_target=raw)
+    if local is None or host_variable(raw):
+        return None
+    target = (file.parent / local).resolve()
+    inside = target.is_relative_to(root.resolve())
+    return raw if inside and (target.is_file() or target.is_dir()) else None
+
+
+def rewrite_plugin_links(
+    *, destination: Path, sources: dict[Path, Path], upstream: Upstream
+) -> tuple[FileLinks, ...]:
+    """Apply the vendor link rule (ADR 0012 section 3) to a baked plugin.
+
+    A destination that resolves to a file inside the plugin is kept. Any other
+    relative destination is resolved from the file's place in the pinned
+    vendor tree: rewritten to the pinned upstream URL when the target exists
+    there, or left as upstream wrote it and reported.
+
+    Args:
+        destination: Baked plugin directory.
+        sources: Baked file to its vendor source file.
+        upstream: Pinned vendor tree and coordinates.
+
+    Returns:
+        Per-file records for files with a rewritten or dead destination.
+    """
+    records = []
+    for baked, source in sorted(sources.items()):
+        if baked.suffix.lower() not in {".md", ".markdown"} or not baked.is_file():
+            continue
+        # Bytes, not text mode: only destinations change, never line endings.
+        text = baked.read_bytes().decode("utf-8")
+        rewritten, outcomes = rewrite_upstream_links(
+            text=text,
+            source_file=source,
+            upstream=upstream,
+            inside=partial(_inside_plugin, file=baked, root=destination),
+        )
+        if not outcomes:
+            continue
+        if rewritten != text:
+            baked.write_bytes(rewritten.encode("utf-8"))
+        records.append(
+            FileLinks(
+                file=baked.relative_to(destination).as_posix(),
+                source_digest="sha256:"
+                + hashlib.sha256(source.read_bytes()).hexdigest(),
+                outcomes=outcomes,
+            )
+        )
+    return tuple(records)
 
 
 def _ingest_skill(
@@ -370,6 +480,7 @@ def _ingest_skill(
     renamed: list[tuple[str, str]],
     allow_skip: bool,
     budget: IngestBudget,
+    sources: dict[Path, Path],
 ) -> None:
     """Copy one skill directory and apply a registry rename if declared.
 
@@ -389,6 +500,7 @@ def _ingest_skill(
             ``SKILL.md`` frontmatter is unusable is reported and skipped
             instead of failing the whole vendor bake.
         budget: Per-plugin bounded copy policy.
+        sources: Accumulator of baked file to vendor source file.
 
     Raises:
         ValueError: If ``SKILL.md`` is missing or the dest name collides.
@@ -433,6 +545,10 @@ def _ingest_skill(
     )
     dest_markdown = skill_destination / "SKILL.md"
     _drop_repo_layout_readmes(skill_destination=skill_destination)
+    sources.update(
+        (path, source / path.relative_to(skill_destination))
+        for path in walk_files(root=skill_destination)
+    )
     dest_markdown.write_text(
         rewrite_frontmatter_name(
             text=dest_markdown.read_text(encoding="utf-8"),
@@ -485,6 +601,7 @@ def _copy_agents(
     vendor_root: Path,
     destination: Path,
     budget: IngestBudget,
+    sources: dict[Path, Path],
 ) -> tuple[str, ...]:
     """Copy declared agent markdown files into the baked plugin.
 
@@ -497,6 +614,7 @@ def _copy_agents(
         vendor_root: Unpacked vendor tree.
         destination: Baked plugin directory.
         budget: Per-plugin bounded copy policy.
+        sources: Accumulator of baked file to vendor source file.
 
     Returns:
         Ingested agent stems in registry order.
@@ -522,6 +640,7 @@ def _copy_agents(
         contained_path(path=source, root=vendor_root)
         target = agents_destination / f"{stem}.md"
         _copy_file_nofollow(source=source, destination=target, budget=budget)
+        sources[target] = source
     return tuple(plugin.agents)
 
 
@@ -532,6 +651,7 @@ def _copy_extra_files(
     vendor_root: Path,
     destination: Path,
     budget: IngestBudget,
+    sources: dict[Path, Path],
 ) -> None:
     """Copy declared extra files onto the baked plugin root.
 
@@ -541,6 +661,7 @@ def _copy_extra_files(
         vendor_root: Unpacked vendor tree.
         destination: Baked plugin directory.
         budget: Per-plugin bounded copy policy.
+        sources: Accumulator of baked file to vendor source file.
 
     Raises:
         ValueError: If a declared extra file is missing, a symlink, or a
@@ -562,3 +683,4 @@ def _copy_extra_files(
             destination=destination / source.name,
             budget=budget,
         )
+        sources[destination / source.name] = source
