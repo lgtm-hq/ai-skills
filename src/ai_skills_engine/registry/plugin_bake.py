@@ -372,7 +372,8 @@ def rewrite_plugin_links(
     for baked, source in sorted(sources.items()):
         if baked.suffix.lower() not in {".md", ".markdown"} or not baked.is_file():
             continue
-        text = baked.read_text(encoding="utf-8")
+        # Bytes, not text mode: only destinations change, never line endings.
+        text = baked.read_bytes().decode("utf-8")
         rewritten, outcomes = rewrite_upstream_links(
             text=text,
             source_file=source,
@@ -382,7 +383,7 @@ def rewrite_plugin_links(
         if not outcomes:
             continue
         if rewritten != text:
-            baked.write_text(rewritten, encoding="utf-8")
+            baked.write_bytes(rewritten.encode("utf-8"))
         records.append(
             FileLinks(
                 file=baked.relative_to(destination).as_posix(),

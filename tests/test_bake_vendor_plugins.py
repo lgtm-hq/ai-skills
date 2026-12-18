@@ -920,6 +920,29 @@ def test_bake_rewrites_vendor_link_outside_the_plugin(tmp_path: Path) -> None:
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
 
 
+def test_bake_link_rewrite_keeps_crlf_line_endings(tmp_path: Path) -> None:
+    """Rewriting one destination leaves every other byte, including CRLF."""
+    vendor_root = tmp_path / "vendor-src"
+    skill_dir = vendor_root / "skills" / "alpha"
+    _write_skill(directory=skill_dir, name="alpha")
+    (vendor_root / "NOTICE.md").write_text("Notice.\n", encoding="utf-8")
+    (skill_dir / "reference.md").write_bytes(
+        b"# Reference\r\n\r\nSee [notice](../../NOTICE.md).\r\nDone.\r\n"
+    )
+    _write_registry(repo_root=tmp_path, plugins_yaml=_SLICE)
+
+    bake_vendor_plugins.bake(
+        repo_root=tmp_path,
+        vendor_trees={"example-vendor": vendor_root},
+    )
+
+    baked = tmp_path / "plugins-baked/example-plugin/skills/alpha/reference.md"
+    url = f"https://github.com/owner/example/blob/{_SHA}/NOTICE.md"
+    assert_that(baked.read_bytes()).is_equal_to(
+        f"# Reference\r\n\r\nSee [notice](<{url}>).\r\nDone.\r\n".encode()
+    )
+
+
 def test_check_rejects_dead_link_missing_from_bake_lock(tmp_path: Path) -> None:
     """``--check`` accepts only dead links the bake itself recorded."""
     vendor_root = tmp_path / "vendor-src"

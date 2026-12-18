@@ -287,6 +287,7 @@ def materialize(
     resources: tuple[tuple[Resource, Path], ...],
     upstream: Upstream | None = None,
     links: list[FileLinks] | None = None,
+    left: set[tuple[str, str]] | None = None,
 ) -> tuple[Files, list[dict[str, Any]], list[dict[str, str]]]:
     """Copy explicit requirements and rewrite only structurally proven references.
 
@@ -300,6 +301,8 @@ def materialize(
         resources: Its selected, declared resource records and physical roots.
         upstream: Pinned tree of a vendor capability; None for first-party.
         links: Accumulator for per-file rewritten and dead link records.
+        left: Accumulator for ``(file, destination)`` pairs of vendor Markdown
+            left as upstream wrote them (dead links and host variables).
 
     Returns:
         Capability-relative files, per-copy resource records and portability losses.
@@ -375,7 +378,7 @@ def materialize(
         markdown = Path(relative).suffix.lower() in _MARKDOWN
         pointers = tuple(pointer for file, pointer in declarations if file == relative)
         # Vendor destinations left as upstream wrote them are reported, not lost.
-        left: set[str] = set()
+        kept: set[str] = set()
         pinned = upstream if original in own else None
         try:
             if markdown and pinned is None:
@@ -419,12 +422,14 @@ def materialize(
                         coordinates=coordinates,
                     ),
                 )
-                left.update(item.original for item in outcomes if not item.rewritten)
-                left.update(
+                kept.update(item.original for item in outcomes if not item.rewritten)
+                kept.update(
                     raw
                     for raw in iter_markdown_destinations(text=markdown_body(text)[1])
                     if host_variable(raw)
                 )
+                if left is not None:
+                    left.update((relative, raw) for raw in kept)
                 if outcomes and links is not None:
                     links.append(
                         FileLinks(
@@ -446,7 +451,7 @@ def materialize(
             for raw in iter_markdown_destinations(text=markdown_body(text)[1]):
                 try:
                     local = _local_markdown_path(raw_target=raw)
-                    if local is None or raw in left:
+                    if local is None or raw in kept:
                         continue
                     # Pure path normalization is independent of the build directory.
                     target = os.path.normpath(

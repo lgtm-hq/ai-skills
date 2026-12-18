@@ -324,6 +324,48 @@ def test_moved_target_resolver_extension_point(tmp_path: Path) -> None:
     assert_that(outcomes[0].target).is_equal_to("docs/new.md")
 
 
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [
+        pytest.param("../Docs/Guide.md", "missing", id="case-differs"),
+        pytest.param("../docs/guide.md/", "missing", id="file-as-folder"),
+    ],
+)
+def test_existence_is_exact(tmp_path: Path, raw: str, reason: str) -> None:
+    """Names match byte for byte, whatever the host filesystem's case rules."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/guide.md").write_text("Guide.\n", encoding="utf-8")
+    (tmp_path / "skill").mkdir()
+    upstream = Upstream(root=tmp_path, origin="github.com/owner/example", sha=SHA)
+    outcome = classify(
+        raw, source_file=tmp_path / "skill/SKILL.md", upstream=upstream, image=False
+    )
+    assert_that(outcome.reason if outcome else None).is_equal_to(reason)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param(
+            {"file": "a.md", "sourceDigest": "sha256:0", "rewritten": [{}], "dead": []},
+            id="missing-outcome-fields",
+        ),
+        pytest.param(
+            {"file": "a.md", "sourceDigest": "sha256:0", "rewritten": [], "dead": [1]},
+            id="outcome-not-a-mapping",
+        ),
+        pytest.param(
+            {"file": "a.md", "sourceDigest": "sha256:0", "rewritten": []},
+            id="missing-record-field",
+        ),
+    ],
+)
+def test_file_links_rejects_malformed_records(record: dict[str, Any]) -> None:
+    """A malformed stored record fails with a clear message, never KeyError."""
+    with pytest.raises((TypeError, ValueError), match="malformed link fields"):
+        FileLinks.from_json(record)
+
+
 def test_file_links_round_trip(linked: Path) -> None:
     """The serialized record parses back to the same outcomes."""
     _text, record, _notice = _delivered(_build(linked))

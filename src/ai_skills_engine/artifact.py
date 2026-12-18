@@ -198,12 +198,14 @@ def write_artifacts(
             )
             upstream = record_upstream(record=capability, snapshots=snapshots)
             links: list[FileLinks] = []
+            left: set[tuple[str, str]] = set()
             payload, copies, portability = materialize(
                 capability=capability,
                 source=sources[key],
                 resources=required,
                 upstream=upstream,
                 links=links,
+                left=left,
             )
             if upstream is not None and any(
                 outcome.rewritten for item in links for outcome in item.outcomes
@@ -220,16 +222,7 @@ def write_artifacts(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
             if not portability:
-                validate_artifact_references(
-                    root=check_root,
-                    left=frozenset(
-                        (item.file, outcome.original)
-                        for item in links
-                        for outcome in item.outcomes
-                        if not outcome.rewritten
-                    ),
-                    host_variables=upstream is not None,
-                )
+                validate_artifact_references(root=check_root, left=frozenset(left))
             closure_ids = set(closure(graph=graph, roots=(key,), blocked=set()))
             closures[key] = closure_ids
             legal, licenses = legal_files(

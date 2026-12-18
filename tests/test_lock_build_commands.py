@@ -542,7 +542,7 @@ def test_build_cache_miss_creates_no_output_directory(
     assert_that((root / "dist").exists()).is_false()
 
 
-@pytest.mark.parametrize("failing", ["", "--fetch", "--check", "build"])
+@pytest.mark.parametrize("failing", ["", "--fetch", "--check", "build", "link_summary"])
 def test_ci_publish_and_validate_gate_on_the_lock(tmp_path: Path, failing: str) -> None:
     """Only the artifact release job builds tars. CI independently gates the lock."""
     import subprocess  # nosec B404 - fixed local gate script, no shell
@@ -593,8 +593,11 @@ def test_ci_publish_and_validate_gate_on_the_lock(tmp_path: Path, failing: str) 
             "dist/artifacts/index.json"
         ),
     ]
-    stop = {"": 4, "--fetch": 1, "--check": 2, "build": 3}[failing]
-    assert_that(result.returncode).is_equal_to(9 if failing else 0)
+    stop = {"": 4, "--fetch": 1, "--check": 2, "build": 3, "link_summary": 4}[failing]
+    # The link summary is a report only: its own failure never fails the gate.
+    assert_that(result.returncode).is_equal_to(
+        9 if failing and failing != "link_summary" else 0
+    )
     assert_that(calls.read_text().splitlines()).is_equal_to(expected[:stop])
 
 

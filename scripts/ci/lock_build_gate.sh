@@ -15,8 +15,13 @@ uv run ai-skills-engine lock --fetch
 uv run ai-skills-engine lock --check
 uv run ai-skills-engine build
 
-summary=$(uv run python -m ai_skills_engine.artifacts.link_summary dist/artifacts/index.json)
-printf '%s\n' "$summary"
-if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-  printf '%s\n' "$summary" >>"$GITHUB_STEP_SUMMARY"
+if ! summary=$(uv run python -m ai_skills_engine.artifacts.link_summary dist/artifacts/index.json); then
+  echo "warning: vendor link summary unavailable" >&2
+  summary=""
+fi
+if [[ -n "$summary" ]]; then
+  printf '%s\n' "$summary"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    printf '%s\n' "$summary" >>"$GITHUB_STEP_SUMMARY"
+  fi
 fi

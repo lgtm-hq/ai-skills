@@ -175,40 +175,80 @@ class FileLinks:
             The record with outcomes sorted by original destination.
 
         Raises:
-            TypeError: If a field has the wrong type.
-            ValueError: If keys are missing or unknown, or a kind or reason
-                is not a known value.
+            TypeError: If the record, an outcome or a field has the wrong type.
+            ValueError: If the record or one of its outcomes has missing or
+                unknown fields, or an unknown kind or reason.
         """
-        if set(data) != {"file", "sourceDigest", "rewritten", "dead"}:
-            raise ValueError(f"Malformed link record keys: {sorted(data)}")
+        _require_fields(data, {"file", "sourceDigest", "rewritten", "dead"})
         file, source_digest = data["file"], data["sourceDigest"]
         rewritten, dead = data["rewritten"], data["dead"]
         if not isinstance(file, str) or not isinstance(source_digest, str):
             raise TypeError("Link record file and sourceDigest must be strings")
         if not isinstance(rewritten, list) or not isinstance(dead, list):
-            raise TypeError("Link record rewritten and dead must be lists")
-        outcomes = [
-            LinkOutcome(
-                original=str(item["original"]),
-                target=str(item["target"]),
-                kind=LinkKind(item["kind"]),
-                result=str(item["result"]),
+            raise TypeError(f"{file}: link record rewritten and dead must be lists")
+        outcomes = []
+        for item in rewritten:
+            _require_fields(item, {"original", "target", "kind", "result"}, file=file)
+            outcomes.append(
+                LinkOutcome(
+                    original=_text(item["original"], file=file),
+                    target=_text(item["target"], file=file),
+                    kind=LinkKind(item["kind"]),
+                    result=_text(item["result"], file=file),
+                )
             )
-            for item in rewritten
-        ]
-        outcomes.extend(
-            LinkOutcome(
-                original=str(item["original"]),
-                target=None if item["target"] is None else str(item["target"]),
-                reason=DeadReason(item["reason"]),
+        for item in dead:
+            _require_fields(item, {"original", "target", "reason"}, file=file)
+            target = item["target"]
+            outcomes.append(
+                LinkOutcome(
+                    original=_text(item["original"], file=file),
+                    target=None if target is None else _text(target, file=file),
+                    reason=DeadReason(item["reason"]),
+                )
             )
-            for item in dead
-        )
         return cls(
             file=file,
             source_digest=source_digest,
             outcomes=tuple(sorted(outcomes, key=lambda item: item.original)),
         )
+
+
+def _require_fields(data: object, fields: set[str], *, file: str = "") -> None:
+    """Require a mapping with exactly ``fields``.
+
+    Args:
+        data: Parsed JSON value.
+        fields: Expected keys.
+        file: File the record describes, for the message.
+
+    Raises:
+        TypeError: If ``data`` is not a mapping.
+        ValueError: If its keys differ from ``fields``.
+    """
+    label = file or "link record"
+    if not isinstance(data, Mapping):
+        raise TypeError(f"{label}: malformed link fields {type(data).__name__}")
+    if set(data) != fields:
+        raise ValueError(f"{label}: malformed link fields {sorted(data)}")
+
+
+def _text(value: object, *, file: str) -> str:
+    """Require a string field.
+
+    Args:
+        value: Parsed JSON value.
+        file: File the record describes, for the message.
+
+    Returns:
+        The string.
+
+    Raises:
+        TypeError: If ``value`` is not a string.
+    """
+    if not isinstance(value, str):
+        raise TypeError(f"{file}: link field must be a string")
+    return value
 
 
 def host_variable(raw: str) -> bool:
@@ -246,7 +286,10 @@ def _image_sources(text: str) -> frozenset[str]:
 
 
 def _existing(root: Path, relative: str) -> LinkKind | None:
-    """Check a repository path without following any symlink.
+    """Check a repository path exactly, without following any symlink.
+
+    Each component must match a directory entry byte for byte, so the
+    outcome does not depend on a case-insensitive host filesystem.
 
     Args:
         root: Pinned tree.
@@ -257,6 +300,10 @@ def _existing(root: Path, relative: str) -> LinkKind | None:
     """
     current = root
     for part in () if not relative else relative.split("/"):
+        if not current.is_dir() or part not in {
+            entry.name for entry in current.iterdir()
+        }:
+            return None
         current /= part
         if current.is_symlink():
             return None
@@ -303,6 +350,8 @@ def classify(
         moved = upstream.moved(target)
         if moved is not None and _existing(upstream.root, moved) is LinkKind.BLOB:
             target, found = moved, LinkKind.BLOB
+    if found is LinkKind.BLOB and local.endswith("/"):
+        found = None  # A file spelled as a folder does not exist upstream.
     if found is None:
         return LinkOutcome(original=raw, target=target, reason=DeadReason.MISSING)
     kind = LinkKind.RAW if image and found is LinkKind.BLOB else found
@@ -328,6 +377,8 @@ def rewrite_upstream_links(
 
     Only destinations a CommonMark reparse proves are changed, so code spans,
     fenced blocks and prose stay byte-for-byte (see ``rewrite_markdown``).
+    Outcomes are decided per destination string: one used both as an image
+    and as a link resolves to the raw URL, which serves both.
 
     Args:
         text: Vendor Markdown, frontmatter included.
