@@ -8,8 +8,12 @@ from pathlib import Path
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-from ai_skills_engine.artifacts.references import resource_path, rewrite_fields
-from ai_skills_engine.artifacts.upstream_links import Upstream, classify
+from ai_skills_engine.artifacts.references import (
+    destinations,
+    resource_path,
+    rewrite_fields,
+)
+from ai_skills_engine.artifacts.upstream_links import Upstream, classify, other_scheme
 from ai_skills_engine.frontmatter import split_frontmatter
 from ai_skills_engine.inventory.capability import Capability
 from ai_skills_engine.inventory.capability_id import CapabilityId
@@ -109,8 +113,7 @@ def _report_upstream(
         Diagnostic(
             "inventory.dead-upstream-link",
             str(capability),
-            f"{label}: {raw}: {outcome.reason} at the pinned commit; left as "
-            "upstream wrote it",
+            f"{label}: {raw}: {outcome.reason}; left as upstream wrote it",
             warning=True,
         )
     )
@@ -216,8 +219,22 @@ def lint_inventory(
                 )
                 continue
             texts.append(text)
-            for raw in sorted(set(iter_markdown_destinations(text=text))):
+            raws = set(iter_markdown_destinations(text=text))
+            if pinned is not None:
+                # ADR 0012 covers HTML <a href> and <img src> in vendor files.
+                raws.update(item.value for item in destinations(text)[0] if item.html)
+            for raw in sorted(raws):
                 try:
+                    if pinned is not None and other_scheme(raw):
+                        _report_upstream(
+                            raw,
+                            path=path,
+                            label=label,
+                            capability=capability.id,
+                            upstream=pinned,
+                            diagnostics=diagnostics,
+                        )
+                        continue
                     local = _local_markdown_path(raw_target=raw)
                     if local is None:
                         continue

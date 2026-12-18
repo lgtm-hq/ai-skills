@@ -13,6 +13,7 @@ import pytest
 from assertpy import assert_that
 
 import ai_skills_engine.bake.vendor_plugins as bake_vendor_plugins
+from ai_skills_engine.artifacts import upstream_links
 from ai_skills_engine.registry import safe_tree
 from ai_skills_engine.registry.plugin_version import plugin_version
 from ai_skills_engine.registry.safe_tree import (
@@ -941,6 +942,94 @@ def test_bake_link_rewrite_keeps_crlf_line_endings(tmp_path: Path) -> None:
     assert_that(baked.read_bytes()).is_equal_to(
         f"# Reference\r\n\r\nSee [notice](<{url}>).\r\nDone.\r\n".encode()
     )
+
+
+def _bake_alpha(tmp_path: Path, body: str) -> tuple[str, str]:
+    """Bake one vendor skill whose SKILL.md ends with ``body``.
+
+    Args:
+        tmp_path: Isolated repository root.
+        body: Markdown appended to the skill.
+
+    Returns:
+        Baked SKILL.md text and COVERAGE.md text.
+    """
+    vendor_root = tmp_path / "vendor-src"
+    skill_dir = vendor_root / "skills" / "alpha"
+    _write_skill(directory=skill_dir, name="alpha")
+    (vendor_root / "docs").mkdir()
+    (vendor_root / "docs" / "guide.md").write_text("# Guide\n", encoding="utf-8")
+    (skill_dir / "references").mkdir()
+    (skill_dir / "references" / "notes.md").write_text("Notes.\n", encoding="utf-8")
+    skill = skill_dir / "SKILL.md"
+    skill.write_text(skill.read_text(encoding="utf-8") + body, encoding="utf-8")
+    _write_registry(repo_root=tmp_path, plugins_yaml=_SLICE)
+    bake_vendor_plugins.bake(
+        repo_root=tmp_path,
+        vendor_trees={"example-vendor": vendor_root},
+    )
+    baked = tmp_path / "plugins-baked/example-plugin/skills/alpha/SKILL.md"
+    coverage = tmp_path / "plugins-baked" / "COVERAGE.md"
+    return baked.read_text(encoding="utf-8"), coverage.read_text(encoding="utf-8")
+
+
+def test_bake_rewrites_live_link_continued_in_a_blockquote(tmp_path: Path) -> None:
+    """A blockquote-continued link to a live target is rewritten, not fatal."""
+    baked, _coverage = _bake_alpha(
+        tmp_path, "> See [guide](\n> ../../docs/guide.md).\n"
+    )
+    url = f"https://github.com/owner/example/blob/{_SHA}/docs/guide.md"
+    assert_that(baked).ends_with(f"> See [guide](\n> <{url}>).\n")
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_bake_reports_dead_link_continued_in_a_blockquote(tmp_path: Path) -> None:
+    """The same form with a missing target is left and reported."""
+    body = "> See [gone](\n> ../../docs/gone.md).\n"
+    baked, coverage = _bake_alpha(tmp_path, body)
+    assert_that(baked).ends_with(body)
+    assert_that(coverage).contains("`../../docs/gone.md` (missing)")
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_bake_keeps_links_to_delivered_folders(tmp_path: Path) -> None:
+    """A link to a folder delivered in the plugin stays local."""
+    body = "See [notes](references/).\n"
+    baked, coverage = _bake_alpha(tmp_path, body)
+    assert_that(baked).ends_with(body)
+    assert_that(coverage).contains("## Rewritten links\n\nCount: 0\n")
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_bake_rewrites_html_links(tmp_path: Path) -> None:
+    """``<a href>`` in vendor Markdown follows the same rule as Markdown links."""
+    baked, _coverage = _bake_alpha(
+        tmp_path, '<a href="../../docs/guide.md">guide</a>\n'
+    )
+    url = f"https://github.com/owner/example/blob/{_SHA}/docs/guide.md"
+    assert_that(baked).ends_with(f'<a href="{url}">guide</a>\n')
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_bake_leaves_and_reports_other_schemes(tmp_path: Path) -> None:
+    """``tel:`` no longer fails the bake; it is left and reported."""
+    body = "Call [us](tel:+15555550100).\n"
+    baked, coverage = _bake_alpha(tmp_path, body)
+    assert_that(baked).ends_with(body)
+    assert_that(coverage).contains("`tel:+15555550100` (other-scheme)")
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_bake_accepts_unprovable_rewrite_as_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rewrite the parser cannot prove is reported and never fails the bake."""
+    monkeypatch.setattr(upstream_links, "apply_edits", lambda **_kwargs: None)
+    body = "See [guide](../../docs/guide.md).\n"
+    baked, coverage = _bake_alpha(tmp_path, body)
+    assert_that(baked).ends_with(body)
+    assert_that(coverage).contains("`../../docs/guide.md` (unrewritable)")
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
 
 
 def test_check_rejects_dead_link_missing_from_bake_lock(tmp_path: Path) -> None:

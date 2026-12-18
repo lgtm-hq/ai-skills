@@ -1,38 +1,48 @@
 """Rewrite vendor links outside the delivered payload to pinned upstream URLs.
 
 ADR 0012 section 3. One rule for every vendor and both delivery planes: a
-relative Markdown link or image whose target is outside the delivered payload
-is rewritten to the upstream URL at the pinned commit when the target exists
-there. A missing target, or one above the repository root, is left exactly as
-upstream wrote it and reported. Destinations with host variables (``${...}``)
-are left unchanged and not reported. Nothing here fails a build.
+relative link or image destination in vendor Markdown, including ``<a href>``
+and ``<img src>`` in HTML, whose target is outside the delivered payload is
+rewritten to the upstream URL at the pinned commit when the target exists
+there. A missing target, one above the repository root, a destination using
+another non-dangerous scheme (``tel:``, ``ftp:``) and a rewrite the parser
+cannot prove are left exactly as upstream wrote them and reported.
+Destinations with host variables (``${...}``) are left unchanged and not
+reported. Nothing here fails a build; unsafe schemes still do.
 
 The outcome is a pure function of the Markdown bytes, the pinned tree and the
 pin. :func:`classify` is the single place that decides a target; a resolver
-for moved targets (#739) plugs in where it returns a missing outcome.
+for moved targets (#739) plugs in through :attr:`Upstream.moved`.
 """
 
 from __future__ import annotations
 
+import hashlib
 import posixpath
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+import re
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum, auto
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
-from markdown_it.token import Token
-
-from ai_skills_engine.artifacts.references import markdown_body, rewrite_markdown
+from ai_skills_engine.artifacts.references import (
+    Destination,
+    apply_edits,
+    destinations,
+    markdown_body,
+)
 from ai_skills_engine.registry.safe_tree import (
-    _COMMONMARK,
+    _REMOTE_LINK_SCHEMES,
     _local_markdown_path,
-    iter_markdown_destinations,
 )
 
 _GITHUB = "github.com/"
 _HOST_VARIABLE = "${"
+_DANGEROUS_SCHEMES = frozenset({"javascript", "vbscript", "file"})
+# Report lists show at most this many entries per section, like file deltas.
+LINK_CAP = 50
 
 
 class LinkKind(StrEnum):
@@ -49,6 +59,8 @@ class DeadReason(StrEnum):
     MISSING = auto()
     OUTSIDE_REPOSITORY = "outside-repository"
     NO_PERMALINK = "no-permalink"
+    OTHER_SCHEME = "other-scheme"
+    UNREWRITABLE = auto()
 
 
 @dataclass(frozen=True)
@@ -61,12 +73,16 @@ class Upstream:
         sha: Pinned commit.
         moved: Optional resolver from a target missing at the pin to where it
             moved, computed only from the pinned commit's history (#739).
+        cache: Directory listings and target digests read from the tree.
     """
 
     root: Path
     origin: str
     sha: str
     moved: Callable[[str], str | None] | None = None
+    cache: dict[tuple[str, str], Any] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
     def url(self, *, path: str, kind: LinkKind) -> str | None:
         """Build the permalink of a repository path at the pinned commit.
@@ -91,17 +107,91 @@ class Upstream:
         base = f"https://github.com/{repository}/{kind}/{self.sha}"
         return f"{base}/{encoded}" if encoded else base
 
+    def _names(self, directory: str) -> frozenset[str]:
+        """List one directory of the tree once.
+
+        Args:
+            directory: Repository-relative POSIX directory, empty for the root.
+
+        Returns:
+            Entry names, empty when it is not a real directory.
+        """
+        key = ("names", directory)
+        if key not in self.cache:
+            path = self.root / directory if directory else self.root
+            self.cache[key] = (
+                frozenset(entry.name for entry in path.iterdir())
+                if path.is_dir() and not path.is_symlink()
+                else frozenset()
+            )
+        names: frozenset[str] = self.cache[key]
+        return names
+
+    def existing(self, relative: str) -> LinkKind | None:
+        """Check a repository path exactly, without following any symlink.
+
+        Each component must match a directory entry byte for byte, so the
+        outcome does not depend on a case-insensitive host filesystem.
+
+        Args:
+            relative: Normalized repository-relative POSIX path.
+
+        Returns:
+            ``BLOB`` for a file, ``TREE`` for a directory, None otherwise.
+        """
+        parent = ""
+        for part in () if not relative else relative.split("/"):
+            if part not in self._names(parent):
+                return None
+            parent = f"{parent}/{part}" if parent else part
+            if (self.root / parent).is_symlink():
+                return None
+        path = self.root / relative if relative else self.root
+        if path.is_dir():
+            return LinkKind.TREE
+        return LinkKind.BLOB if path.is_file() else None
+
+    def digest(self, relative: str) -> str:
+        """Digest a link target's content at the pinned commit.
+
+        A file digests its bytes. A folder digests the sorted paths and byte
+        digests of every regular file below it; symlinks are skipped.
+
+        Args:
+            relative: Existing repository-relative POSIX path.
+
+        Returns:
+            ``sha256:`` digest.
+        """
+        key = ("digest", relative)
+        if key not in self.cache:
+            path = self.root / relative if relative else self.root
+            if path.is_file():
+                value = hashlib.sha256(path.read_bytes()).hexdigest()
+            else:
+                lines = sorted(
+                    f"{item.relative_to(path).as_posix()}\0"
+                    f"{hashlib.sha256(item.read_bytes()).hexdigest()}"
+                    for item in path.rglob("*")
+                    if not item.is_symlink() and item.is_file()
+                )
+                value = hashlib.sha256("\n".join(lines).encode()).hexdigest()
+            self.cache[key] = "sha256:" + value
+        digest: str = self.cache[key]
+        return digest
+
 
 @dataclass(frozen=True)
 class LinkOutcome:
     """The decision for one destination outside the payload.
 
     Attributes:
-        original: Destination as the CommonMark parser reports it.
-        target: Repository-relative target, or None above the repository root.
+        original: Destination as the parser reports it.
+        target: Repository-relative target, or None when there is none.
         kind: URL form for a rewrite, None when left unchanged.
         result: Rewritten destination, None when left unchanged.
         reason: Why the destination was left unchanged, None when rewritten.
+        target_digest: Content digest of a rewritten target at the pin.
     """
 
     original: str
@@ -109,15 +199,36 @@ class LinkOutcome:
     kind: LinkKind | None = None
     result: str | None = None
     reason: DeadReason | None = None
+    target_digest: str | None = None
 
     @property
     def rewritten(self) -> bool:
         """Whether the destination is replaced by an upstream URL.
 
         Returns:
-            True for a rewrite, False for a reported dead link.
+            True for a rewrite, False for a destination left as written.
         """
         return self.result is not None
+
+    def unrewritable(self) -> LinkOutcome:
+        """Report a rewrite the parser could not prove as left unchanged.
+
+        Returns:
+            The same destination and target, left with reason ``unrewritable``.
+        """
+        return LinkOutcome(
+            original=self.original,
+            target=self.target,
+            reason=DeadReason.UNREWRITABLE,
+        )
+
+    def order(self) -> tuple[str, str, str]:
+        """Sort key that is total over outcomes of one file.
+
+        Returns:
+            Original, result and reason.
+        """
+        return (self.original, self.result or "", str(self.reason or ""))
 
 
 @dataclass(frozen=True)
@@ -127,7 +238,7 @@ class FileLinks:
     Attributes:
         file: Path of the delivered file, relative to its capability or plugin.
         source_digest: ``sha256:`` digest of the source bytes before rewriting.
-        outcomes: Rewritten and dead destinations, sorted by original.
+        outcomes: Rewritten and left destinations, in :meth:`LinkOutcome.order`.
     """
 
     file: str
@@ -149,6 +260,7 @@ class FileLinks:
                     "target": item.target,
                     "kind": str(item.kind),
                     "result": item.result,
+                    "targetDigest": item.target_digest,
                 }
                 for item in self.outcomes
                 if item.rewritten
@@ -172,7 +284,7 @@ class FileLinks:
             data: Serialized record.
 
         Returns:
-            The record with outcomes sorted by original destination.
+            The record with outcomes in :meth:`LinkOutcome.order`.
 
         Raises:
             TypeError: If the record, an outcome or a field has the wrong type.
@@ -188,13 +300,18 @@ class FileLinks:
             raise TypeError(f"{file}: link record rewritten and dead must be lists")
         outcomes = []
         for item in rewritten:
-            _require_fields(item, {"original", "target", "kind", "result"}, file=file)
+            _require_fields(
+                item,
+                {"original", "target", "kind", "result", "targetDigest"},
+                file=file,
+            )
             outcomes.append(
                 LinkOutcome(
                     original=_text(item["original"], file=file),
                     target=_text(item["target"], file=file),
                     kind=LinkKind(item["kind"]),
                     result=_text(item["result"], file=file),
+                    target_digest=_text(item["targetDigest"], file=file),
                 )
             )
         for item in dead:
@@ -210,7 +327,7 @@ class FileLinks:
         return cls(
             file=file,
             source_digest=source_digest,
-            outcomes=tuple(sorted(outcomes, key=lambda item: item.original)),
+            outcomes=tuple(sorted(outcomes, key=LinkOutcome.order)),
         )
 
 
@@ -263,55 +380,27 @@ def host_variable(raw: str) -> bool:
     return _HOST_VARIABLE in unquote(raw)
 
 
-def _image_sources(text: str) -> frozenset[str]:
-    """Collect destinations used as image sources, including reference images.
+def other_scheme(raw: str) -> bool:
+    """Detect a non-local destination that is neither remote nor dangerous.
+
+    ``tel:``, ``ftp:`` or ``vscode:`` are left as written and reported.
+    ``javascript:``, ``vbscript:``, ``file:``, one-letter (drive) schemes,
+    backslashes and NUL bytes stay strict and fail where they always did.
 
     Args:
-        text: Markdown body.
+        raw: Parsed destination.
 
     Returns:
-        Parsed image ``src`` values.
+        Whether the destination uses such a scheme.
     """
-
-    def walk(tokens: Sequence[Token]) -> Iterator[str]:
-        for token in tokens:
-            if token.type == "image":
-                src = token.attrGet("src")
-                if isinstance(src, str) and src:
-                    yield src
-            if token.children:
-                yield from walk(token.children)
-
-    return frozenset(walk(_COMMONMARK.parse(text)))
-
-
-def _existing(root: Path, relative: str) -> LinkKind | None:
-    """Check a repository path exactly, without following any symlink.
-
-    Each component must match a directory entry byte for byte, so the
-    outcome does not depend on a case-insensitive host filesystem.
-
-    Args:
-        root: Pinned tree.
-        relative: Normalized repository-relative POSIX path.
-
-    Returns:
-        ``BLOB`` for a file, ``TREE`` for a directory, None otherwise.
-    """
-    current = root
-    for part in () if not relative else relative.split("/"):
-        if not current.is_dir() or part not in {
-            entry.name for entry in current.iterdir()
-        }:
-            return None
-        current /= part
-        if current.is_symlink():
-            return None
-    if current.is_dir():
-        return LinkKind.TREE
-    if current.is_file():
-        return LinkKind.BLOB
-    return None
+    scheme = urlsplit(raw).scheme.lower()
+    return (
+        len(scheme) > 1
+        and scheme not in _REMOTE_LINK_SCHEMES
+        and scheme not in _DANGEROUS_SCHEMES
+        and "\\" not in raw
+        and "\0" not in raw
+    )
 
 
 def classify(
@@ -334,6 +423,8 @@ def classify(
     """
     if host_variable(raw):
         return None
+    if other_scheme(raw):
+        return LinkOutcome(original=raw, target=None, reason=DeadReason.OTHER_SCHEME)
     local = _local_markdown_path(raw_target=raw)
     if local is None:
         return None
@@ -345,10 +436,10 @@ def classify(
             original=raw, target=None, reason=DeadReason.OUTSIDE_REPOSITORY
         )
     target = "" if target == "." else target
-    found = _existing(upstream.root, target)
+    found = upstream.existing(target)
     if found is None and upstream.moved is not None:
         moved = upstream.moved(target)
-        if moved is not None and _existing(upstream.root, moved) is LinkKind.BLOB:
+        if moved is not None and upstream.existing(moved) is LinkKind.BLOB:
             target, found = moved, LinkKind.BLOB
     if found is LinkKind.BLOB and local.endswith("/"):
         found = None  # A file spelled as a folder does not exist upstream.
@@ -363,7 +454,13 @@ def classify(
         url += "?" + parts.query
     if parts.fragment:
         url += "#" + parts.fragment
-    return LinkOutcome(original=raw, target=target, kind=kind, result=url)
+    return LinkOutcome(
+        original=raw,
+        target=target,
+        kind=kind,
+        result=url,
+        target_digest=upstream.digest(target),
+    )
 
 
 def rewrite_upstream_links(
@@ -375,10 +472,11 @@ def rewrite_upstream_links(
 ) -> tuple[str, tuple[LinkOutcome, ...]]:
     """Relocate payload links and rewrite the rest to pinned upstream URLs.
 
-    Only destinations a CommonMark reparse proves are changed, so code spans,
-    fenced blocks and prose stay byte-for-byte (see ``rewrite_markdown``).
-    Outcomes are decided per destination string: one used both as an image
-    and as a link resolves to the raw URL, which serves both.
+    Destinations are proven by one reparse (:func:`destinations`), so code
+    spans, fenced blocks and prose stay byte-for-byte, and every edit is
+    applied in one pass. Each occurrence is decided on its own: an image
+    gets the raw URL, a link to the same file the ``blob/`` URL. A rewrite
+    that cannot be proven is left unchanged and reported as ``unrewritable``.
 
     Args:
         text: Vendor Markdown, frontmatter included.
@@ -388,40 +486,66 @@ def rewrite_upstream_links(
             (or the destination itself when unchanged); None when outside.
 
     Returns:
-        New text and the outcomes that are present in it, sorted by original.
+        New text and every reported outcome, in :meth:`LinkOutcome.order`.
 
     Raises:
         ValueError: For an unsafe destination outside the payload.
     """
-    body = markdown_body(text)[1]
-    images = _image_sources(body)
-    outcomes: dict[str, LinkOutcome] = {}
-    relocated: dict[str, str] = {}
-    for raw in sorted(set(iter_markdown_destinations(text=body))):
-        placed = inside(raw)
-        if placed is not None:
-            relocated[raw] = placed
+    prefix, body = markdown_body(text)
+    proven, unlocated = destinations(body)
+    decided: dict[tuple[str, bool], LinkOutcome | None] = {}
+
+    def decide(value: str, *, image: bool) -> LinkOutcome | None:
+        if (value, image) not in decided:
+            decided[value, image] = classify(
+                value, source_file=source_file, upstream=upstream, image=image
+            )
+        return decided[value, image]
+
+    def placed(value: str) -> str | None:
+        return None if other_scheme(value) else inside(value)
+
+    edits: list[tuple[Destination, str]] = []
+    outcomes: set[LinkOutcome] = set()
+    for destination in proven:
+        relocated = placed(destination.value)
+        if relocated is not None:
+            if relocated != destination.value:
+                edits.append((destination, relocated))
             continue
-        outcome = classify(
-            raw, source_file=source_file, upstream=upstream, image=raw in images
-        )
-        if outcome is not None:
-            outcomes[raw] = outcome
+        outcome = decide(destination.value, image=destination.image)
+        if outcome is None:
+            continue
+        outcomes.add(outcome)
+        if outcome.result is not None:
+            edits.append((destination, outcome.result))
+    for value in sorted(unlocated):
+        if placed(value) is None:
+            outcome = decide(value, image=False)
+            if outcome is not None:
+                outcomes.add(outcome.unrewritable() if outcome.rewritten else outcome)
+    edited = apply_edits(body=body, edits=edits)
+    if edited is None:
+        edited = body
+        outcomes = {
+            item.unrewritable() if item.rewritten else item for item in outcomes
+        }
+    return prefix + edited, tuple(sorted(outcomes, key=LinkOutcome.order))
 
-    def replace(raw: str) -> str | None:
-        if raw in relocated:
-            return relocated[raw]
-        outcome = outcomes.get(raw)
-        return None if outcome is None else outcome.result
 
-    rewritten = rewrite_markdown(text=text, replace=replace)
-    final = set(iter_markdown_destinations(text=markdown_body(rewritten)[1]))
-    present = tuple(
-        outcome
-        for _raw, outcome in sorted(outcomes.items())
-        if (outcome.result if outcome.rewritten else outcome.original) in final
-    )
-    return rewritten, present
+def code(text: str) -> str:
+    """Render text as one Markdown code span, whatever backticks it contains.
+
+    Args:
+        text: Literal text, for example a file name or destination.
+
+    Returns:
+        A code span that shows ``text`` verbatim on one line.
+    """
+    flat = text.replace("\r", " ").replace("\n", " ")
+    fence = "`" * (max((len(run) for run in re.findall("`+", flat)), default=0) + 1)
+    padded = f" {flat} " if flat.startswith("`") or flat.endswith("`") else flat
+    return f"{fence}{padded}{fence}"
 
 
 def flatten_links(
@@ -469,7 +593,7 @@ def sort_links(records: Iterable[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
         records: Flattened records.
 
     Returns:
-        Records sorted by owner, file, state and original.
+        Records sorted by owner, file, state, original and outcome.
     """
     return tuple(
         sorted(
@@ -479,39 +603,60 @@ def sort_links(records: Iterable[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
                 item["file"],
                 item["state"],
                 item["original"],
+                item.get("result") or "",
+                item.get("reason") or "",
             ),
         )
     )
 
 
+def _describe(item: Mapping[str, Any]) -> str:
+    """Render what one destination became.
+
+    Args:
+        item: Flattened link record.
+
+    Returns:
+        ``original → result`` for a rewrite, ``original (reason)`` otherwise.
+    """
+    if item["state"] == "rewritten":
+        return f"{code(item['original'])} → {item['result']}"
+    return f"{code(item['original'])} ({item['reason']})"
+
+
 def render_link_sections(
-    records: Iterable[Mapping[str, Any]], *, level: str = "###"
+    records: Iterable[Mapping[str, Any]], *, level: str = "###", cap: int = LINK_CAP
 ) -> list[str]:
     """Render "Rewritten links" and "Dead upstream links" with counts and lists.
+
+    Names are shown as code spans that survive backticks, and each list shows
+    at most ``cap`` entries followed by a count of the rest.
 
     Args:
         records: Flattened, sorted link records.
         level: Markdown heading prefix.
+        cap: Maximum entries listed per section.
 
     Returns:
         Markdown lines, without a trailing blank line.
     """
-    rewritten = [item for item in records if item["state"] == "rewritten"]
-    dead = [item for item in records if item["state"] == "dead"]
-    lines = [f"{level} Rewritten links", "", f"Count: {len(rewritten)}", ""]
-    lines.extend(
-        f"- `{item['owner']}` `{item['file']}`: `{item['original']}` → "
-        f"{item['result']}"
-        for item in rewritten
-    )
-    if rewritten:
-        lines.append("")
-    lines.extend([f"{level} Dead upstream links", "", f"Count: {len(dead)}"])
-    if dead:
-        lines.append("")
-    lines.extend(
-        f"- `{item['owner']}` `{item['file']}`: `{item['original']}` "
-        f"({item['reason']})"
-        for item in dead
-    )
+    items = list(records)
+    rewritten = [item for item in items if item["state"] == "rewritten"]
+    dead = [item for item in items if item["state"] == "dead"]
+    lines: list[str] = []
+    for title, chosen in (
+        ("Rewritten links", rewritten),
+        ("Dead upstream links", dead),
+    ):
+        if lines:
+            lines.append("")
+        lines.extend([f"{level} {title}", "", f"Count: {len(chosen)}"])
+        if chosen:
+            lines.append("")
+        lines.extend(
+            f"- {code(item['owner'])} {code(item['file'])}: {_describe(item)}"
+            for item in chosen[:cap]
+        )
+        if len(chosen) > cap:
+            lines.append(f"- … {len(chosen) - cap} more link(s) omitted (cap {cap})")
     return lines

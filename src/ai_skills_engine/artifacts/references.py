@@ -3,11 +3,13 @@
 import json
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
 from markdown_it.helpers import parseLinkDestination
+from markdown_it.token import Token
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
 from ai_skills_engine.registry.safe_tree import (
@@ -19,6 +21,15 @@ from ai_skills_engine.registry.safe_tree import (
 )
 
 _CANDIDATES = re.compile(r"\]\(|\]:")
+# Line prefixes a destination may continue after: indentation and blockquote
+# markers, including blockquotes nested in list items.
+_CONTAINER = re.compile(r"[ \t]*(?:>[ \t]?)*[ \t]*")
+_HTML_ATTRIBUTE = re.compile(
+    r"""<(?P<tag>a|img)\b[^<>]*?\s(?P<name>href|src)\s*=\s*"""
+    r"""(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)')""",
+    flags=re.IGNORECASE,
+)
+_HTML_PAIRS = frozenset({("a", "href"), ("img", "src")})
 _RELATIVE = re.compile(r"""(?<![\w/])(?:\.\.?/)+[^\s<>"'`\[\](){}]+""")
 
 
@@ -67,8 +78,10 @@ def validate_artifact_references(
             continue
         relative = path.relative_to(root).as_posix()
         for raw in iter_markdown_destinations(text=path.read_text(encoding="utf-8")):
+            if (relative, raw) in left:
+                continue
             local = _local_markdown_path(raw_target=raw)
-            if local is None or (relative, raw) in left:
+            if local is None:
                 continue
             target = contained_path(path=path.parent / local, root=root)
             if not target.is_file() and not target.is_dir():
@@ -88,12 +101,260 @@ def markdown_body(text: str) -> tuple[str, str]:
     return (text[: match.end()], text[match.end() :]) if match else ("", text)
 
 
-def rewrite_markdown(*, text: str, replace: Callable[[str], str | None]) -> str:
-    """Edit destinations only when a CommonMark reparse proves their role.
+@dataclass(frozen=True)
+class Destination:
+    """One proven link or image destination in a Markdown body.
 
-    A candidate in prose, a fence or a code span cannot pass this proof. Reference
-    definitions can affect multiple tokens. Everything outside the destination
-    span, including indentation, titles, prose and code, stays byte-for-byte.
+    Attributes:
+        start: Offset of the destination span in the body.
+        end: Offset just after the span.
+        value: Parser-normalized destination, or the literal HTML attribute.
+        html: Whether the span is an ``<a href>`` or ``<img src>`` value.
+        image: Whether the destination is used as an image source.
+        uses: How often the parser reports it (a reference definition counts
+            once per use); zero for HTML.
+    """
+
+    start: int
+    end: int
+    value: str
+    html: bool
+    image: bool
+    uses: int = 0
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    """A span that may be a destination, before the proof.
+
+    Attributes:
+        start: Span start in the body.
+        end: Span end in the body.
+        value: Normalized Markdown destination or literal HTML attribute.
+        html: Whether the span is an HTML attribute value.
+        image: Whether an HTML candidate is an ``<img src>``.
+    """
+
+    start: int
+    end: int
+    value: str
+    html: bool
+    image: bool = False
+
+
+def _destination_start(body: str, start: int) -> int:
+    """Skip whitespace and container prefixes before a destination.
+
+    A destination may follow on the next line; inside a blockquote or list
+    item that line starts with ``>`` markers or indentation.
+
+    Args:
+        body: Markdown body.
+        start: Offset just after ``](`` or ``]:``.
+
+    Returns:
+        Offset of the destination's first character.
+    """
+    while start < len(body):
+        if body[start] in " \t\r":
+            start += 1
+        elif body[start] == "\n":
+            prefix = _CONTAINER.match(body, start + 1)
+            start = prefix.end() if prefix else start + 1
+        else:
+            break
+    return start
+
+
+def _candidates(body: str) -> list[_Candidate]:
+    """Locate every span that may be a destination, without proving it.
+
+    Args:
+        body: Markdown body.
+
+    Returns:
+        Non-overlapping candidates in document order.
+    """
+    found = []
+    for match in _CANDIDATES.finditer(body):
+        start = _destination_start(body, match.end())
+        parsed = parseLinkDestination(body, start, len(body))
+        if parsed.ok and parsed.pos > start:
+            found.append(
+                _Candidate(
+                    start=start,
+                    end=parsed.pos,
+                    value=_COMMONMARK.normalizeLink(parsed.str),
+                    html=False,
+                )
+            )
+    for match in _HTML_ATTRIBUTE.finditer(body):
+        tag = match["tag"].lower()
+        if (tag, match["name"].lower()) not in _HTML_PAIRS:
+            continue
+        group = "dq" if match["dq"] is not None else "sq"
+        if match.end(group) > match.start(group):
+            found.append(
+                _Candidate(
+                    start=match.start(group),
+                    end=match.end(group),
+                    value=match[group],
+                    html=True,
+                    image=tag == "img",
+                )
+            )
+    kept: list[_Candidate] = []
+    for item in sorted(found, key=lambda item: (item.start, item.end)):
+        if not kept or item.start >= kept[-1].end:
+            kept.append(item)
+    return kept
+
+
+def _walk(tokens: Sequence[Token]) -> Iterator[Token]:
+    """Yield every token, children included.
+
+    Args:
+        tokens: Parsed tokens.
+
+    Yields:
+        Tokens in document order.
+    """
+    for token in tokens:
+        yield token
+        if token.children:
+            yield from _walk(token.children)
+
+
+def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
+    """Prove every link, image and HTML destination of a body in one parse.
+
+    Each candidate span is replaced by a unique placeholder and the body is
+    parsed once. A placeholder that comes back as a link, image or reference
+    destination, or inside an HTML token, is a real destination; one inside
+    code or prose is not. The placeholders must also account for the
+    original destinations exactly, so a replacement cannot change the
+    document's structure.
+
+    Args:
+        body: Markdown body without frontmatter.
+
+    Returns:
+        Proven destinations in document order, and Markdown destinations the
+        scan could not locate, which are never edited.
+    """
+    original = Counter(iter_markdown_destinations(text=body))
+    candidates = _candidates(body)
+    marker = "aisdest"
+    while marker in body:
+        marker += "x"
+    pieces, position = [], 0
+    for index, candidate in enumerate(candidates):
+        pieces.extend([body[position : candidate.start], f"{marker}{index:07d}"])
+        position = candidate.end
+    pieces.append(body[position:])
+    env: dict[str, object] = {}
+    tokens = _COMMONMARK.parse(src="".join(pieces), env=env)
+    pattern = re.compile(re.escape(marker) + r"(\d{7})")
+    hrefs: list[tuple[str, bool]] = []
+    html: set[int] = set()
+    for token in _walk(tokens):
+        if token.type == "link_open":
+            hrefs.append((str(token.attrGet("href") or ""), False))
+        elif token.type == "image":
+            hrefs.append((str(token.attrGet("src") or ""), True))
+        elif token.type in {"html_inline", "html_block"}:
+            html.update(int(item) for item in pattern.findall(token.content))
+    references = env.get("references")
+    if isinstance(references, dict):
+        hrefs.extend(
+            (record["href"], False)
+            for record in references.values()
+            if isinstance(record, dict) and isinstance(record.get("href"), str)
+        )
+    markdown: dict[int, tuple[bool, int]] = {}
+    mapped: Counter[str] = Counter()
+    for href, image in hrefs:
+        match = pattern.fullmatch(href)
+        if match and not candidates[int(match[1])].html:
+            index = int(match[1])
+            seen, uses = markdown.get(index, (False, 0))
+            markdown[index] = (seen or image, uses + 1)
+            mapped[candidates[index].value] += 1
+        elif href:
+            mapped[href] += 1
+    if mapped != original:
+        return (), original
+    proven = [
+        Destination(
+            start=candidates[index].start,
+            end=candidates[index].end,
+            value=candidates[index].value,
+            html=False,
+            image=image,
+            uses=uses,
+        )
+        for index, (image, uses) in markdown.items()
+    ]
+    proven.extend(
+        Destination(
+            start=candidates[index].start,
+            end=candidates[index].end,
+            value=candidates[index].value,
+            html=True,
+            image=candidates[index].image,
+        )
+        for index in html
+        if candidates[index].html
+    )
+    located = {item.value for item in proven if not item.html}
+    unlocated = Counter(
+        {value: count for value, count in original.items() if value not in located}
+    )
+    return tuple(sorted(proven, key=lambda item: item.start)), unlocated
+
+
+def apply_edits(*, body: str, edits: Iterable[tuple[Destination, str]]) -> str | None:
+    """Replace destination spans in one pass and verify the result once.
+
+    Markdown destinations are written in angle brackets; HTML attribute values
+    are written in place. The edited body is reparsed once and must contain
+    exactly the expected Markdown destinations.
+
+    Args:
+        body: Markdown body the destinations were proven in.
+        edits: Proven destinations and their replacements.
+
+    Returns:
+        The edited body, or None when the reparse disagrees.
+    """
+    ordered = sorted(edits, key=lambda item: item[0].start)
+    if not ordered:
+        return body
+    expected = Counter(iter_markdown_destinations(text=body))
+    pieces, position = [], 0
+    for destination, new in ordered:
+        pieces.extend(
+            [
+                body[position : destination.start],
+                new if destination.html else "<" + new + ">",
+            ]
+        )
+        position = destination.end
+        expected[destination.value] -= destination.uses
+        expected[_COMMONMARK.normalizeLink(new)] += destination.uses
+    pieces.append(body[position:])
+    edited = "".join(pieces)
+    if Counter(iter_markdown_destinations(text=edited)) != +expected:
+        return None
+    return edited
+
+
+def rewrite_markdown(*, text: str, replace: Callable[[str], str | None]) -> str:
+    """Edit Markdown destinations only when a CommonMark reparse proves them.
+
+    A candidate in prose, a fence or a code span cannot pass the proof (see
+    :func:`destinations`). Everything outside the destination spans,
+    including indentation, titles, prose and code, stays byte-for-byte.
 
     Args:
         text: Original Markdown.
@@ -103,24 +364,16 @@ def rewrite_markdown(*, text: str, replace: Callable[[str], str | None]) -> str:
         Source with only authenticated destination spans changed.
     """
     prefix, body = markdown_body(text)
-    for match in reversed(list(_CANDIDATES.finditer(body))):
-        start = match.end()
-        while start < len(body) and body[start].isspace():
-            start += 1
-        parsed = parseLinkDestination(body, start, len(body))
-        if not parsed.ok:
+    proven, _unlocated = destinations(body)
+    edits = []
+    for destination in proven:
+        if destination.html:
             continue
-        old = _COMMONMARK.normalizeLink(parsed.str)
-        new = replace(old)
-        if new is None or new == old:
-            continue
-        candidate = body[:start] + "<" + new + ">" + body[parsed.pos :]
-        before = Counter(iter_markdown_destinations(text=body))
-        after = Counter(iter_markdown_destinations(text=candidate))
-        removed, added = before - after, after - before
-        if set(removed) == {old} and set(added) == {new} and removed[old] == added[new]:
-            body = candidate
-    return prefix + body
+        new = replace(destination.value)
+        if new is not None and new != destination.value:
+            edits.append((destination, new))
+    edited = apply_edits(body=body, edits=edits)
+    return prefix + (body if edited is None else edited)
 
 
 def _pointer(*, node: Node, pointer: str) -> ScalarNode:

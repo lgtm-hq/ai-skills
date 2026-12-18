@@ -18,43 +18,50 @@
         "kind": "raw",
         "original": "../../assets/logo.png",
         "result": "https://raw.githubusercontent.com/owner/example/0123456789abcdef0123456789abcdef01234567/assets/logo.png",
-        "target": "assets/logo.png"
+        "target": "assets/logo.png",
+        "targetDigest": "sha256:4637d2567e14a49fb615f48f41567cb3cc2e8eac5ba8ede377276a715c3a5e60"
       },
       {
         "kind": "tree",
         "original": "../../docs/",
         "result": "https://github.com/owner/example/tree/0123456789abcdef0123456789abcdef01234567/docs",
-        "target": "docs"
+        "target": "docs",
+        "targetDigest": "sha256:8d62cb6e9f6e27219c35eb19e2d40cd8210859d6f07344874dd3c2fd6586472c"
       },
       {
         "kind": "blob",
         "original": "../../docs/guide.md",
         "result": "https://github.com/owner/example/blob/0123456789abcdef0123456789abcdef01234567/docs/guide.md",
-        "target": "docs/guide.md"
+        "target": "docs/guide.md",
+        "targetDigest": "sha256:7028e1809cc7cc60b07b33eb936c17fe20cd6a6e115604ca420b6d1735b08152"
       },
       {
         "kind": "blob",
         "original": "../../docs/guide.md#reference",
         "result": "https://github.com/owner/example/blob/0123456789abcdef0123456789abcdef01234567/docs/guide.md#reference",
-        "target": "docs/guide.md"
+        "target": "docs/guide.md",
+        "targetDigest": "sha256:7028e1809cc7cc60b07b33eb936c17fe20cd6a6e115604ca420b6d1735b08152"
       },
       {
         "kind": "blob",
         "original": "../../docs/guide.md#usage",
         "result": "https://github.com/owner/example/blob/0123456789abcdef0123456789abcdef01234567/docs/guide.md#usage",
-        "target": "docs/guide.md"
+        "target": "docs/guide.md",
+        "targetDigest": "sha256:7028e1809cc7cc60b07b33eb936c17fe20cd6a6e115604ca420b6d1735b08152"
       },
       {
         "kind": "blob",
         "original": "../../docs/my%20file.md",
         "result": "https://github.com/owner/example/blob/0123456789abcdef0123456789abcdef01234567/docs/my%20file.md",
-        "target": "docs/my file.md"
+        "target": "docs/my file.md",
+        "targetDigest": "sha256:f5d6f94cee034337272b4e37b9c6e2e400b66e54228a7bf0584e19bc61131bbb"
       },
       {
         "kind": "blob",
         "original": "/README.md",
         "result": "https://github.com/owner/example/blob/0123456789abcdef0123456789abcdef01234567/README.md",
-        "target": "README.md"
+        "target": "README.md",
+        "targetDigest": "sha256:a9fe736affa5a6206afce227b5216538eceafa2ef25ccddb8788d0ace8998839"
       }
     ],
     "sourceDigest": "sha256:16b9d96fb50954c6dd039fdd3650697725777b803e3ffe30409078db753b0316"

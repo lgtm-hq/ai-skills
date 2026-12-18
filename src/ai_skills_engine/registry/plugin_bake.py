@@ -291,8 +291,9 @@ def _bake_plugin(
     ):
         generated.chmod(0o644)
     validate_tree(root=destination)
-    # Scan before interpreting links: malformed content cannot leak a value.
-    # Link validation is read-only, so one scan covers the published bytes.
+    # Scan before interpreting links: malformed content cannot leak a value
+    # through a link diagnostic. The rewrite below inserts only engine-built
+    # URLs, and ingest_record rescans the published bytes for BAKE.json.
     scan_plugin(root=destination, vendor=vendor, plugin=plugin)
     links = rewrite_plugin_links(
         destination=destination,
@@ -302,7 +303,10 @@ def _bake_plugin(
         ),
     )
     validate_internal_references(
-        root=destination, left=dead_links(links), host_variables=True
+        root=destination,
+        left=dead_links(links),
+        host_variables=True,
+        directories=True,
     )
     return PluginBakeResult(
         plugin_id=plugin.id,
@@ -333,7 +337,7 @@ def dead_links(links: tuple[FileLinks, ...]) -> frozenset[tuple[str, str]]:
 
 
 def _inside_plugin(raw: str, *, file: Path, root: Path) -> str | None:
-    """Keep a destination that resolves to a file inside the baked plugin.
+    """Keep a destination that resolves to a delivered file or folder.
 
     Args:
         raw: Parsed destination.
@@ -347,7 +351,8 @@ def _inside_plugin(raw: str, *, file: Path, root: Path) -> str | None:
     if local is None or host_variable(raw):
         return None
     target = (file.parent / local).resolve()
-    return raw if target.is_relative_to(root.resolve()) and target.is_file() else None
+    inside = target.is_relative_to(root.resolve())
+    return raw if inside and (target.is_file() or target.is_dir()) else None
 
 
 def rewrite_plugin_links(

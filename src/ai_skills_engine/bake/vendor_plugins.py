@@ -1299,7 +1299,10 @@ def _results_from_disk(
             _assert_canonical_plugin_tree(plugin_dir=plugin_dir, plugin=plugin)
             plugin_links = (links or {}).get(plugin.id, ())
             validate_internal_references(
-                root=plugin_dir, left=dead_links(plugin_links), host_variables=True
+                root=plugin_dir,
+                left=dead_links(plugin_links),
+                host_variables=True,
+                directories=True,
             )
             explode_names = _baked_explode_names(plugin_dir=plugin_dir)
             disk_agents = _baked_agent_stems(plugin_dir=plugin_dir)

@@ -274,6 +274,49 @@ def test_link_summary_lists_counts_and_links(linked: Path) -> None:
     )
 
 
+def test_blockquote_link_is_rewritten_and_portable(linked: Path) -> None:
+    """A blockquote-continued vendor link is rewritten without portability loss."""
+    skill = linked / "vendor/skills/linker/SKILL.md"
+    skill.write_text(
+        skill.read_text(encoding="utf-8")
+        + "\n> Quoted [guide](\n> ../../docs/guide.md#quoted).\n",
+        encoding="utf-8",
+    )
+    text, record, _notice = _delivered(_build(linked))
+    assert_that(text).contains(f"> <{BLOB}/docs/guide.md#quoted>).")
+    assert_that(record["portability"]).is_empty()
+    assert_that(
+        [item["original"] for item in record["links"][0]["rewritten"]]
+    ).contains("../../docs/guide.md#quoted")
+
+
+def test_html_and_scheme_destinations_warn_in_inventory(linked: Path) -> None:
+    """Inventory warns for a dead HTML link and a ``tel:`` link, never errors."""
+    skill = linked / "vendor/skills/linker/SKILL.md"
+    skill.write_text(
+        skill.read_text(encoding="utf-8")
+        + '\n<a href="../../docs/nope.md">nope</a> [call](tel:+15555550100)\n',
+        encoding="utf-8",
+    )
+    inventory = load_inventory(
+        linked / "consumer", vendor_roots={"example": linked / "vendor"}
+    )
+    messages = [
+        item.message
+        for item in inventory.diagnostics
+        if item.code == "inventory.dead-upstream-link"
+    ]
+    assert_that(" ".join(messages)).contains("../../docs/nope.md: missing")
+    assert_that(" ".join(messages)).contains("tel:+15555550100: other-scheme")
+    assert_that([item.code for item in inventory.diagnostics]).does_not_contain(
+        "inventory.undeclared-resource"
+    )
+    _text, record, _notice = _delivered(_build(linked))
+    dead = {item["original"]: item["reason"] for item in record["links"][0]["dead"]}
+    assert_that(dead).contains_entry({"../../docs/nope.md": "missing"})
+    assert_that(dead).contains_entry({"tel:+15555550100": "other-scheme"})
+
+
 def test_unsupported_origin_reports_no_permalink(tmp_path: Path) -> None:
     """A non-GitHub origin cannot be linked, so the destination is reported."""
     (tmp_path / "skills/a").mkdir(parents=True)

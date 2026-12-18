@@ -450,8 +450,10 @@ def materialize(
         if markdown:
             for raw in iter_markdown_destinations(text=markdown_body(text)[1]):
                 try:
+                    if raw in kept:
+                        continue
                     local = _local_markdown_path(raw_target=raw)
-                    if local is None or raw in kept:
+                    if local is None:
                         continue
                     # Pure path normalization is independent of the build directory.
                     target = os.path.normpath(
