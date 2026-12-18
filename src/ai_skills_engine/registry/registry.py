@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 
 import yaml
 
+from ai_skills_engine.registry.exclusions import parse_exclusions
 from ai_skills_engine.registry.ingest_checks import parse_allow, parse_limits
 from ai_skills_engine.registry.ingest_limits import IngestLimits
 from ai_skills_engine.registry.vendor import Vendor
@@ -28,6 +29,7 @@ _VENDOR_OPTIONAL_FIELDS = frozenset(
     {
         "branch",
         "displayRef",
+        "exclude",
         "movedFrom",
         "plugins",
         "retired",
@@ -309,6 +311,9 @@ def _parse_vendor(*, raw_vendor: object, position: int) -> Vendor:
             parse_limits(raw_vendor["ingestLimits"], label=f"vendor {vendor_id}")
             if "ingestLimits" in raw_vendor
             else IngestLimits()
+        ),
+        exclude=parse_exclusions(
+            raw_vendor.get("exclude", []), label=f"vendor {vendor_id}"
         ),
     )
 

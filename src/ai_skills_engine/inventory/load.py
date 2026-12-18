@@ -9,6 +9,8 @@ from ai_skills_engine.bake.vendor_plugins import _materialize_vendor_tree
 from ai_skills_engine.inventory.capability_id import CapabilityId
 from ai_skills_engine.inventory.collect import collect_package
 from ai_skills_engine.inventory.edges import resolve_edges
+from ai_skills_engine.inventory.excluded_item import ExcludedItem
+from ai_skills_engine.inventory.exclusions import apply_exclusions
 from ai_skills_engine.inventory.lint import lint_inventory
 from ai_skills_engine.inventory.mapping import mapped_packages
 from ai_skills_engine.inventory.model import Inventory
@@ -268,6 +270,7 @@ def _collect(
     resources: list[Resource] = []
     resource_paths: dict[ResourceId, Path] = {}
     rejected: list[CapabilityId | ResourceId] = []
+    excluded: list[ExcludedItem] = []
     publishers = {
         consumer.publisher.id,
         *(vendor.id for vendor in consumer.vendors),
@@ -314,11 +317,17 @@ def _collect(
             )
         imported = imports.get(vendor.id)
         try:
-            declarations = (
-                tuple((package, {}) for package in imported.packages)
-                if imported
-                else mapped_packages(vendor=vendor, root=vendor_root)
+            declarations, vendor_excluded = apply_exclusions(
+                vendor=vendor,
+                declarations=(
+                    tuple((package, {}) for package in imported.packages)
+                    if imported
+                    else mapped_packages(vendor=vendor, root=vendor_root)
+                ),
+                imported=imported is not None,
+                publisher=imported.publisher.id if imported else vendor.id,
             )
+            excluded.extend(vendor_excluded)
             for package, aliases in declarations:
                 packages.append(
                     (
@@ -394,6 +403,7 @@ def _collect(
         resources=tuple(sorted(resources, key=lambda item: str(item.id))),
         rejected=tuple(sorted(set(rejected), key=str)),
         unresolved_edges=unresolved_edges,
+        excluded=tuple(excluded),
         diagnostics=tuple(
             sorted(
                 diagnostics,

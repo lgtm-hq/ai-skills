@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from ai_skills_engine.registry.ingest_allow import IngestAllow
 from ai_skills_engine.registry.ingest_limits import IngestLimits
+from ai_skills_engine.registry.path_exclusion import PathExclusion
 from ai_skills_engine.registry.vendor_plugin import VendorPlugin
 
 
@@ -21,6 +22,7 @@ class Vendor:
     (``movedFrom``) so installs saved against them migrate on update.
     ``retired`` pairs a package id removed upstream with the reason shown to
     anyone installing or updating it.
+    ``exclude`` lists path exclusions, each with a reason (ADR 0012).
     """
 
     id: str
@@ -36,3 +38,4 @@ class Vendor:
     retired: tuple[tuple[str, str], ...] = ()
     ingest_allow: tuple[IngestAllow, ...] = ()
     ingest_limits: IngestLimits = field(default_factory=IngestLimits)
+    exclude: tuple[PathExclusion, ...] = ()
