@@ -1,5 +1,6 @@
 """Rewrite proven CommonMark destinations and explicitly declared scalar paths."""
 
+import html as html_text
 import json
 import re
 from collections import Counter
@@ -24,12 +25,23 @@ _CANDIDATES = re.compile(r"\]\(|\]:")
 # Line prefixes a destination may continue after: indentation and blockquote
 # markers, including blockquotes nested in list items.
 _CONTAINER = re.compile(r"[ \t]*(?:>[ \t]?)*[ \t]*")
+_HTML_TAG = re.compile(r"<(?P<tag>[A-Za-z][A-Za-z0-9-]*)(?=[\s/>])")
 _HTML_ATTRIBUTE = re.compile(
-    r"""<(?P<tag>a|img)\b[^<>]*?\s(?P<name>href|src)\s*=\s*"""
-    r"""(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)')""",
+    r"""\s*(?P<name>[^\s"'>/=]+)"""
+    r"""(?:\s*=\s*(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)'|(?P<uq>[^\s"'=<>`]+)))?"""
+)
+# Link and image attributes of ADR 0012 section 3, by tag.
+_HTML_LINKS = {"a": frozenset({"href"}), "img": frozenset({"src", "srcset"})}
+# Any href/src/srcset at all, to report what the tag scanner cannot read.
+_HTML_LENIENT = re.compile(
+    r"""(?<![\w-])(?P<name>href|src|srcset)\s*=\s*"""
+    r"""(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)'|(?P<uq>[^\s>]+))""",
     flags=re.IGNORECASE,
 )
-_HTML_PAIRS = frozenset({("a", "href"), ("img", "src")})
+_SRCSET_URL = re.compile(r"(?:^|,)\s*(?P<url>[^\s,]+)")
+_UNQUOTED_UNSAFE = re.compile(r"""[\s"'=<>`]""")
+_HTML_TOKENS = frozenset({"html_inline", "html_block"})
+_CODE_TOKENS = frozenset({"fence", "code_block", "code_inline"})
 _RELATIVE = re.compile(r"""(?<![\w/])(?:\.\.?/)+[^\s<>"'`\[\](){}]+""")
 
 
@@ -108,11 +120,13 @@ class Destination:
     Attributes:
         start: Offset of the destination span in the body.
         end: Offset just after the span.
-        value: Parser-normalized destination, or the literal HTML attribute.
-        html: Whether the span is an ``<a href>`` or ``<img src>`` value.
+        value: Parser-normalized Markdown destination, or the entity-decoded
+            HTML attribute value (one ``srcset`` URL each).
+        html: Whether the span is in an ``<a href>`` or ``<img src|srcset>``.
         image: Whether the destination is used as an image source.
         uses: How often the parser reports it (a reference definition counts
             once per use); zero for HTML.
+        quoted: Whether an HTML value sits inside quotes.
     """
 
     start: int
@@ -121,6 +135,7 @@ class Destination:
     html: bool
     image: bool
     uses: int = 0
+    quoted: bool = True
 
 
 @dataclass(frozen=True)
@@ -130,9 +145,10 @@ class _Candidate:
     Attributes:
         start: Span start in the body.
         end: Span end in the body.
-        value: Normalized Markdown destination or literal HTML attribute.
+        value: Normalized Markdown destination or decoded HTML value.
         html: Whether the span is an HTML attribute value.
-        image: Whether an HTML candidate is an ``<img src>``.
+        image: Whether an HTML candidate is an image source.
+        quoted: Whether an HTML value sits inside quotes.
     """
 
     start: int
@@ -140,25 +156,31 @@ class _Candidate:
     value: str
     html: bool
     image: bool = False
+    quoted: bool = True
 
 
 def _destination_start(body: str, start: int) -> int:
-    """Skip whitespace and container prefixes before a destination.
+    """Skip spaces, one line ending and a container prefix before a destination.
 
-    A destination may follow on the next line; inside a blockquote or list
-    item that line starts with ``>`` markers or indentation.
+    CommonMark allows at most one line ending between ``](`` or ``]:`` and the
+    destination; inside a blockquote or list item the next line starts with
+    ``>`` markers or indentation. A blank line ends the search, so prose
+    followed by a fenced block is never read as a destination.
 
     Args:
         body: Markdown body.
         start: Offset just after ``](`` or ``]:``.
 
     Returns:
-        Offset of the destination's first character.
+        Offset of the destination's first character, or of the line ending
+        that stops it.
     """
+    crossed = False
     while start < len(body):
         if body[start] in " \t\r":
             start += 1
-        elif body[start] == "\n":
+        elif body[start] == "\n" and not crossed:
+            crossed = True
             prefix = _CONTAINER.match(body, start + 1)
             start = prefix.end() if prefix else start + 1
         else:
@@ -166,11 +188,67 @@ def _destination_start(body: str, start: int) -> int:
     return start
 
 
-def _candidates(body: str) -> list[_Candidate]:
+def _html_candidates(text: str) -> Iterator[_Candidate]:
+    """Read link and image attributes of ``<a>`` and ``<img>`` tags.
+
+    Attributes are tokenized one by one, so quoted values may contain ``>``,
+    unquoted values are read, entities are decoded and every ``srcset`` URL
+    is its own candidate.
+
+    Args:
+        text: Markdown body.
+
+    Yields:
+        HTML candidates in document order.
+    """
+    for tag in _HTML_TAG.finditer(text):
+        wanted = _HTML_LINKS.get(tag["tag"].lower())
+        if wanted is None:
+            continue
+        position = tag.end()
+        while (
+            match := _HTML_ATTRIBUTE.match(text, position)
+        ) and match.end() > position:
+            position = match.end()
+            group = next(
+                (name for name in ("dq", "sq", "uq") if match[name] is not None), None
+            )
+            name = match["name"].lower()
+            if group is None or name not in wanted:
+                continue
+            start, end = match.start(group), match.end(group)
+            image = tag["tag"].lower() == "img"
+            if name == "srcset":
+                for url in _SRCSET_URL.finditer(text[start:end]):
+                    yield _Candidate(
+                        start=start + url.start("url"),
+                        end=start + url.end("url"),
+                        value=html_text.unescape(url["url"]),
+                        html=True,
+                        image=True,
+                        quoted=group != "uq",
+                    )
+            elif end > start:
+                yield _Candidate(
+                    start=start,
+                    end=end,
+                    value=html_text.unescape(text[start:end]),
+                    html=True,
+                    image=image,
+                    quoted=group != "uq",
+                )
+
+
+def _candidates(body: str, known: frozenset[str]) -> list[_Candidate]:
     """Locate every span that may be a destination, without proving it.
+
+    A Markdown candidate is kept only when its value is a destination the
+    parser reported for the original body, so prose such as ``Example [1]:``
+    cannot swallow the text after it.
 
     Args:
         body: Markdown body.
+        known: Destinations parsed from the original body.
 
     Returns:
         Non-overlapping candidates in document order.
@@ -179,30 +257,14 @@ def _candidates(body: str) -> list[_Candidate]:
     for match in _CANDIDATES.finditer(body):
         start = _destination_start(body, match.end())
         parsed = parseLinkDestination(body, start, len(body))
-        if parsed.ok and parsed.pos > start:
-            found.append(
-                _Candidate(
-                    start=start,
-                    end=parsed.pos,
-                    value=_COMMONMARK.normalizeLink(parsed.str),
-                    html=False,
-                )
-            )
-    for match in _HTML_ATTRIBUTE.finditer(body):
-        tag = match["tag"].lower()
-        if (tag, match["name"].lower()) not in _HTML_PAIRS:
+        if not parsed.ok or parsed.pos <= start:
             continue
-        group = "dq" if match["dq"] is not None else "sq"
-        if match.end(group) > match.start(group):
+        value = _COMMONMARK.normalizeLink(parsed.str)
+        if value in known:
             found.append(
-                _Candidate(
-                    start=match.start(group),
-                    end=match.end(group),
-                    value=match[group],
-                    html=True,
-                    image=tag == "img",
-                )
+                _Candidate(start=start, end=parsed.pos, value=value, html=False)
             )
+    found.extend(_html_candidates(body))
     kept: list[_Candidate] = []
     for item in sorted(found, key=lambda item: (item.start, item.end)):
         if not kept or item.start >= kept[-1].end:
@@ -225,25 +287,100 @@ def _walk(tokens: Sequence[Token]) -> Iterator[Token]:
             yield from _walk(token.children)
 
 
+@dataclass(frozen=True)
+class _Parsed:
+    """What the proof needs from one CommonMark parse.
+
+    Attributes:
+        hrefs: Link, image and reference destinations with the image flag.
+        html: Contents of HTML tokens.
+        structure: Token types, with the contents of code tokens.
+    """
+
+    hrefs: tuple[tuple[str, bool], ...]
+    html: tuple[str, ...]
+    structure: tuple[tuple[str, str], ...]
+
+
+def _parse(text: str) -> _Parsed:
+    """Parse once and keep destinations, HTML and structure.
+
+    Args:
+        text: Markdown body.
+
+    Returns:
+        Parse summary.
+    """
+    env: dict[str, object] = {}
+    tokens = list(_walk(_COMMONMARK.parse(src=text, env=env)))
+    hrefs = []
+    for token in tokens:
+        if token.type == "link_open":
+            hrefs.append((str(token.attrGet("href") or ""), False))
+        elif token.type == "image":
+            hrefs.append((str(token.attrGet("src") or ""), True))
+    references = env.get("references")
+    if isinstance(references, dict):
+        hrefs.extend(
+            (record["href"], False)
+            for record in references.values()
+            if isinstance(record, dict) and isinstance(record.get("href"), str)
+        )
+    return _Parsed(
+        hrefs=tuple(hrefs),
+        html=tuple(token.content for token in tokens if token.type in _HTML_TOKENS),
+        structure=tuple(
+            (token.type, token.content if token.type in _CODE_TOKENS else "")
+            for token in tokens
+        ),
+    )
+
+
+def _lenient_html(contents: Iterable[str]) -> Counter[str]:
+    """Collect every href, src and srcset URL in HTML, however written.
+
+    Args:
+        contents: HTML token contents.
+
+    Returns:
+        Decoded values, to report any the tag scanner could not prove.
+    """
+    values: Counter[str] = Counter()
+    for content in contents:
+        for match in _HTML_LENIENT.finditer(content):
+            value = next(
+                match[name] for name in ("dq", "sq", "uq") if match[name] is not None
+            )
+            if match["name"].lower() == "srcset":
+                values.update(
+                    html_text.unescape(url["url"])
+                    for url in _SRCSET_URL.finditer(value)
+                )
+            elif value:
+                values[html_text.unescape(value)] += 1
+    return values
+
+
 def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
     """Prove every link, image and HTML destination of a body in one parse.
 
     Each candidate span is replaced by a unique placeholder and the body is
     parsed once. A placeholder that comes back as a link, image or reference
     destination, or inside an HTML token, is a real destination; one inside
-    code or prose is not. The placeholders must also account for the
-    original destinations exactly, so a replacement cannot change the
-    document's structure.
+    code or prose is not. The placeholder parse must have the same token
+    structure as the original and account for its destinations exactly.
 
     Args:
         body: Markdown body without frontmatter.
 
     Returns:
-        Proven destinations in document order, and Markdown destinations the
-        scan could not locate, which are never edited.
+        Proven destinations in document order, and the values of destinations
+        that could not be proven (Markdown or HTML), which are never edited.
     """
-    original = Counter(iter_markdown_destinations(text=body))
-    candidates = _candidates(body)
+    original = _parse(body)
+    expected = Counter(href for href, _image in original.hrefs if href)
+    lenient = _lenient_html(original.html)
+    candidates = _candidates(body, frozenset(expected))
     marker = "aisdest"
     while marker in body:
         marker += "x"
@@ -252,28 +389,11 @@ def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
         pieces.extend([body[position : candidate.start], f"{marker}{index:07d}"])
         position = candidate.end
     pieces.append(body[position:])
-    env: dict[str, object] = {}
-    tokens = _COMMONMARK.parse(src="".join(pieces), env=env)
+    proof = _parse("".join(pieces))
     pattern = re.compile(re.escape(marker) + r"(\d{7})")
-    hrefs: list[tuple[str, bool]] = []
-    html: set[int] = set()
-    for token in _walk(tokens):
-        if token.type == "link_open":
-            hrefs.append((str(token.attrGet("href") or ""), False))
-        elif token.type == "image":
-            hrefs.append((str(token.attrGet("src") or ""), True))
-        elif token.type in {"html_inline", "html_block"}:
-            html.update(int(item) for item in pattern.findall(token.content))
-    references = env.get("references")
-    if isinstance(references, dict):
-        hrefs.extend(
-            (record["href"], False)
-            for record in references.values()
-            if isinstance(record, dict) and isinstance(record.get("href"), str)
-        )
     markdown: dict[int, tuple[bool, int]] = {}
     mapped: Counter[str] = Counter()
-    for href, image in hrefs:
+    for href, image in proof.hrefs:
         match = pattern.fullmatch(href)
         if match and not candidates[int(match[1])].html:
             index = int(match[1])
@@ -282,8 +402,11 @@ def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
             mapped[candidates[index].value] += 1
         elif href:
             mapped[href] += 1
-    if mapped != original:
-        return (), original
+    if mapped != expected or [kind for kind, _ in proof.structure] != [
+        kind for kind, _ in original.structure
+    ]:
+        return (), expected + lenient
+    in_html = {int(item) for content in proof.html for item in pattern.findall(content)}
     proven = [
         Destination(
             start=candidates[index].start,
@@ -302,23 +425,42 @@ def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
             value=candidates[index].value,
             html=True,
             image=candidates[index].image,
+            quoted=candidates[index].quoted,
         )
-        for index in html
+        for index in in_html
         if candidates[index].html
     )
     located = {item.value for item in proven if not item.html}
-    unlocated = Counter(
-        {value: count for value, count in original.items() if value not in located}
+    unproven = Counter(
+        {value: count for value, count in expected.items() if value not in located}
     )
-    return tuple(sorted(proven, key=lambda item: item.start)), unlocated
+    unproven.update(lenient - Counter(item.value for item in proven if item.html))
+    return tuple(sorted(proven, key=lambda item: item.start)), unproven
+
+
+def _html_value(destination: Destination, new: str) -> str:
+    """Write a replacement HTML attribute value safely.
+
+    Args:
+        destination: Proven HTML destination.
+        new: Replacement URL.
+
+    Returns:
+        Entity-escaped value, quoted when an unquoted value needs it.
+    """
+    escaped = html_text.escape(new, quote=True)
+    if not destination.quoted and _UNQUOTED_UNSAFE.search(escaped):
+        return f'"{escaped}"'
+    return escaped
 
 
 def apply_edits(*, body: str, edits: Iterable[tuple[Destination, str]]) -> str | None:
     """Replace destination spans in one pass and verify the result once.
 
     Markdown destinations are written in angle brackets; HTML attribute values
-    are written in place. The edited body is reparsed once and must contain
-    exactly the expected Markdown destinations.
+    are entity-escaped in place. The edited body is reparsed once: its token
+    structure and code must be unchanged, its Markdown destinations must be
+    exactly the expected ones, and each HTML replacement must sit in HTML.
 
     Args:
         body: Markdown body the destinations were proven in.
@@ -330,21 +472,29 @@ def apply_edits(*, body: str, edits: Iterable[tuple[Destination, str]]) -> str |
     ordered = sorted(edits, key=lambda item: item[0].start)
     if not ordered:
         return body
-    expected = Counter(iter_markdown_destinations(text=body))
+    original = _parse(body)
+    expected = Counter(href for href, _image in original.hrefs if href)
+    written: Counter[str] = Counter()
     pieces, position = [], 0
     for destination, new in ordered:
-        pieces.extend(
-            [
-                body[position : destination.start],
-                new if destination.html else "<" + new + ">",
-            ]
-        )
+        if destination.html:
+            value = _html_value(destination, new)
+            written[value] += 1
+        else:
+            value = "<" + new + ">"
+            expected[destination.value] -= destination.uses
+            expected[_COMMONMARK.normalizeLink(new)] += destination.uses
+        pieces.extend([body[position : destination.start], value])
         position = destination.end
-        expected[destination.value] -= destination.uses
-        expected[_COMMONMARK.normalizeLink(new)] += destination.uses
     pieces.append(body[position:])
     edited = "".join(pieces)
-    if Counter(iter_markdown_destinations(text=edited)) != +expected:
+    result = _parse(edited)
+    html = "".join(result.html)
+    if (
+        result.structure != original.structure
+        or Counter(href for href, _image in result.hrefs if href) != +expected
+        or any(html.count(value) < count for value, count in written.items())
+    ):
         return None
     return edited
 
@@ -364,7 +514,7 @@ def rewrite_markdown(*, text: str, replace: Callable[[str], str | None]) -> str:
         Source with only authenticated destination spans changed.
     """
     prefix, body = markdown_body(text)
-    proven, _unlocated = destinations(body)
+    proven, _unproven = destinations(body)
     edits = []
     for destination in proven:
         if destination.html:

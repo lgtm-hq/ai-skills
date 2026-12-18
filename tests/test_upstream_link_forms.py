@@ -8,7 +8,12 @@ from pathlib import Path
 import pytest
 from assertpy import assert_that
 
-from ai_skills_engine.artifacts import upstream_links
+from ai_skills_engine.artifacts import references, upstream_links
+from ai_skills_engine.artifacts.references import (
+    Destination,
+    apply_edits,
+    rewrite_markdown,
+)
 from ai_skills_engine.artifacts.upstream_links import (
     DeadReason,
     LinkKind,
@@ -215,3 +220,111 @@ def test_report_lists_are_capped() -> None:
     lines = render_link_sections(records, level="##", cap=2)
     assert_that(lines).contains("Count: 5", "- … 3 more link(s) omitted (cap 2)")
     assert_that([line for line in lines if line.startswith("- `plugin`")]).is_length(2)
+
+
+FENCE_AFTER_LABEL = 'Example [1]:\n\n```html\n<a href="../docs/guide.md">x</a>\n```\n'
+
+
+def test_label_before_fence_leaves_fenced_html_alone(tree: Path) -> None:
+    """Prose ending in ``]:`` before a fence is not a destination (review a)."""
+    output, outcomes = _rewrite(tree, FENCE_AFTER_LABEL)
+    assert_that(output).is_equal_to(FENCE_AFTER_LABEL)
+    assert_that(outcomes).is_empty()
+
+
+def test_first_party_relocation_after_label_and_fence() -> None:
+    """First-party ``rewrite_markdown`` still relocates (review b)."""
+    text = "Example [1]:\n\n```sh\nls\n```\n\n[a](x)\n"
+    output = rewrite_markdown(
+        text=text, replace=lambda raw: "y" if raw == "x" else None
+    )
+    assert_that(output).is_equal_to("Example [1]:\n\n```sh\nls\n```\n\n[a](<y>)\n")
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        pytest.param("Example [1]:\n\n```sh\nls\n```\n\n", id="label-before-fence"),
+        pytest.param("[x](<>) ", id="empty-angle-destination"),
+    ],
+)
+def test_one_bad_candidate_does_not_block_other_rewrites(
+    tree: Path, prefix: str
+) -> None:
+    """A false candidate never turns real rewrites into ``unrewritable`` (review c)."""
+    output, outcomes = _rewrite(tree, prefix + "[g](../docs/guide.md)\n")
+    assert_that(output).is_equal_to(prefix + f"[g](<{BLOB}/docs/guide.md>)\n")
+    assert_that([item.reason for item in outcomes]).is_equal_to([None])
+
+
+def test_html_edit_outside_html_is_refused() -> None:
+    """HTML edits are verified against the edited body's HTML tokens."""
+    body = '```html\n<a href="x.md">\n```\n'
+    start = body.index("x.md")
+    fake = Destination(start=start, end=start + 4, value="x.md", html=True, image=False)
+    assert_that(apply_edits(body=body, edits=[(fake, "https://h/x.md")])).is_none()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            "<a href=../docs/guide.md#use>g</a>\n",
+            f"<a href={BLOB}/docs/guide.md#use>g</a>\n",
+            id="unquoted",
+        ),
+        pytest.param(
+            '<a title="a>b" href="../docs/guide.md?view=1">g</a>\n',
+            f'<a title="a>b" href="{BLOB}/docs/guide.md?view=1">g</a>\n',
+            id="gt-in-earlier-attribute",
+        ),
+        pytest.param(
+            '<img srcset="../assets/logo.png 1x, ../assets/big.png 2x">\n',
+            f'<img srcset="{RAW}/assets/logo.png 1x, {RAW}/assets/big.png 2x">\n',
+            id="srcset-each-url",
+        ),
+        pytest.param(
+            '<a href="../docs/a&amp;b.md">e</a>\n',
+            f'<a href="{BLOB}/docs/a%26b.md">e</a>\n',
+            id="entity-decoded",
+        ),
+    ],
+)
+def test_html_attribute_forms(tree: Path, text: str, expected: str) -> None:
+    """Unquoted values, ``>`` in other attributes, srcset and entities."""
+    (tree / "assets/big.png").write_text("big\n", encoding="utf-8")
+    (tree / "docs/a&b.md").write_text("A and B.\n", encoding="utf-8")
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(expected)
+    assert_that([item.reason for item in outcomes]).does_not_contain(
+        DeadReason.UNREWRITABLE
+    )
+
+
+def test_unreadable_html_attribute_is_reported(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An attribute the tag scanner cannot read is reported, never skipped."""
+    monkeypatch.setattr(references, "_html_candidates", lambda _text: iter(()))
+    text = '<a href="../docs/guide.md">g</a>\n'
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(text)
+    assert_that([str(item.reason) for item in outcomes]).is_equal_to(["unrewritable"])
+
+
+def test_report_result_is_inert() -> None:
+    """Vendor query and fragment text cannot add links or mentions to reports."""
+    records = [
+        {
+            "state": "rewritten",
+            "owner": "plugin",
+            "file": "a.md",
+            "original": "../a.md#x",
+            "result": "https://github.com/o/r/blob/s/a.md#@octocat <https://evil>",
+        }
+    ]
+    lines = render_link_sections(records)
+    assert_that(lines).contains(
+        "- `plugin` `a.md`: `../a.md#x` → "
+        "`https://github.com/o/r/blob/s/a.md#@octocat <https://evil>`"
+    )

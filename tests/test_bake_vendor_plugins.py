@@ -915,7 +915,7 @@ def test_bake_rewrites_vendor_link_outside_the_plugin(tmp_path: Path) -> None:
     assert_that(coverage).contains(
         "## Rewritten links\n\nCount: 1\n\n"
         f"- `example-plugin` `skills/alpha/SKILL.md`: `../../docs/guide.md#use` "
-        f"→ {url}"
+        f"→ `{url}`"
     )
     assert_that(coverage).contains("## Dead upstream links\n\nCount: 0\n")
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
@@ -1029,6 +1029,15 @@ def test_bake_accepts_unprovable_rewrite_as_reported(
     baked, coverage = _bake_alpha(tmp_path, body)
     assert_that(baked).ends_with(body)
     assert_that(coverage).contains("`../../docs/guide.md` (unrewritable)")
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_bake_keeps_fenced_html_after_a_label(tmp_path: Path) -> None:
+    """Prose ending in ``]:`` before a fence leaves the fence intact."""
+    fence = 'Example [1]:\n\n```html\n<a href="../../docs/guide.md">x</a>\n```\n\n'
+    baked, _coverage = _bake_alpha(tmp_path, fence + "[g](../../docs/guide.md)\n")
+    url = f"https://github.com/owner/example/blob/{_SHA}/docs/guide.md"
+    assert_that(baked).ends_with(fence + f"[g](<{url}>)\n")
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
 
 

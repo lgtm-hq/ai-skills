@@ -620,7 +620,8 @@ def _describe(item: Mapping[str, Any]) -> str:
         ``original → result`` for a rewrite, ``original (reason)`` otherwise.
     """
     if item["state"] == "rewritten":
-        return f"{code(item['original'])} → {item['result']}"
+        # Query and fragment text come from the vendor: never render it live.
+        return f"{code(item['original'])} → {code(item['result'])}"
     return f"{code(item['original'])} ({item['reason']})"
 
 

@@ -33,9 +33,9 @@ None.
 
 Count: 3
 
-- `example/tools:skill/alpha` `SKILL.md`: `../../assets/logo.png` → https://raw.githubusercontent.com/owner/example/89abcdef0123456789abcdef0123456789abcdef/assets/logo.png
-- `example/tools:skill/alpha` `SKILL.md`: `../../docs/guide.md#use` → https://github.com/owner/example/blob/89abcdef0123456789abcdef0123456789abcdef/docs/guide.md#use
-- `example/tools:skill/gamma` `SKILL.md`: `../../docs/setup.md` → https://github.com/owner/example/blob/89abcdef0123456789abcdef0123456789abcdef/docs/setup.md
+- `example/tools:skill/alpha` `SKILL.md`: `../../assets/logo.png` → `https://raw.githubusercontent.com/owner/example/89abcdef0123456789abcdef0123456789abcdef/assets/logo.png`
+- `example/tools:skill/alpha` `SKILL.md`: `../../docs/guide.md#use` → `https://github.com/owner/example/blob/89abcdef0123456789abcdef0123456789abcdef/docs/guide.md#use`
+- `example/tools:skill/gamma` `SKILL.md`: `../../docs/setup.md` → `https://github.com/owner/example/blob/89abcdef0123456789abcdef0123456789abcdef/docs/setup.md`
 
 ### Dead upstream links
 
