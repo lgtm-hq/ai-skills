@@ -6,9 +6,10 @@ The JSON document mirrors the Markdown, including the cap.
 """
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
+from ai_skills_engine.artifacts.upstream_links import render_link_sections
 from ai_skills_engine.repin.change import Change
 from ai_skills_engine.repin.declined import marker
 from ai_skills_engine.repin.report import RepinReport
@@ -149,6 +150,7 @@ def render_markdown(report: RepinReport) -> str:
         ),
     )
     _section(lines, "### Files", _files(report))
+    lines.extend([*render_link_sections(report.links), ""])
     _section(lines, "### Resources", _lines(map(_change, report.resources)))
     _section(lines, "### Lineage", _lines(map(_change, report.lineage)))
     _section(lines, "### License and notice", _lines(map(_change, report.legal)))
@@ -231,8 +233,29 @@ def to_json(report: RepinReport) -> dict[str, Any]:
         "selectors": [item.to_json() for item in report.selectors],
         "drift": [item.to_json() for item in report.drift],
         "digests": [item.to_json() for item in report.digests],
+        "rewrittenLinks": [
+            _link_json(item) for item in report.links if item["state"] == "rewritten"
+        ],
+        "deadUpstreamLinks": [
+            _link_json(item) for item in report.links if item["state"] == "dead"
+        ],
         "marker": None if report.status == "declined" else _marker(report),
     }
+
+
+def _link_json(item: Mapping[str, Any]) -> dict[str, Any]:
+    """Serialize one flattened link record for the JSON report.
+
+    Args:
+        item: Flattened link record.
+
+    Returns:
+        The record with ``capability`` naming its owner and no ``state``.
+    """
+    record = {
+        key: value for key, value in item.items() if key not in {"state", "owner"}
+    }
+    return {"capability": item["owner"], **record}
 
 
 def render_json(report: RepinReport) -> str:

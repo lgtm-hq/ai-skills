@@ -1,0 +1,76 @@
+## Vendor re-pin: `example`
+
+### Pin
+
+- Revision: `0123456789abcdef0123456789abcdef01234567` → `89abcdef0123456789abcdef0123456789abcdef`
+- displayRef: `latest`
+- Compare: https://github.com/owner/example/compare/0123456789abcdef0123456789abcdef01234567...89abcdef0123456789abcdef0123456789abcdef
+
+### SemVer advice (advisory)
+
+Level: **patch**
+
+- Content or metadata changed: example/tools:skill/beta
+
+### Capabilities
+
+- changed `example/tools:skill/beta` (skill: sourceTreeDigest, treeDigest)
+
+#### Unapplied: identical content at a new ID
+
+None.
+
+### Files
+
+- `example/tools:skill/beta`
+  - `~` `SKILL.md`
+
+### Rewritten links
+
+Count: 2
+
+- `example/tools:skill/alpha` `SKILL.md`: `../../assets/logo.png` → https://raw.githubusercontent.com/owner/example/89abcdef0123456789abcdef0123456789abcdef/assets/logo.png
+- `example/tools:skill/alpha` `SKILL.md`: `../../docs/guide.md#use` → https://github.com/owner/example/blob/89abcdef0123456789abcdef0123456789abcdef/docs/guide.md#use
+
+### Dead upstream links
+
+Count: 1
+
+- `example/tools:skill/beta` `SKILL.md`: `../../docs/gone.md` (missing)
+
+### Resources
+
+None.
+
+### Lineage
+
+None.
+
+### License and notice
+
+None.
+
+### Coverage
+
+- count `capabilities` (2 -> 2)
+
+### Collisions
+
+None.
+
+### Selectors
+
+- `mapping.packages[tools].skills` `*`: 2 match(es), ok
+- `mapping.packages[tools].skillsRoot` `skills`: 1 match(es), ok
+- `mapping.skillRoots` `skills`: 2 match(es), ok
+
+### Path drift
+
+None.
+
+### Digests
+
+- artifactDigest `example/tools` (sha256:5248e812caff9a35da1c462f81efdaa8405b11e99e7d8f9b01b9de8dff7c44f9 -> sha256:a297091ca123618d1dbe7bb24ac20c3da4607ec5c892301a2818aee937608ec4)
+- treeDigest `example/tools` (sha256:792a87353c65b8c1317986456b2678c2182e21442568431b42aae0c79868ed9a -> sha256:4e84b19b495866e62511554e2f5cbbd5d39a37dad5449c3cd5d0ad3ecf5a4d2b)
+
+<!-- ai-skills-repin vendor=example revision=89abcdef0123456789abcdef0123456789abcdef -->

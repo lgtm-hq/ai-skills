@@ -59,6 +59,24 @@ AFTER: Tree = {
     "LICENSE": "MIT\n",
 }
 
+# ADR 0012 links: alpha's source bytes stay equal across the pin move, so its
+# rewritten URLs change only by the pin; beta's body changes and its link is dead.
+LINKS_BEFORE: Tree = {
+    "skills/alpha/SKILL.md": skill(
+        "alpha",
+        "See [guide](../../docs/guide.md#use) and ![logo](../../assets/logo.png).",
+    ),
+    "skills/beta/SKILL.md": skill("beta", "Read [gone](../../docs/gone.md)."),
+    "docs/guide.md": "Guide.\n",
+    "assets/logo.png": "png\n",
+    "LICENSE": "MIT\n",
+}
+LINKS_AFTER: Tree = {
+    **LINKS_BEFORE,
+    "skills/beta/SKILL.md": skill("beta", "Read [gone](../../docs/gone.md) again."),
+    "docs/guide.md": "Guide, revised.\n",
+}
+
 
 class FakeUpstream:
     """Serve fixed trees per revision instead of downloading archives.

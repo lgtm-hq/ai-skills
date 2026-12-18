@@ -32,6 +32,14 @@ Level: **major**
   - `+` `reference.md`
   - `~` `SKILL.md`
 
+### Rewritten links
+
+Count: 0
+
+### Dead upstream links
+
+Count: 0
+
 ### Resources
 
 None.

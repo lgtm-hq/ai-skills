@@ -1,0 +1,594 @@
+{
+  "actionRequired": [],
+  "after": {
+    "artifactDigests": {
+      "consumer/git-pr": "sha256:059afb038a51bdf06db3a35f621a0c20be157a524727c43ab837c8d18e8674fe",
+      "example/tools": "sha256:a297091ca123618d1dbe7bb24ac20c3da4607ec5c892301a2818aee937608ec4"
+    },
+    "diagnostics": [],
+    "files": {
+      "packages/consumer/git-pr/skill/branch/SKILL.md": "sha256:cb478722db17b553cb22beecc05ffc225095a187359da9b9509b2aba43c483f5:644",
+      "packages/example/tools/skill/alpha/SKILL.md": "sha256:affa07c6ade1e214388b5108533514ebef1f9cd124ab143ed873a8300e5cde36:644",
+      "packages/example/tools/skill/beta/SKILL.md": "sha256:33a6949de57081fca2371519f9629a8e1dc8ccd04cd9191febe76ef63318500a:644"
+    },
+    "index": {
+      "apiVersion": "ai-skills.dev/v1",
+      "artifactFormat": 1,
+      "engineVersion": "0.0.0-fixture",
+      "legalFiles": [
+        {
+          "digest": "sha256:bbf6ad2e5cb79c4dc68f3da86527e327af00a5cf3d19533404b1db42aa6e5c67",
+          "path": "LICENSES/github.com%2Ffixture%2Fconsumer.txt"
+        },
+        {
+          "digest": "sha256:93d15bf5353df1bac1723f8758cb44c2432606efde1f0d6a70aac363df8641d0",
+          "path": "LICENSES/github.com%2Fowner%2Fexample.txt"
+        },
+        {
+          "digest": "sha256:24d0f3aef4ec92ec1f973e4b0c58b945eec57a0bac5af70ec17f8747f21c67d7",
+          "path": "NOTICE.md"
+        }
+      ],
+      "packages": [
+        {
+          "capabilities": [
+            {
+              "aliases": [],
+              "closure": {
+                "capabilities": [
+                  "consumer/git-pr:skill/branch"
+                ],
+                "resources": [],
+                "units": [
+                  [
+                    "consumer/git-pr:skill/branch"
+                  ]
+                ]
+              },
+              "dialect": "agent-skills",
+              "executionSurface": {},
+              "hostAttributes": [],
+              "id": "consumer/git-pr:skill/branch",
+              "license": "NOASSERTION",
+              "lineage": [
+                {
+                  "attestations": [],
+                  "id": "consumer/git-pr:skill/branch",
+                  "lineage": [
+                    {
+                      "id": "consumer/git-pr:skill/branch",
+                      "origin": "github.com/fixture/consumer",
+                      "path": "skills/branch",
+                      "publisher": "consumer",
+                      "renamedFrom": null,
+                      "rev": null,
+                      "transforms": [],
+                      "treeDigest": "sha256:e1219493d98ad1709cda423e18d8dfbd51b91bc3a26f9e13596155681f51bcc7"
+                    }
+                  ]
+                }
+              ],
+              "names": [
+                "branch"
+              ],
+              "notices": [
+                "LICENSES/github.com%2Ffixture%2Fconsumer.txt",
+                "NOTICE.md"
+              ],
+              "package": "consumer/git-pr",
+              "path": "packages/consumer/git-pr/skill/branch",
+              "portability": [],
+              "related": [],
+              "requires": [],
+              "resources": [],
+              "role": "skill",
+              "sourceTreeDigest": "sha256:e1219493d98ad1709cda423e18d8dfbd51b91bc3a26f9e13596155681f51bcc7",
+              "treeDigest": "sha256:e1219493d98ad1709cda423e18d8dfbd51b91bc3a26f9e13596155681f51bcc7"
+            }
+          ],
+          "id": "consumer/git-pr",
+          "resources": [],
+          "treeDigest": "sha256:de9de90233d55b92b83548a9a67919015d7c224ffd8f7592706ddcbce28588e7",
+          "version": "0.0.0-local"
+        },
+        {
+          "capabilities": [
+            {
+              "aliases": [],
+              "closure": {
+                "capabilities": [
+                  "example/tools:skill/alpha"
+                ],
+                "resources": [],
+                "units": [
+                  [
+                    "example/tools:skill/alpha"
+                  ]
+                ]
+              },
+              "dialect": "agent-skills",
+              "executionSurface": {},
+              "hostAttributes": [],
+              "id": "example/tools:skill/alpha",
+              "identity": "consumer-asserted",
+              "license": "MIT",
+              "lineage": [
+                {
+                  "attestations": [],
+                  "id": "example/tools:skill/alpha",
+                  "lineage": [
+                    {
+                      "id": "example/tools:skill/alpha",
+                      "origin": "github.com/owner/example",
+                      "path": "skills/alpha",
+                      "publisher": "example",
+                      "renamedFrom": null,
+                      "rev": "89abcdef0123456789abcdef0123456789abcdef",
+                      "transforms": [],
+                      "treeDigest": "sha256:52b235ec72dcb078c957a5d86c31756814c74277f4f9e1010e2fb642040b18cb"
+                    },
+                    {
+                      "id": "example/tools:skill/alpha",
+                      "origin": "github.com/fixture/consumer",
+                      "path": "skills/alpha",
+                      "publisher": "consumer",
+                      "renamedFrom": null,
+                      "rev": null,
+                      "transforms": [],
+                      "treeDigest": "sha256:52b235ec72dcb078c957a5d86c31756814c74277f4f9e1010e2fb642040b18cb"
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "dead": [],
+                  "file": "SKILL.md",
+                  "rewritten": [
+                    {
+                      "kind": "raw",
+                      "original": "../../assets/logo.png",
+                      "result": "https://raw.githubusercontent.com/owner/example/89abcdef0123456789abcdef0123456789abcdef/assets/logo.png",
+                      "target": "assets/logo.png"
+                    },
+                    {
+                      "kind": "blob",
+                      "original": "../../docs/guide.md#use",
+                      "result": "https://github.com/owner/example/blob/89abcdef0123456789abcdef0123456789abcdef/docs/guide.md#use",
+                      "target": "docs/guide.md"
+                    }
+                  ],
+                  "sourceDigest": "sha256:3953ec328b0097a1d407f7e394f8beb7ac2fcc5f04be17c0596597a2d9528386"
+                }
+              ],
+              "names": [
+                "alpha"
+              ],
+              "notices": [
+                "LICENSES/github.com%2Ffixture%2Fconsumer.txt",
+                "LICENSES/github.com%2Fowner%2Fexample.txt",
+                "NOTICE.md"
+              ],
+              "package": "example/tools",
+              "path": "packages/example/tools/skill/alpha",
+              "portability": [],
+              "related": [],
+              "requires": [],
+              "resources": [],
+              "role": "skill",
+              "sourceTreeDigest": "sha256:52b235ec72dcb078c957a5d86c31756814c74277f4f9e1010e2fb642040b18cb",
+              "treeDigest": "sha256:d9af3839f627ef1a4a5d142e5e8d9e802e39ee9f3de22b499ff07456fe30a9cb"
+            },
+            {
+              "aliases": [],
+              "closure": {
+                "capabilities": [
+                  "example/tools:skill/beta"
+                ],
+                "resources": [],
+                "units": [
+                  [
+                    "example/tools:skill/beta"
+                  ]
+                ]
+              },
+              "dialect": "agent-skills",
+              "executionSurface": {},
+              "hostAttributes": [],
+              "id": "example/tools:skill/beta",
+              "identity": "consumer-asserted",
+              "license": "MIT",
+              "lineage": [
+                {
+                  "attestations": [],
+                  "id": "example/tools:skill/beta",
+                  "lineage": [
+                    {
+                      "id": "example/tools:skill/beta",
+                      "origin": "github.com/owner/example",
+                      "path": "skills/beta",
+                      "publisher": "example",
+                      "renamedFrom": null,
+                      "rev": "89abcdef0123456789abcdef0123456789abcdef",
+                      "transforms": [],
+                      "treeDigest": "sha256:a14e0ec6cd8e8fadbc26bbccd2cfab62456ba3cda8fc0734d488ef4b608490c8"
+                    },
+                    {
+                      "id": "example/tools:skill/beta",
+                      "origin": "github.com/fixture/consumer",
+                      "path": "skills/beta",
+                      "publisher": "consumer",
+                      "renamedFrom": null,
+                      "rev": null,
+                      "transforms": [],
+                      "treeDigest": "sha256:a14e0ec6cd8e8fadbc26bbccd2cfab62456ba3cda8fc0734d488ef4b608490c8"
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "dead": [
+                    {
+                      "original": "../../docs/gone.md",
+                      "reason": "missing",
+                      "target": "docs/gone.md"
+                    }
+                  ],
+                  "file": "SKILL.md",
+                  "rewritten": [],
+                  "sourceDigest": "sha256:33a6949de57081fca2371519f9629a8e1dc8ccd04cd9191febe76ef63318500a"
+                }
+              ],
+              "names": [
+                "beta"
+              ],
+              "notices": [
+                "LICENSES/github.com%2Ffixture%2Fconsumer.txt",
+                "LICENSES/github.com%2Fowner%2Fexample.txt",
+                "NOTICE.md"
+              ],
+              "package": "example/tools",
+              "path": "packages/example/tools/skill/beta",
+              "portability": [],
+              "related": [],
+              "requires": [],
+              "resources": [],
+              "role": "skill",
+              "sourceTreeDigest": "sha256:a14e0ec6cd8e8fadbc26bbccd2cfab62456ba3cda8fc0734d488ef4b608490c8",
+              "treeDigest": "sha256:a14e0ec6cd8e8fadbc26bbccd2cfab62456ba3cda8fc0734d488ef4b608490c8"
+            }
+          ],
+          "id": "example/tools",
+          "resources": [],
+          "treeDigest": "sha256:4e84b19b495866e62511554e2f5cbbd5d39a37dad5449c3cd5d0ad3ecf5a4d2b",
+          "version": "89abcde"
+        }
+      ],
+      "rootPackage": null
+    },
+    "legal": {
+      "LICENSES/github.com%2Ffixture%2Fconsumer.txt": "sha256:b8d74559ccf436ff247699fbb89c19a8e9f6ac7ef16f07048eefdb35b9b62835",
+      "LICENSES/github.com%2Fowner%2Fexample.txt": "sha256:cd39c6d30a20f5a46778b3a0eb0e01a3899fb20d53af0f8009b605c089cd29b2",
+      "NOTICE.md": "sha256:5bda786e4e2470b785eff015a9895cd1343af5799aaa7d64742491ada351bf9b"
+    }
+  },
+  "before": {
+    "artifactDigests": {
+      "consumer/git-pr": "sha256:059afb038a51bdf06db3a35f621a0c20be157a524727c43ab837c8d18e8674fe",
+      "example/tools": "sha256:5248e812caff9a35da1c462f81efdaa8405b11e99e7d8f9b01b9de8dff7c44f9"
+    },
+    "diagnostics": [],
+    "files": {
+      "packages/consumer/git-pr/skill/branch/SKILL.md": "sha256:cb478722db17b553cb22beecc05ffc225095a187359da9b9509b2aba43c483f5:644",
+      "packages/example/tools/skill/alpha/SKILL.md": "sha256:c88200ff4485496d2cdce6c2213fed1d4bc5af07c6e833b3a982b8afa5131508:644",
+      "packages/example/tools/skill/beta/SKILL.md": "sha256:e841219be591ab36483540d0b4e1a5f0886dafea2f9b2a676d4593dd2643374f:644"
+    },
+    "index": {
+      "apiVersion": "ai-skills.dev/v1",
+      "artifactFormat": 1,
+      "engineVersion": "0.0.0-fixture",
+      "legalFiles": [
+        {
+          "digest": "sha256:bbf6ad2e5cb79c4dc68f3da86527e327af00a5cf3d19533404b1db42aa6e5c67",
+          "path": "LICENSES/github.com%2Ffixture%2Fconsumer.txt"
+        },
+        {
+          "digest": "sha256:fa6e2c9f06fcd105286f6c565b7650fd9e9ff4ebae0239ed76a6e06c45384b3a",
+          "path": "LICENSES/github.com%2Fowner%2Fexample.txt"
+        },
+        {
+          "digest": "sha256:24d0f3aef4ec92ec1f973e4b0c58b945eec57a0bac5af70ec17f8747f21c67d7",
+          "path": "NOTICE.md"
+        }
+      ],
+      "packages": [
+        {
+          "capabilities": [
+            {
+              "aliases": [],
+              "closure": {
+                "capabilities": [
+                  "consumer/git-pr:skill/branch"
+                ],
+                "resources": [],
+                "units": [
+                  [
+                    "consumer/git-pr:skill/branch"
+                  ]
+                ]
+              },
+              "dialect": "agent-skills",
+              "executionSurface": {},
+              "hostAttributes": [],
+              "id": "consumer/git-pr:skill/branch",
+              "license": "NOASSERTION",
+              "lineage": [
+                {
+                  "attestations": [],
+                  "id": "consumer/git-pr:skill/branch",
+                  "lineage": [
+                    {
+                      "id": "consumer/git-pr:skill/branch",
+                      "origin": "github.com/fixture/consumer",
+                      "path": "skills/branch",
+                      "publisher": "consumer",
+                      "renamedFrom": null,
+                      "rev": null,
+                      "transforms": [],
+                      "treeDigest": "sha256:e1219493d98ad1709cda423e18d8dfbd51b91bc3a26f9e13596155681f51bcc7"
+                    }
+                  ]
+                }
+              ],
+              "names": [
+                "branch"
+              ],
+              "notices": [
+                "LICENSES/github.com%2Ffixture%2Fconsumer.txt",
+                "NOTICE.md"
+              ],
+              "package": "consumer/git-pr",
+              "path": "packages/consumer/git-pr/skill/branch",
+              "portability": [],
+              "related": [],
+              "requires": [],
+              "resources": [],
+              "role": "skill",
+              "sourceTreeDigest": "sha256:e1219493d98ad1709cda423e18d8dfbd51b91bc3a26f9e13596155681f51bcc7",
+              "treeDigest": "sha256:e1219493d98ad1709cda423e18d8dfbd51b91bc3a26f9e13596155681f51bcc7"
+            }
+          ],
+          "id": "consumer/git-pr",
+          "resources": [],
+          "treeDigest": "sha256:de9de90233d55b92b83548a9a67919015d7c224ffd8f7592706ddcbce28588e7",
+          "version": "0.0.0-local"
+        },
+        {
+          "capabilities": [
+            {
+              "aliases": [],
+              "closure": {
+                "capabilities": [
+                  "example/tools:skill/alpha"
+                ],
+                "resources": [],
+                "units": [
+                  [
+                    "example/tools:skill/alpha"
+                  ]
+                ]
+              },
+              "dialect": "agent-skills",
+              "executionSurface": {},
+              "hostAttributes": [],
+              "id": "example/tools:skill/alpha",
+              "identity": "consumer-asserted",
+              "license": "MIT",
+              "lineage": [
+                {
+                  "attestations": [],
+                  "id": "example/tools:skill/alpha",
+                  "lineage": [
+                    {
+                      "id": "example/tools:skill/alpha",
+                      "origin": "github.com/owner/example",
+                      "path": "skills/alpha",
+                      "publisher": "example",
+                      "renamedFrom": null,
+                      "rev": "0123456789abcdef0123456789abcdef01234567",
+                      "transforms": [],
+                      "treeDigest": "sha256:52b235ec72dcb078c957a5d86c31756814c74277f4f9e1010e2fb642040b18cb"
+                    },
+                    {
+                      "id": "example/tools:skill/alpha",
+                      "origin": "github.com/fixture/consumer",
+                      "path": "skills/alpha",
+                      "publisher": "consumer",
+                      "renamedFrom": null,
+                      "rev": null,
+                      "transforms": [],
+                      "treeDigest": "sha256:52b235ec72dcb078c957a5d86c31756814c74277f4f9e1010e2fb642040b18cb"
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "dead": [],
+                  "file": "SKILL.md",
+                  "rewritten": [
+                    {
+                      "kind": "raw",
+                      "original": "../../assets/logo.png",
+                      "result": "https://raw.githubusercontent.com/owner/example/0123456789abcdef0123456789abcdef01234567/assets/logo.png",
+                      "target": "assets/logo.png"
+                    },
+                    {
+                      "kind": "blob",
+                      "original": "../../docs/guide.md#use",
+                      "result": "https://github.com/owner/example/blob/0123456789abcdef0123456789abcdef01234567/docs/guide.md#use",
+                      "target": "docs/guide.md"
+                    }
+                  ],
+                  "sourceDigest": "sha256:3953ec328b0097a1d407f7e394f8beb7ac2fcc5f04be17c0596597a2d9528386"
+                }
+              ],
+              "names": [
+                "alpha"
+              ],
+              "notices": [
+                "LICENSES/github.com%2Ffixture%2Fconsumer.txt",
+                "LICENSES/github.com%2Fowner%2Fexample.txt",
+                "NOTICE.md"
+              ],
+              "package": "example/tools",
+              "path": "packages/example/tools/skill/alpha",
+              "portability": [],
+              "related": [],
+              "requires": [],
+              "resources": [],
+              "role": "skill",
+              "sourceTreeDigest": "sha256:52b235ec72dcb078c957a5d86c31756814c74277f4f9e1010e2fb642040b18cb",
+              "treeDigest": "sha256:984b739853b88dc3405725ff699a6595abf998a8698425551ab5b117c823f255"
+            },
+            {
+              "aliases": [],
+              "closure": {
+                "capabilities": [
+                  "example/tools:skill/beta"
+                ],
+                "resources": [],
+                "units": [
+                  [
+                    "example/tools:skill/beta"
+                  ]
+                ]
+              },
+              "dialect": "agent-skills",
+              "executionSurface": {},
+              "hostAttributes": [],
+              "id": "example/tools:skill/beta",
+              "identity": "consumer-asserted",
+              "license": "MIT",
+              "lineage": [
+                {
+                  "attestations": [],
+                  "id": "example/tools:skill/beta",
+                  "lineage": [
+                    {
+                      "id": "example/tools:skill/beta",
+                      "origin": "github.com/owner/example",
+                      "path": "skills/beta",
+                      "publisher": "example",
+                      "renamedFrom": null,
+                      "rev": "0123456789abcdef0123456789abcdef01234567",
+                      "transforms": [],
+                      "treeDigest": "sha256:9f9e24baa63db57bec28059545f26350f9d4df8ecab97a56c936e1cdc4b7cfda"
+                    },
+                    {
+                      "id": "example/tools:skill/beta",
+                      "origin": "github.com/fixture/consumer",
+                      "path": "skills/beta",
+                      "publisher": "consumer",
+                      "renamedFrom": null,
+                      "rev": null,
+                      "transforms": [],
+                      "treeDigest": "sha256:9f9e24baa63db57bec28059545f26350f9d4df8ecab97a56c936e1cdc4b7cfda"
+                    }
+                  ]
+                }
+              ],
+              "links": [
+                {
+                  "dead": [
+                    {
+                      "original": "../../docs/gone.md",
+                      "reason": "missing",
+                      "target": "docs/gone.md"
+                    }
+                  ],
+                  "file": "SKILL.md",
+                  "rewritten": [],
+                  "sourceDigest": "sha256:e841219be591ab36483540d0b4e1a5f0886dafea2f9b2a676d4593dd2643374f"
+                }
+              ],
+              "names": [
+                "beta"
+              ],
+              "notices": [
+                "LICENSES/github.com%2Ffixture%2Fconsumer.txt",
+                "LICENSES/github.com%2Fowner%2Fexample.txt",
+                "NOTICE.md"
+              ],
+              "package": "example/tools",
+              "path": "packages/example/tools/skill/beta",
+              "portability": [],
+              "related": [],
+              "requires": [],
+              "resources": [],
+              "role": "skill",
+              "sourceTreeDigest": "sha256:9f9e24baa63db57bec28059545f26350f9d4df8ecab97a56c936e1cdc4b7cfda",
+              "treeDigest": "sha256:9f9e24baa63db57bec28059545f26350f9d4df8ecab97a56c936e1cdc4b7cfda"
+            }
+          ],
+          "id": "example/tools",
+          "resources": [],
+          "treeDigest": "sha256:792a87353c65b8c1317986456b2678c2182e21442568431b42aae0c79868ed9a",
+          "version": "0123456"
+        }
+      ],
+      "rootPackage": null
+    },
+    "legal": {
+      "LICENSES/github.com%2Ffixture%2Fconsumer.txt": "sha256:b8d74559ccf436ff247699fbb89c19a8e9f6ac7ef16f07048eefdb35b9b62835",
+      "LICENSES/github.com%2Fowner%2Fexample.txt": "sha256:cd39c6d30a20f5a46778b3a0eb0e01a3899fb20d53af0f8009b605c089cd29b2",
+      "NOTICE.md": "sha256:5bda786e4e2470b785eff015a9895cd1343af5799aaa7d64742491ada351bf9b"
+    }
+  },
+  "drift": [],
+  "migrations": {},
+  "moves": [],
+  "pin": {
+    "display_ref": "latest",
+    "id": "example",
+    "new_sha": "89abcdef0123456789abcdef0123456789abcdef",
+    "old_sha": "0123456789abcdef0123456789abcdef01234567",
+    "publisher": "example",
+    "repo": "owner/example"
+  },
+  "selectors": [
+    {
+      "detail": "",
+      "location": "mapping.packages[tools].skills",
+      "matches": 2,
+      "selector": "*",
+      "status": "ok"
+    },
+    {
+      "detail": "",
+      "location": "mapping.packages[tools].skillsRoot",
+      "matches": 1,
+      "selector": "skills",
+      "status": "ok"
+    },
+    {
+      "detail": "",
+      "location": "mapping.skillRoots",
+      "matches": 2,
+      "selector": "skills",
+      "status": "ok"
+    }
+  ],
+  "skillDirs": [
+    [
+      "skills/alpha",
+      "skills/beta"
+    ],
+    [
+      "skills/alpha",
+      "skills/beta"
+    ]
+  ],
+  "upstreamMoves": false
+}

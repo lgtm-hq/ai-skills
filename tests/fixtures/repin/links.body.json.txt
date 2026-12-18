@@ -1,0 +1,109 @@
+{
+  "actionRequired": [],
+  "capabilities": [
+    {
+      "detail": "skill: sourceTreeDigest, treeDigest",
+      "kind": "changed",
+      "subject": "example/tools:skill/beta"
+    }
+  ],
+  "collisions": [],
+  "coverage": [
+    {
+      "detail": "2 -> 2",
+      "kind": "count",
+      "subject": "capabilities"
+    }
+  ],
+  "deadUpstreamLinks": [
+    {
+      "capability": "example/tools:skill/beta",
+      "file": "SKILL.md",
+      "original": "../../docs/gone.md",
+      "reason": "missing",
+      "target": "docs/gone.md"
+    }
+  ],
+  "digests": [
+    {
+      "detail": "sha256:5248e812caff9a35da1c462f81efdaa8405b11e99e7d8f9b01b9de8dff7c44f9 -> sha256:a297091ca123618d1dbe7bb24ac20c3da4607ec5c892301a2818aee937608ec4",
+      "kind": "artifactDigest",
+      "subject": "example/tools"
+    },
+    {
+      "detail": "sha256:792a87353c65b8c1317986456b2678c2182e21442568431b42aae0c79868ed9a -> sha256:4e84b19b495866e62511554e2f5cbbd5d39a37dad5449c3cd5d0ad3ecf5a4d2b",
+      "kind": "treeDigest",
+      "subject": "example/tools"
+    }
+  ],
+  "drift": [],
+  "files": [
+    {
+      "detail": "SKILL.md",
+      "kind": "~",
+      "subject": "example/tools:skill/beta"
+    }
+  ],
+  "filesOmitted": 0,
+  "legal": [],
+  "lineage": [],
+  "marker": "<!-- ai-skills-repin vendor=example revision=89abcdef0123456789abcdef0123456789abcdef -->",
+  "pin": {
+    "compare": "https://github.com/owner/example/compare/0123456789abcdef0123456789abcdef01234567...89abcdef0123456789abcdef0123456789abcdef",
+    "displayRef": "latest",
+    "new": "89abcdef0123456789abcdef0123456789abcdef",
+    "old": "0123456789abcdef0123456789abcdef01234567"
+  },
+  "repo": "owner/example",
+  "resources": [],
+  "rewrittenLinks": [
+    {
+      "capability": "example/tools:skill/alpha",
+      "file": "SKILL.md",
+      "kind": "raw",
+      "original": "../../assets/logo.png",
+      "result": "https://raw.githubusercontent.com/owner/example/89abcdef0123456789abcdef0123456789abcdef/assets/logo.png",
+      "target": "assets/logo.png"
+    },
+    {
+      "capability": "example/tools:skill/alpha",
+      "file": "SKILL.md",
+      "kind": "blob",
+      "original": "../../docs/guide.md#use",
+      "result": "https://github.com/owner/example/blob/89abcdef0123456789abcdef0123456789abcdef/docs/guide.md#use",
+      "target": "docs/guide.md"
+    }
+  ],
+  "selectors": [
+    {
+      "detail": "",
+      "location": "mapping.packages[tools].skills",
+      "matches": 2,
+      "selector": "*",
+      "status": "ok"
+    },
+    {
+      "detail": "",
+      "location": "mapping.packages[tools].skillsRoot",
+      "matches": 1,
+      "selector": "skills",
+      "status": "ok"
+    },
+    {
+      "detail": "",
+      "location": "mapping.skillRoots",
+      "matches": 2,
+      "selector": "skills",
+      "status": "ok"
+    }
+  ],
+  "semver": {
+    "level": "patch",
+    "reasons": [
+      "Content or metadata changed: example/tools:skill/beta"
+    ]
+  },
+  "status": "updated",
+  "unappliedMoves": [],
+  "vendor": "example"
+}

@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 
+from ai_skills_engine.artifacts.upstream_links import link_records
 from ai_skills_engine.provenance.context import origin_locator
 from ai_skills_engine.repin import index_diff
 from ai_skills_engine.repin.catalog_side import CatalogSide
@@ -166,4 +167,5 @@ def compare(
             before_artifacts=before.artifact_digests,
             after_artifacts=after.artifact_digests,
         ),
+        links=link_records(new),
     )
