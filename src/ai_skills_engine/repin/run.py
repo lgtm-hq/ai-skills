@@ -407,12 +407,16 @@ def _declared_roots(entry: Mapping[str, Any]) -> tuple[str, ...]:
         ``skillRoots`` and every package ``skillsRoot``; empty for a vendor
         with its own manifest.
     """
-    mapping = entry.get("mapping", {})
+    mapping = entry.get("mapping") or {}
     return tuple(
         dict.fromkeys(
             (
-                *mapping.get("skillRoots", ()),
-                *(item["skillsRoot"] for item in mapping.get("packages", ())),
+                *(mapping.get("skillRoots") or ()),
+                *(
+                    item["skillsRoot"]
+                    for item in mapping.get("packages") or ()
+                    if isinstance(item.get("skillsRoot"), str)
+                ),
             )
         )
     )

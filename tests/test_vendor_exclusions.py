@@ -286,6 +286,23 @@ def test_unmatched_exclusion_names_vendor_and_path() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    "pattern", ["**/typo", "skills/**/typo.md"], ids=["leading", "middle"]
+)
+def test_unmatched_recursive_glob_is_not_inside_an_item(pattern: str) -> None:
+    """A ``**`` glob that matches nothing is not blamed on an arbitrary item."""
+    with pytest.raises(ValueError) as error:
+        require_matched(
+            vendor="v",
+            exclusions=(PathExclusion(path=pattern, reason="Typo."),),
+            items=(("skills/keep", "SKILL.md"), ("agents/a.md", None)),
+        )
+    assert_that(str(error.value)).is_equal_to(
+        f"vendor v: exclusion {pattern!r} matches nothing; it must name a whole "
+        "skill, file or directory that the vendor slice would otherwise deliver"
+    )
+
+
 def test_explicit_files_are_not_matched_as_skills() -> None:
     """A ``SKILL.md`` path never claims an explicitly listed plain file."""
     exclusions = (PathExclusion(path="skills/keep/SKILL.md", reason="Stub."),)
@@ -375,6 +392,10 @@ def test_registry_parse_requires_path_and_reason_once() -> None:
             {"path": "skills/x", "reason": "One.\u2028Two."},
             "reason must be one line without control characters",
         ),
+        (
+            {"path": "skills/x", "reason": "Block scalar.\n"},
+            "reason must be one line without control characters",
+        ),
         ({"path": "/skills/x", "reason": "Absolute."}, "relative, canonical path"),
         ({"path": "skills/\u0001x", "reason": "Control."}, "relative, canonical"),
         (
@@ -390,6 +411,7 @@ def test_registry_parse_requires_path_and_reason_once() -> None:
         "long",
         "newline",
         "line-separator",
+        "trailing-newline",
         "absolute",
         "control",
         "extra",
@@ -988,8 +1010,9 @@ def test_repin_coverage_reports_undeclared_skills_below_roots() -> None:
 def test_matching_5000_items_against_51_exclusions_is_fast() -> None:
     """Precompiled patterns keep a large vendor well under a second.
 
-    The previous per-call ``full_match`` took about 5 seconds here; the bound
-    leaves several times the measured headroom for slow CI runners.
+    The previous per-call ``full_match`` took about 5 seconds of CPU here; the
+    bound leaves several times the measured headroom. CPU time, not wall time,
+    so a busy machine running other processes does not fail the test.
     """
     package = Package(
         id="skills",
@@ -1013,11 +1036,11 @@ def test_matching_5000_items_against_51_exclusions_is_fast() -> None:
             PathExclusion(path="group-0/skills/skill-0/SKILL.md", reason="Stub."),
         ),
     )
-    start = time.perf_counter()
+    start = time.process_time()
     kept, excluded = apply_exclusions(
         vendor=vendor, declarations=((package, {}),), imported=True
     )
-    elapsed = time.perf_counter() - start
+    elapsed = time.process_time() - start
     assert_that(excluded).is_length(51)
     assert_that(kept[0][0].capabilities).is_length(4949)
     assert_that(elapsed).is_less_than(1.5)

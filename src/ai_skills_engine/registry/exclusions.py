@@ -209,11 +209,17 @@ def _container(*, pattern: str, items: Iterable[Item]) -> Item | None:
 
     Returns:
         The first item, by path, matching a proper prefix of the pattern.
+        Only prefixes before any ``**`` segment count: ``**`` can stand for
+        any item, so ``**/typo`` is reported as matching nothing, not as
+        being inside whichever item sorts first.
     """
     parts = pattern.split("/")
+    fixed = parts[: parts.index("**")] if "**" in parts else parts
     matchers: tuple[Callable[[str], object], ...] = tuple(
         _regex(prefix).match if is_glob(prefix) else prefix.__eq__
-        for prefix in ("/".join(parts[:end]) for end in range(1, len(parts)))
+        for prefix in (
+            "/".join(parts[:end]) for end in range(1, min(len(fixed) + 1, len(parts)))
+        )
     )
     return next(
         (

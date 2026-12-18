@@ -98,6 +98,9 @@ def _schema_message(error: ValidationError) -> str:
         The path exclusion's own problem, such as a missing reason, or the
         jsonschema message for every other error.
     """
+    # ``str()`` keeps the result a ``str`` where jsonschema is untyped (the
+    # quality image runs mypy without the project's stubs).
+    fallback = str(error.message)
     location = list(error.absolute_path)
     item = error.instance
     if not (
@@ -107,7 +110,7 @@ def _schema_message(error: ValidationError) -> str:
         and location[2] == "exclude"
         and isinstance(item, dict)
     ):
-        return error.message
+        return fallback
     try:
         check_exclusion(
             path=item.get("path"), reason=item.get("reason"), label="path exclusion"
@@ -119,7 +122,7 @@ def _schema_message(error: ValidationError) -> str:
         for detail in error.context or ()
         if detail.relative_schema_path and detail.relative_schema_path[0] == 1
     ]
-    return f"path exclusion: {best_match(branch).message}" if branch else error.message
+    return f"path exclusion: {best_match(branch).message}" if branch else fallback
 
 
 def schema_path() -> resources.abc.Traversable:
