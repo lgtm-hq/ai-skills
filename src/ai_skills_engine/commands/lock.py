@@ -8,11 +8,13 @@
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ai_skills_engine.artifacts.drift import report_difference
+from ai_skills_engine.artifacts.upstream_links import link_records
 from ai_skills_engine.commands.mapping_scaffold import require_accepted
 from ai_skills_engine.commands.source_mode import SourceMode
 from ai_skills_engine.commands.sources import (
@@ -196,9 +198,19 @@ def main(argv: list[str] | None = None) -> int:
                 vendors=vendors,
                 destination=scratch / "artifacts",
             )
+            records = link_records(
+                json.loads(
+                    (scratch / "artifacts/index.json").read_text(encoding="utf-8")
+                )
+            )
         written = write_lock(path=path, lock=lock)
         loads(path.read_bytes())
         print(f"lock: {'wrote' if written else 'unchanged'} {path.name}")
+        rewritten = sum(item["state"] == "rewritten" for item in records)
+        print(
+            f"lock: {rewritten} rewritten link(s), "
+            f"{len(records) - rewritten} dead upstream link(s)"
+        )
         return 0
     except FAILURES as error:
         print("lock: " + safe_diagnostic(str(error)), file=sys.stderr)

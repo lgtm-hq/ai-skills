@@ -5,6 +5,7 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import unquote
 
 import yaml
 from markdown_it.helpers import parseLinkDestination
@@ -49,11 +50,19 @@ def resource_path(raw: str) -> str | None:
     return raw or None
 
 
-def validate_artifact_references(*, root: Path) -> None:
+def validate_artifact_references(
+    *,
+    root: Path,
+    left: frozenset[tuple[str, str]] = frozenset(),
+    host_variables: bool = False,
+) -> None:
     """Validate emitted artifact links to existing files or directories.
 
     Args:
         root: Isolated capability output tree, including its resource copies.
+        left: ``(file, destination)`` pairs of vendor Markdown that ADR 0012
+            leaves as upstream wrote them (dead links).
+        host_variables: Skip vendor destinations containing ``${...}``.
 
     Raises:
         ValueError: For missing, unsafe or escaping local targets.
@@ -61,9 +70,14 @@ def validate_artifact_references(*, root: Path) -> None:
     for path in walk_files(root=root):
         if path.suffix.lower() not in {".md", ".markdown", ".mdc"}:
             continue
+        relative = path.relative_to(root).as_posix()
         for raw in iter_markdown_destinations(text=path.read_text(encoding="utf-8")):
             local = _local_markdown_path(raw_target=raw)
-            if local is None:
+            if (
+                local is None
+                or (relative, raw) in left
+                or (host_variables and "${" in unquote(raw))
+            ):
                 continue
             target = contained_path(path=path.parent / local, root=root)
             if not target.is_file() and not target.is_dir():

@@ -88,6 +88,90 @@
     }
   },
   "$defs": {
+    "fileLinks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "sourceDigest",
+        "rewritten",
+        "dead"
+      ],
+      "properties": {
+        "file": {
+          "type": "string",
+          "pattern": "^(?!/)(?![\\s\\S]*(?:^|/)\\.\\.(?:/|$))[^\\\\\\u0000]+$"
+        },
+        "sourceDigest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "rewritten": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "original",
+              "target",
+              "kind",
+              "result"
+            ],
+            "properties": {
+              "original": {
+                "type": "string",
+                "minLength": 1
+              },
+              "target": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "blob",
+                  "tree",
+                  "raw"
+                ]
+              },
+              "result": {
+                "type": "string",
+                "pattern": "^https://"
+              }
+            }
+          }
+        },
+        "dead": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "original",
+              "target",
+              "reason"
+            ],
+            "properties": {
+              "original": {
+                "type": "string",
+                "minLength": 1
+              },
+              "target": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "enum": [
+                  "missing",
+                  "outside-repository",
+                  "no-permalink"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "execSurface": {
       "type": "object",
       "additionalProperties": false,
@@ -384,6 +468,14 @@
         "identity": {
           "description": "Present only when a consumer mapping, not the upstream publisher, asserted this identity.",
           "const": "consumer-asserted"
+        },
+        "links": {
+          "description": "Vendor Markdown destinations outside the payload (ADR 0012 section 3): rewritten to pinned upstream URLs or left as upstream wrote them. Present only when non-empty.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/fileLinks"
+          }
         }
       }
     },

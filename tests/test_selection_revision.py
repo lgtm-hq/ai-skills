@@ -182,13 +182,17 @@ def test_payload_resource_grants_follow_retained_capabilities(
     capsys: pytest.CaptureFixture[str],
     control: str,
 ) -> None:
-    """Excluded bad resource links do not veto unrelated roots; kept links fail."""
+    """Excluded unsafe links do not veto unrelated roots; kept unsafe links fail.
+
+    A vendor link to a missing file is only a warning under ADR 0012, so the
+    fail-closed case uses an unsafe scheme, which every plane still rejects.
+    """
     root, vendor = inventory_repo
     document = read_document(root / "ai-skills.yaml")
     (vendor / "skills/broken").mkdir()
     (vendor / "skills/broken/SKILL.md").write_text(
         "---\nname: broken\ndescription: Broken links.\n---\n"
-        "[missing](../../absent.txt)\n"
+        "[unsafe](file:///etc/passwd)\n"
     )
     if control == "excluded":
         document["vendors"][0]["exclude"] = ["vendor/tools:skill/broken"]

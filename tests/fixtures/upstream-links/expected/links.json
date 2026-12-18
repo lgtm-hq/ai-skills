@@ -1,0 +1,62 @@
+[
+  {
+    "dead": [
+      {
+        "original": "../../../outside.md",
+        "reason": "outside-repository",
+        "target": null
+      },
+      {
+        "original": "../../docs/gone.md",
+        "reason": "missing",
+        "target": "docs/gone.md"
+      }
+    ],
+    "file": "SKILL.md",
+    "rewritten": [
+      {
+        "kind": "raw",
+        "original": "../../assets/logo.png",
+        "result": "https://raw.githubusercontent.com/owner/example/0123456789abcdef0123456789abcdef01234567/assets/logo.png",
+        "target": "assets/logo.png"
+      },
+      {
+        "kind": "tree",
+        "original": "../../docs/",
+        "result": "https://github.com/owner/example/tree/0123456789abcdef0123456789abcdef01234567/docs",
+        "target": "docs"
+      },
+      {
+        "kind": "blob",
+        "original": "../../docs/guide.md",
+        "result": "https://github.com/owner/example/blob/0123456789abcdef0123456789abcdef01234567/docs/guide.md",
+        "target": "docs/guide.md"
+      },
+      {
+        "kind": "blob",
+        "original": "../../docs/guide.md#reference",
+        "result": "https://github.com/owner/example/blob/0123456789abcdef0123456789abcdef01234567/docs/guide.md#reference",
+        "target": "docs/guide.md"
+      },
+      {
+        "kind": "blob",
+        "original": "../../docs/guide.md#usage",
+        "result": "https://github.com/owner/example/blob/0123456789abcdef0123456789abcdef01234567/docs/guide.md#usage",
+        "target": "docs/guide.md"
+      },
+      {
+        "kind": "blob",
+        "original": "../../docs/my%20file.md",
+        "result": "https://github.com/owner/example/blob/0123456789abcdef0123456789abcdef01234567/docs/my%20file.md",
+        "target": "docs/my file.md"
+      },
+      {
+        "kind": "blob",
+        "original": "/README.md",
+        "result": "https://github.com/owner/example/blob/0123456789abcdef0123456789abcdef01234567/README.md",
+        "target": "README.md"
+      }
+    ],
+    "sourceDigest": "sha256:16b9d96fb50954c6dd039fdd3650697725777b803e3ffe30409078db753b0316"
+  }
+]
