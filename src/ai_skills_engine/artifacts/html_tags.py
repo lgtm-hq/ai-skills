@@ -1,0 +1,241 @@
+"""Tokenize HTML start tags with attribute offsets, following the HTML tokenizer.
+
+Only what the link rule needs: start tags, their attributes and the exact
+spans of attribute values. Comments, declarations, processing instructions,
+end tags and raw-text elements are consumed whole, so text inside a quoted
+attribute value, a comment or a ``<script>`` is never read as a tag. A tag
+cut off by the end of the input is not a tag.
+"""
+
+from __future__ import annotations
+
+import html
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+_WHITESPACE = " \t\n\r\f"
+_RAW_TEXT = frozenset(
+    {
+        "script",
+        "style",
+        "textarea",
+        "title",
+        "xmp",
+        "iframe",
+        "noembed",
+        "noframes",
+        "noscript",
+        "plaintext",
+    }
+)
+
+
+@dataclass(frozen=True)
+class Attribute:
+    """One attribute of a start tag.
+
+    Attributes:
+        name: Lower-cased attribute name.
+        start: Offset of the value (inside any quotes), or of the name when
+            there is no value.
+        end: Offset just after the value.
+        quote: ``"`` or ``'`` for a quoted value, empty for an unquoted value,
+            None when the attribute has no value.
+    """
+
+    name: str
+    start: int
+    end: int
+    quote: str | None
+
+    def value(self, text: str) -> str:
+        """Return the entity-decoded value.
+
+        Args:
+            text: The tokenized text.
+
+        Returns:
+            Decoded value, empty when the attribute has none.
+        """
+        return "" if self.quote is None else html.unescape(text[self.start : self.end])
+
+
+@dataclass(frozen=True)
+class Tag:
+    """One start tag.
+
+    Attributes:
+        name: Lower-cased tag name.
+        start: Offset of ``<``.
+        end: Offset just after ``>``.
+        attributes: Attributes in source order.
+    """
+
+    name: str
+    start: int
+    end: int
+    attributes: tuple[Attribute, ...]
+
+    def signature(self) -> tuple[str, tuple[str, ...]]:
+        """Describe the tag without values.
+
+        Returns:
+            Tag name and attribute names in source order.
+        """
+        return self.name, tuple(item.name for item in self.attributes)
+
+
+def _skip_whitespace(text: str, index: int) -> int:
+    """Advance past HTML whitespace.
+
+    Args:
+        text: Input.
+        index: Current offset.
+
+    Returns:
+        First offset that is not whitespace.
+    """
+    while index < len(text) and text[index] in _WHITESPACE:
+        index += 1
+    return index
+
+
+def _attributes(text: str, index: int) -> tuple[list[Attribute], int] | None:
+    """Read attributes up to the end of a tag.
+
+    Args:
+        text: Input.
+        index: Offset just after the tag name.
+
+    Returns:
+        Attributes and the offset after ``>``, or None at end of input.
+    """
+    attributes: list[Attribute] = []
+    while True:
+        index = _skip_whitespace(text, index)
+        if index >= len(text):
+            return None
+        if text[index] == ">":
+            return attributes, index + 1
+        if text[index] == "/":
+            index += 1
+            continue
+        start = index
+        index += 1  # The first character, even "=", belongs to the name.
+        while index < len(text) and text[index] not in _WHITESPACE + "/>=":
+            index += 1
+        name = text[start:index].lower()
+        after = _skip_whitespace(text, index)
+        if after >= len(text):
+            return None
+        if text[after] != "=":
+            attributes.append(Attribute(name=name, start=start, end=index, quote=None))
+            continue
+        index = _skip_whitespace(text, after + 1)
+        if index >= len(text):
+            return None
+        quote = text[index]
+        if quote in "\"'":
+            close = text.find(quote, index + 1)
+            if close < 0:
+                return None
+            attributes.append(
+                Attribute(name=name, start=index + 1, end=close, quote=quote)
+            )
+            index = close + 1
+        elif quote == ">":
+            attributes.append(Attribute(name=name, start=index, end=index, quote=""))
+        else:
+            start = index
+            while index < len(text) and text[index] not in _WHITESPACE + ">":
+                index += 1
+            attributes.append(Attribute(name=name, start=start, end=index, quote=""))
+
+
+def tags(text: str) -> Iterator[Tag]:
+    """Yield the start tags an HTML tokenizer would produce for ``text``.
+
+    Args:
+        text: HTML (or Markdown containing HTML).
+
+    Yields:
+        Start tags in document order.
+    """
+    index = 0
+    while (index := text.find("<", index)) >= 0:
+        if text.startswith("<!--", index):
+            close = text.find("-->", index + 4)
+            index = len(text) if close < 0 else close + 3
+            continue
+        following = text[index + 1 : index + 2]
+        if following in {"!", "?"}:
+            close = text.find(">", index)
+            index = len(text) if close < 0 else close + 1
+            continue
+        closing = following == "/"
+        name_start = index + (2 if closing else 1)
+        if (
+            name_start >= len(text)
+            or not text[name_start].isascii()
+            or not (text[name_start].isalpha())
+        ):
+            index += 1
+            continue
+        name_end = name_start
+        while name_end < len(text) and text[name_end] not in _WHITESPACE + "/>":
+            name_end += 1
+        parsed = _attributes(text, name_end)
+        if parsed is None:
+            return
+        attributes, end = parsed
+        name = text[name_start:name_end].lower()
+        if not closing:
+            yield Tag(name=name, start=index, end=end, attributes=tuple(attributes))
+        index = end
+        if not closing and name in _RAW_TEXT:
+            close = text.lower().find("</" + name, index)
+            index = len(text) if close < 0 else close
+
+
+def srcset_urls(value: str) -> Iterator[tuple[int, int]]:
+    """Split a ``srcset`` value into URL spans as the HTML standard does.
+
+    A URL is a run of non-whitespace characters, so commas inside it are
+    kept; trailing commas are stripped. Descriptors run to the next comma
+    outside parentheses.
+
+    Args:
+        value: Raw attribute value.
+
+    Yields:
+        ``(start, end)`` offsets of each URL in ``value``.
+    """
+    index = 0
+    while True:
+        while index < len(value) and (
+            value[index] in _WHITESPACE or value[index] == ","
+        ):
+            index += 1
+        if index >= len(value):
+            return
+        start = index
+        while index < len(value) and value[index] not in _WHITESPACE:
+            index += 1
+        end = index
+        if value[end - 1] == ",":
+            while end > start and value[end - 1] == ",":
+                end -= 1
+            if end > start:
+                yield start, end
+            continue
+        yield start, end
+        depth = 0
+        while index < len(value):
+            character = value[index]
+            index += 1
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                depth = max(depth - 1, 0)
+            elif character == "," and depth == 0:
+                break

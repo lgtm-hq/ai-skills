@@ -1024,7 +1024,9 @@ def test_bake_accepts_unprovable_rewrite_as_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A rewrite the parser cannot prove is reported and never fails the bake."""
-    monkeypatch.setattr(upstream_links, "apply_edits", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        upstream_links, "apply_edits", lambda **_kwargs: (None, frozenset())
+    )
     body = "See [guide](../../docs/guide.md).\n"
     baked, coverage = _bake_alpha(tmp_path, body)
     assert_that(baked).ends_with(body)
@@ -1038,6 +1040,25 @@ def test_bake_keeps_fenced_html_after_a_label(tmp_path: Path) -> None:
     baked, _coverage = _bake_alpha(tmp_path, fence + "[g](../../docs/guide.md)\n")
     url = f"https://github.com/owner/example/blob/{_SHA}/docs/guide.md"
     assert_that(baked).ends_with(fence + f"[g](<{url}>)\n")
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_bake_survives_comma_and_colon_in_srcset_url(tmp_path: Path) -> None:
+    """A remote srcset URL with ``,`` and ``:`` no longer fails the bake."""
+    body = '<img srcset="https://x.example/a,b:c/d.png 1x">\n'
+    baked, _coverage = _bake_alpha(tmp_path, body)
+    assert_that(baked).ends_with(body)
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_bake_never_edits_tag_text_inside_an_attribute(tmp_path: Path) -> None:
+    """The attribute-breakout example is delivered byte for byte."""
+    body = (
+        '<div title="<a href=../../docs/guide.md?a&#32;onmouseover&equals;'
+        'alert(1)//>">t</div>\n'
+    )
+    baked, _coverage = _bake_alpha(tmp_path, body)
+    assert_that(baked).ends_with(body)
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
 
 

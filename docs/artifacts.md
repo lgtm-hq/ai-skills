@@ -77,9 +77,9 @@ assessment, never a claim of host parity. It cannot prove arbitrary script
 behavior. Portable capability roots pass the ADR 0006 link checker in isolation.
 
 Vendor Markdown follows one more rule (ADR 0012 section 3). A relative link or
-image in a vendor capability's own files, including an HTML `<a href>` or
-`<img src>`, whose target is outside its payload and not a declared resource, is
-rewritten to the upstream URL at the pinned commit:
+image in a vendor capability's own files, including an HTML `<a href>`,
+`<img src>` or `<img srcset>` URL, whose target is outside its payload and not
+a declared resource, is rewritten to the upstream URL at the pinned commit:
 `https://github.com/<owner>/<repo>/blob/<sha>/<path>` for a file, `tree/` for a
 folder and `https://raw.githubusercontent.com/<owner>/<repo>/<sha>/<path>` for an
 image. A leading `/` resolves from the repository root, fragments and queries are

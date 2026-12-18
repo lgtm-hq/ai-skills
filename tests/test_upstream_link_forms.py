@@ -94,7 +94,9 @@ def test_unproven_rewrite_is_reported_not_dropped(
     tree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """When the reparse disagrees, nothing changes and every rewrite is reported."""
-    monkeypatch.setattr(upstream_links, "apply_edits", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        upstream_links, "apply_edits", lambda **_kwargs: (None, frozenset())
+    )
     text = "See [guide](../docs/guide.md).\n"
     output, outcomes = _rewrite(tree, text)
     assert_that(output).is_equal_to(text)
@@ -261,8 +263,18 @@ def test_html_edit_outside_html_is_refused() -> None:
     """HTML edits are verified against the edited body's HTML tokens."""
     body = '```html\n<a href="x.md">\n```\n'
     start = body.index("x.md")
-    fake = Destination(start=start, end=start + 4, value="x.md", html=True, image=False)
-    assert_that(apply_edits(body=body, edits=[(fake, "https://h/x.md")])).is_none()
+    fake = Destination(
+        start=start,
+        end=start + 4,
+        value="x.md",
+        html=True,
+        image=False,
+        tag_start=body.index("<a"),
+        tag_end=body.index(">") + 1,
+    )
+    edited, refused = apply_edits(body=body, edits=[(fake, "https://h/x.md")])
+    assert_that(edited).is_equal_to(body)
+    assert_that(refused).is_equal_to(frozenset({fake}))
 
 
 @pytest.mark.parametrize(
@@ -305,7 +317,7 @@ def test_unreadable_html_attribute_is_reported(
     tree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An attribute the tag scanner cannot read is reported, never skipped."""
-    monkeypatch.setattr(references, "_html_candidates", lambda _text: iter(()))
+    monkeypatch.setattr(references, "_candidates", lambda _body, _known: [])
     text = '<a href="../docs/guide.md">g</a>\n'
     output, outcomes = _rewrite(tree, text)
     assert_that(output).is_equal_to(text)
@@ -328,3 +340,114 @@ def test_report_result_is_inert() -> None:
         "- `plugin` `a.md`: `../a.md#x` → "
         "`https://github.com/o/r/blob/s/a.md#@octocat <https://evil>`"
     )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            '<div title="<a href=../docs/guide.md?a&#32;onmouseover&equals;'
+            'alert(1)//>">t</div>\n',
+            id="div-title-breakout",
+        ),
+        pytest.param(
+            '<span title="<a href=../docs/guide.md?a&#32;onmouseover&equals;'
+            'alert(1)//>">t</span>\n',
+            id="span-title-breakout",
+        ),
+        pytest.param(
+            '<span data-tip="<img src=../assets/logo.png?raw&equals;1>">t</span>\n',
+            id="data-tip-image",
+        ),
+    ],
+)
+def test_tag_text_inside_an_attribute_is_never_edited(tree: Path, text: str) -> None:
+    """``<a``/``<img`` inside another tag's attribute value is text, not a tag."""
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(text)
+    assert_that(outcomes).is_empty()
+
+
+def test_edit_that_changes_a_tag_is_refused_and_reported(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If an edit would change a tag's attributes, it is refused and reported."""
+    monkeypatch.setattr(
+        references, "_html_value", lambda _destination, new: new + '" onmouseover="x'
+    )
+    text = '<a href="../docs/guide.md">g</a> [m](../docs/guide.md)\n'
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(
+        f'<a href="../docs/guide.md">g</a> [m](<{BLOB}/docs/guide.md>)\n'
+    )
+    assert_that({str(item.reason) for item in outcomes}).is_equal_to(
+        {"unrewritable", "None"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("srcset", "expected"),
+    [
+        pytest.param(
+            "https://res.cloudinary.com/x/image/upload/w_100,c_fill/a.png 1x, "
+            "../assets/w_100,c_fill/logo.png 2x",
+            "https://res.cloudinary.com/x/image/upload/w_100,c_fill/a.png 1x, "
+            f"{RAW}/assets/w_100%2Cc_fill/logo.png 2x",
+            id="cloudinary-commas",
+        ),
+        pytest.param(
+            "data:image/png;base64,AAAA,BBBB 1x, ../assets/logo.png 2x",
+            f"data:image/png;base64,AAAA,BBBB 1x, {RAW}/assets/logo.png 2x",
+            id="data-uri",
+        ),
+        pytest.param(
+            "https://x.example/a,b:c/d.png 1x",
+            "https://x.example/a,b:c/d.png 1x",
+            id="comma-and-colon-in-remote-url",
+        ),
+        pytest.param(
+            "../assets/logo.png,, ../assets/logo.png 2x",
+            f"{RAW}/assets/logo.png,, {RAW}/assets/logo.png 2x",
+            id="trailing-commas-stripped",
+        ),
+    ],
+)
+def test_srcset_urls_follow_the_html_standard(
+    tree: Path, srcset: str, expected: str
+) -> None:
+    """A srcset URL is a run of non-whitespace; commas inside it are kept."""
+    (tree / "assets/w_100,c_fill").mkdir()
+    (tree / "assets/w_100,c_fill/logo.png").write_text("png\n", encoding="utf-8")
+    output, outcomes = _rewrite(tree, f'<img srcset="{srcset}">\n')
+    assert_that(output).is_equal_to(f'<img srcset="{expected}">\n')
+    assert_that([item.reason for item in outcomes]).does_not_contain(
+        DeadReason.UNREWRITABLE
+    )
+
+
+def test_srcset_comma_prefix_is_one_url(tree: Path) -> None:
+    """``w_100,../assets/logo.png`` is one (missing) URL, not ``../assets/...``."""
+    text = '<img srcset="w_100,../assets/logo.png 1x">\n'
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(text)
+    assert_that([(item.original, str(item.reason)) for item in outcomes]).is_equal_to(
+        [("w_100,../assets/logo.png", "missing")]
+    )
+
+
+FALSE_TWIN = "Options [default]:\n# Heading\n\n[top](#)\n\n"
+
+
+def test_false_candidate_equal_to_a_real_destination_vendor(tree: Path) -> None:
+    """A false candidate with a real destination's value does not block the file."""
+    output, outcomes = _rewrite(tree, FALSE_TWIN + "[g](../docs/guide.md)\n")
+    assert_that(output).is_equal_to(FALSE_TWIN + f"[g](<{BLOB}/docs/guide.md>)\n")
+    assert_that([item.reason for item in outcomes]).is_equal_to([None])
+
+
+def test_false_candidate_equal_to_a_real_destination_first_party() -> None:
+    """First-party relocation still happens next to such a false candidate."""
+    output = rewrite_markdown(
+        text=FALSE_TWIN + "[a](x)\n", replace=lambda raw: "y" if raw == "x" else None
+    )
+    assert_that(output).is_equal_to(FALSE_TWIN + "[a](<y>)\n")

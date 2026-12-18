@@ -13,6 +13,8 @@ from markdown_it.helpers import parseLinkDestination
 from markdown_it.token import Token
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
+from ai_skills_engine.artifacts import html_tags
+from ai_skills_engine.artifacts.html_tags import Attribute, Tag
 from ai_skills_engine.registry.safe_tree import (
     _COMMONMARK,
     _local_markdown_path,
@@ -25,20 +27,8 @@ _CANDIDATES = re.compile(r"\]\(|\]:")
 # Line prefixes a destination may continue after: indentation and blockquote
 # markers, including blockquotes nested in list items.
 _CONTAINER = re.compile(r"[ \t]*(?:>[ \t]?)*[ \t]*")
-_HTML_TAG = re.compile(r"<(?P<tag>[A-Za-z][A-Za-z0-9-]*)(?=[\s/>])")
-_HTML_ATTRIBUTE = re.compile(
-    r"""\s*(?P<name>[^\s"'>/=]+)"""
-    r"""(?:\s*=\s*(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)'|(?P<uq>[^\s"'=<>`]+)))?"""
-)
 # Link and image attributes of ADR 0012 section 3, by tag.
 _HTML_LINKS = {"a": frozenset({"href"}), "img": frozenset({"src", "srcset"})}
-# Any href/src/srcset at all, to report what the tag scanner cannot read.
-_HTML_LENIENT = re.compile(
-    r"""(?<![\w-])(?P<name>href|src|srcset)\s*=\s*"""
-    r"""(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)'|(?P<uq>[^\s>]+))""",
-    flags=re.IGNORECASE,
-)
-_SRCSET_URL = re.compile(r"(?:^|,)\s*(?P<url>[^\s,]+)")
 _UNQUOTED_UNSAFE = re.compile(r"""[\s"'=<>`]""")
 _HTML_TOKENS = frozenset({"html_inline", "html_block"})
 _CODE_TOKENS = frozenset({"fence", "code_block", "code_inline"})
@@ -127,6 +117,8 @@ class Destination:
         uses: How often the parser reports it (a reference definition counts
             once per use); zero for HTML.
         quoted: Whether an HTML value sits inside quotes.
+        tag_start: Offset of the HTML tag containing the value.
+        tag_end: Offset just after that tag.
     """
 
     start: int
@@ -136,6 +128,8 @@ class Destination:
     image: bool
     uses: int = 0
     quoted: bool = True
+    tag_start: int = 0
+    tag_end: int = 0
 
 
 @dataclass(frozen=True)
@@ -149,6 +143,8 @@ class _Candidate:
         html: Whether the span is an HTML attribute value.
         image: Whether an HTML candidate is an image source.
         quoted: Whether an HTML value sits inside quotes.
+        tag_start: Offset of the containing HTML tag.
+        tag_end: Offset just after that tag.
     """
 
     start: int
@@ -157,6 +153,8 @@ class _Candidate:
     html: bool
     image: bool = False
     quoted: bool = True
+    tag_start: int = 0
+    tag_end: int = 0
 
 
 def _destination_start(body: str, start: int) -> int:
@@ -188,55 +186,32 @@ def _destination_start(body: str, start: int) -> int:
     return start
 
 
-def _html_candidates(text: str) -> Iterator[_Candidate]:
-    """Read link and image attributes of ``<a>`` and ``<img>`` tags.
+def _link_attributes(text: str) -> Iterator[tuple[Tag, Attribute, int, int]]:
+    """Yield link and image attribute values of real ``<a>``/``<img>`` tags.
 
-    Attributes are tokenized one by one, so quoted values may contain ``>``,
-    unquoted values are read, entities are decoded and every ``srcset`` URL
-    is its own candidate.
+    Tags come from an HTML tokenizer, so text inside another tag's quoted
+    attribute value, a comment or a raw-text element is never read.
 
     Args:
-        text: Markdown body.
+        text: Text to tokenize.
 
     Yields:
-        HTML candidates in document order.
+        Tag, attribute and the ``(start, end)`` span of one URL (each
+        ``srcset`` URL separately).
     """
-    for tag in _HTML_TAG.finditer(text):
-        wanted = _HTML_LINKS.get(tag["tag"].lower())
+    for tag in html_tags.tags(text):
+        wanted = _HTML_LINKS.get(tag.name)
         if wanted is None:
             continue
-        position = tag.end()
-        while (
-            match := _HTML_ATTRIBUTE.match(text, position)
-        ) and match.end() > position:
-            position = match.end()
-            group = next(
-                (name for name in ("dq", "sq", "uq") if match[name] is not None), None
-            )
-            name = match["name"].lower()
-            if group is None or name not in wanted:
+        for attribute in tag.attributes:
+            if attribute.quote is None or attribute.name not in wanted:
                 continue
-            start, end = match.start(group), match.end(group)
-            image = tag["tag"].lower() == "img"
-            if name == "srcset":
-                for url in _SRCSET_URL.finditer(text[start:end]):
-                    yield _Candidate(
-                        start=start + url.start("url"),
-                        end=start + url.end("url"),
-                        value=html_text.unescape(url["url"]),
-                        html=True,
-                        image=True,
-                        quoted=group != "uq",
-                    )
-            elif end > start:
-                yield _Candidate(
-                    start=start,
-                    end=end,
-                    value=html_text.unescape(text[start:end]),
-                    html=True,
-                    image=image,
-                    quoted=group != "uq",
-                )
+            if attribute.name == "srcset":
+                raw = text[attribute.start : attribute.end]
+                for start, end in html_tags.srcset_urls(raw):
+                    yield tag, attribute, attribute.start + start, attribute.start + end
+            elif attribute.end > attribute.start:
+                yield tag, attribute, attribute.start, attribute.end
 
 
 def _candidates(body: str, known: frozenset[str]) -> list[_Candidate]:
@@ -264,7 +239,19 @@ def _candidates(body: str, known: frozenset[str]) -> list[_Candidate]:
             found.append(
                 _Candidate(start=start, end=parsed.pos, value=value, html=False)
             )
-    found.extend(_html_candidates(body))
+    for tag, attribute, start, end in _link_attributes(body):
+        found.append(
+            _Candidate(
+                start=start,
+                end=end,
+                value=html_text.unescape(body[start:end]),
+                html=True,
+                image=tag.name == "img",
+                quoted=attribute.quote != "",
+                tag_start=tag.start,
+                tag_end=tag.end,
+            )
+        )
     kept: list[_Candidate] = []
     for item in sorted(found, key=lambda item: (item.start, item.end)):
         if not kept or item.start >= kept[-1].end:
@@ -301,6 +288,24 @@ class _Parsed:
     html: tuple[str, ...]
     structure: tuple[tuple[str, str], ...]
 
+    def kinds(self) -> list[str]:
+        """List token types only.
+
+        Returns:
+            Token types in document order.
+        """
+        return [kind for kind, _content in self.structure]
+
+    def tags(self) -> list[tuple[str, tuple[str, ...]]]:
+        """Describe every HTML start tag by name and attribute names.
+
+        Returns:
+            Tag signatures in document order.
+        """
+        return [
+            tag.signature() for content in self.html for tag in html_tags.tags(content)
+        ]
+
 
 def _parse(text: str) -> _Parsed:
     """Parse once and keep destinations, HTML and structure.
@@ -336,39 +341,33 @@ def _parse(text: str) -> _Parsed:
     )
 
 
-def _lenient_html(contents: Iterable[str]) -> Counter[str]:
-    """Collect every href, src and srcset URL in HTML, however written.
+def _html_values(contents: Iterable[str]) -> Counter[str]:
+    """Collect every link and image URL of real tags in HTML tokens.
 
     Args:
         contents: HTML token contents.
 
     Returns:
-        Decoded values, to report any the tag scanner could not prove.
+        Decoded values, to report any the proof could not locate.
     """
-    values: Counter[str] = Counter()
-    for content in contents:
-        for match in _HTML_LENIENT.finditer(content):
-            value = next(
-                match[name] for name in ("dq", "sq", "uq") if match[name] is not None
-            )
-            if match["name"].lower() == "srcset":
-                values.update(
-                    html_text.unescape(url["url"])
-                    for url in _SRCSET_URL.finditer(value)
-                )
-            elif value:
-                values[html_text.unescape(value)] += 1
-    return values
+    return Counter(
+        html_text.unescape(content[start:end])
+        for content in contents
+        for _tag, _attribute, start, end in _link_attributes(content)
+    )
 
 
 def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
-    """Prove every link, image and HTML destination of a body in one parse.
+    """Prove every link, image and HTML destination of a body.
 
-    Each candidate span is replaced by a unique placeholder and the body is
-    parsed once. A placeholder that comes back as a link, image or reference
-    destination, or inside an HTML token, is a real destination; one inside
-    code or prose is not. The placeholder parse must have the same token
-    structure as the original and account for its destinations exactly.
+    Candidate spans are replaced by unique placeholders and the body is
+    parsed. A placeholder that comes back as a link, image or reference
+    destination, or as a link attribute of a real HTML tag, is a real
+    destination; one inside code or prose is not. A substitution must keep
+    the token structure and the original destinations exactly. When it does
+    not, the candidates are split and proven in halves, so a false candidate
+    is tied to its position and excluded on its own (one parse when nothing
+    is wrong; a few more per false candidate).
 
     Args:
         body: Markdown body without frontmatter.
@@ -379,34 +378,57 @@ def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
     """
     original = _parse(body)
     expected = Counter(href for href, _image in original.hrefs if href)
-    lenient = _lenient_html(original.html)
+    in_html = _html_values(original.html)
     candidates = _candidates(body, frozenset(expected))
     marker = "aisdest"
     while marker in body:
         marker += "x"
-    pieces, position = [], 0
-    for index, candidate in enumerate(candidates):
-        pieces.extend([body[position : candidate.start], f"{marker}{index:07d}"])
-        position = candidate.end
-    pieces.append(body[position:])
-    proof = _parse("".join(pieces))
     pattern = re.compile(re.escape(marker) + r"(\d{7})")
+
+    def substitute(indices: Sequence[int]) -> _Parsed | None:
+        pieces, position = [], 0
+        for index in indices:
+            candidate = candidates[index]
+            pieces.extend([body[position : candidate.start], f"{marker}{index:07d}"])
+            position = candidate.end
+        pieces.append(body[position:])
+        proof = _parse("".join(pieces))
+        mapped: Counter[str] = Counter()
+        for href, _image in proof.hrefs:
+            match = pattern.fullmatch(href)
+            if match and not candidates[int(match[1])].html:
+                mapped[candidates[int(match[1])].value] += 1
+            elif href:
+                mapped[href] += 1
+        if mapped != expected or proof.kinds() != original.kinds():
+            return None
+        return proof
+
+    def prove(indices: Sequence[int]) -> list[int]:
+        if not indices or substitute(indices) is not None:
+            return list(indices)
+        if len(indices) == 1:
+            return []
+        middle = len(indices) // 2
+        return prove(indices[:middle]) + prove(indices[middle:])
+
+    safe = prove(range(len(candidates)))
+    proof = substitute(safe)
+    if proof is None:
+        return (), expected + in_html
     markdown: dict[int, tuple[bool, int]] = {}
-    mapped: Counter[str] = Counter()
     for href, image in proof.hrefs:
         match = pattern.fullmatch(href)
         if match and not candidates[int(match[1])].html:
             index = int(match[1])
             seen, uses = markdown.get(index, (False, 0))
             markdown[index] = (seen or image, uses + 1)
-            mapped[candidates[index].value] += 1
-        elif href:
-            mapped[href] += 1
-    if mapped != expected or [kind for kind, _ in proof.structure] != [
-        kind for kind, _ in original.structure
-    ]:
-        return (), expected + lenient
-    in_html = {int(item) for content in proof.html for item in pattern.findall(content)}
+    real_html = {
+        int(found[1])
+        for content in proof.html
+        for _tag, _attribute, start, end in _link_attributes(content)
+        if (found := pattern.fullmatch(content[start:end]))
+    }
     proven = [
         Destination(
             start=candidates[index].start,
@@ -426,15 +448,17 @@ def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
             html=True,
             image=candidates[index].image,
             quoted=candidates[index].quoted,
+            tag_start=candidates[index].tag_start,
+            tag_end=candidates[index].tag_end,
         )
-        for index in in_html
+        for index in real_html
         if candidates[index].html
     )
     located = {item.value for item in proven if not item.html}
     unproven = Counter(
         {value: count for value, count in expected.items() if value not in located}
     )
-    unproven.update(lenient - Counter(item.value for item in proven if item.html))
+    unproven.update(in_html - Counter(item.value for item in proven if item.html))
     return tuple(sorted(proven, key=lambda item: item.start)), unproven
 
 
@@ -442,11 +466,12 @@ def _html_value(destination: Destination, new: str) -> str:
     """Write a replacement HTML attribute value safely.
 
     Args:
-        destination: Proven HTML destination.
+        destination: Proven HTML destination of a real attribute.
         new: Replacement URL.
 
     Returns:
-        Entity-escaped value, quoted when an unquoted value needs it.
+        Entity-escaped value, quoted only when the tokenized attribute was
+        unquoted and the new value needs quotes.
     """
     escaped = html_text.escape(new, quote=True)
     if not destination.quoted and _UNQUOTED_UNSAFE.search(escaped):
@@ -454,46 +479,113 @@ def _html_value(destination: Destination, new: str) -> str:
     return escaped
 
 
-def apply_edits(*, body: str, edits: Iterable[tuple[Destination, str]]) -> str | None:
+def _tag_keeps_shape(body: str, destination: Destination, value: str) -> bool:
+    """Check one HTML edit against its own tag before applying it.
+
+    The edited tag must tokenize to exactly one tag with the same name and
+    attribute names, and the edited attribute must decode to the new URL.
+
+    Args:
+        body: Original body.
+        destination: Proven HTML destination.
+        value: Escaped replacement text for its span.
+
+    Returns:
+        Whether the edit leaves the tag's shape intact.
+    """
+    source = body[destination.tag_start : destination.tag_end]
+    start = destination.start - destination.tag_start
+    end = destination.end - destination.tag_start
+    edited = source[:start] + value + source[end:]
+    before, after = list(html_tags.tags(source)), list(html_tags.tags(edited))
+    return (
+        len(before) == len(after) == 1
+        and before[0].signature() == after[0].signature()
+        and after[0].start == 0
+        and after[0].end == len(edited)
+    )
+
+
+def apply_edits(
+    *, body: str, edits: Iterable[tuple[Destination, str]]
+) -> tuple[str | None, frozenset[Destination]]:
     """Replace destination spans in one pass and verify the result once.
 
     Markdown destinations are written in angle brackets; HTML attribute values
-    are entity-escaped in place. The edited body is reparsed once: its token
-    structure and code must be unchanged, its Markdown destinations must be
-    exactly the expected ones, and each HTML replacement must sit in HTML.
+    are entity-escaped in place. Each HTML edit must first keep its own tag's
+    name and attribute names, or it is refused. The edited body is then
+    reparsed once: its token structure and code, its Markdown destinations
+    and every HTML tag's name and attribute names must be as expected. When
+    that fails with HTML edits, they are all refused and the Markdown edits
+    are verified alone.
 
     Args:
         body: Markdown body the destinations were proven in.
         edits: Proven destinations and their replacements.
 
     Returns:
-        The edited body, or None when the reparse disagrees.
+        The edited body (None when even the Markdown edits fail) and the
+        HTML destinations whose edits were refused.
     """
     ordered = sorted(edits, key=lambda item: item[0].start)
     if not ordered:
-        return body
+        return body, frozenset()
     original = _parse(body)
-    expected = Counter(href for href, _image in original.hrefs if href)
-    written: Counter[str] = Counter()
-    pieces, position = [], 0
+    planned: list[tuple[Destination, str]] = []
+    refused: set[Destination] = set()
     for destination, new in ordered:
         if destination.html:
             value = _html_value(destination, new)
-            written[value] += 1
+            if not _tag_keeps_shape(body, destination, value):
+                refused.add(destination)
+                continue
+            planned.append((destination, value))
         else:
-            value = "<" + new + ">"
+            planned.append((destination, "<" + new + ">"))
+    edited = _verified(body=body, original=original, planned=planned, edits=ordered)
+    if edited is None and any(item.html for item, _value in planned):
+        refused.update(item for item, _value in planned if item.html)
+        planned = [(item, value) for item, value in planned if not item.html]
+        edited = _verified(body=body, original=original, planned=planned, edits=ordered)
+    return edited, frozenset(refused)
+
+
+def _verified(
+    *,
+    body: str,
+    original: _Parsed,
+    planned: Sequence[tuple[Destination, str]],
+    edits: Sequence[tuple[Destination, str]],
+) -> str | None:
+    """Apply planned replacements and verify the edited body once.
+
+    Args:
+        body: Original body.
+        original: Its parse.
+        planned: Destinations and the exact text replacing their spans.
+        edits: Destinations and their new URLs, for the expected destinations.
+
+    Returns:
+        The edited body, or None when the reparse disagrees.
+    """
+    if not planned:
+        return body
+    urls = {destination: new for destination, new in edits}
+    expected = Counter(href for href, _image in original.hrefs if href)
+    pieces, position = [], 0
+    for destination, value in planned:
+        if not destination.html:
             expected[destination.value] -= destination.uses
-            expected[_COMMONMARK.normalizeLink(new)] += destination.uses
+            expected[_COMMONMARK.normalizeLink(urls[destination])] += destination.uses
         pieces.extend([body[position : destination.start], value])
         position = destination.end
     pieces.append(body[position:])
     edited = "".join(pieces)
     result = _parse(edited)
-    html = "".join(result.html)
     if (
         result.structure != original.structure
         or Counter(href for href, _image in result.hrefs if href) != +expected
-        or any(html.count(value) < count for value, count in written.items())
+        or result.tags() != original.tags()
     ):
         return None
     return edited
@@ -522,7 +614,7 @@ def rewrite_markdown(*, text: str, replace: Callable[[str], str | None]) -> str:
         new = replace(destination.value)
         if new is not None and new != destination.value:
             edits.append((destination, new))
-    edited = apply_edits(body=body, edits=edits)
+    edited, _refused = apply_edits(body=body, edits=edits)
     return prefix + (body if edited is None else edited)
 
 

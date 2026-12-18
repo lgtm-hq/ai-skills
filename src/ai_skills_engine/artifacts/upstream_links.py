@@ -506,7 +506,8 @@ def rewrite_upstream_links(
         return None if other_scheme(value) else inside(value)
 
     edits: list[tuple[Destination, str]] = []
-    outcomes: set[LinkOutcome] = set()
+    left: set[LinkOutcome] = set()
+    rewrites: dict[Destination, LinkOutcome] = {}
     for destination in proven:
         relocated = placed(destination.value)
         if relocated is not None:
@@ -516,21 +517,24 @@ def rewrite_upstream_links(
         outcome = decide(destination.value, image=destination.image)
         if outcome is None:
             continue
-        outcomes.add(outcome)
-        if outcome.result is not None:
+        if outcome.result is None:
+            left.add(outcome)
+        else:
+            rewrites[destination] = outcome
             edits.append((destination, outcome.result))
     for value in sorted(unlocated):
         if placed(value) is None:
             outcome = decide(value, image=False)
             if outcome is not None:
-                outcomes.add(outcome.unrewritable() if outcome.rewritten else outcome)
-    edited = apply_edits(body=body, edits=edits)
-    if edited is None:
-        edited = body
-        outcomes = {
-            item.unrewritable() if item.rewritten else item for item in outcomes
-        }
-    return prefix + edited, tuple(sorted(outcomes, key=LinkOutcome.order))
+                left.add(outcome.unrewritable() if outcome.rewritten else outcome)
+    edited, refused = apply_edits(body=body, edits=edits)
+    outcomes = left | {
+        outcome.unrewritable() if edited is None or destination in refused else outcome
+        for destination, outcome in rewrites.items()
+    }
+    return prefix + (body if edited is None else edited), tuple(
+        sorted(outcomes, key=LinkOutcome.order)
+    )
 
 
 def code(text: str) -> str:
