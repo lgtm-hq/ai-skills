@@ -89,7 +89,8 @@ declared resources.
 
 Files with rewritten links are noted as modified in the generated notice for
 their origin. The legacy plane has no generated notice yet (#744); until it has
-one, its bake coverage report lists every rewritten link.
+one, its bake coverage report lists rewritten links, capped, and `BAKE.json`
+records all of them.
 
 ### 4. Exclusions and skips
 
