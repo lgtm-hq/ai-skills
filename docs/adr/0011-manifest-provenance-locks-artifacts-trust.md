@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-11-01
+- Amended by: [ADR 0012](./0012-vendor-content-policy.md) (vendor content
+  policy, accepted 2026-12-18)
 
 ## Context
 
@@ -67,7 +69,10 @@ removed.
   ambiguous really reads differently under a YAML 1.2 parser.
 - **Review:** vendor pin updates (`custom.jsonata` on `ai-skills.yaml`) never
   automerge, because vendor skills are third-party agent instructions that need
-  human review.
+  human review. [ADR 0012](./0012-vendor-content-policy.md) section 6 supersedes
+  the human-review requirement: no person reviews each pin update, and whoever
+  operates the repository merges a green update. The `automerge: false` rule
+  for vendor pins stays.
 - **Branch:** every vendor in this catalog's own `ai-skills.yaml` must declare
   `branch`, so Renovate cannot silently skip one; the Bun test fails and names
   the vendor. The v1 schema keeps `branch` optional for consumer manifests, so
@@ -184,9 +189,14 @@ the complete transitive resource closure for that capability; the engine never
 discovers or silently adds dependencies. Directory declarations include their
 entire safe tree. Every structural local reference in each projected resource
 (CommonMark destinations and declared `x-resource-paths` scalar fields) must
-resolve to that capability or a resource in its declared closure. Missing,
-undeclared and unsafe targets fail the build, including references several hops
-away. Cycles are permitted only when their complete closure is declared.
+resolve to that capability or a resource in its declared closure.
+[ADR 0012](./0012-vendor-content-policy.md) section 3 scopes this closure rule
+to functional resources, the files a capability needs in order to work. Links
+in vendor documentation that point outside the payload are rewritten to the
+pinned upstream URL instead of being bundled. For functional resources,
+missing, undeclared and unsafe targets still fail the build, including
+references several hops away. Cycles are
+permitted only when their complete closure is declared.
 
 Projection feeds the normal inventory, selection, ingestion, lineage, deny and
 legal-notice gates, and materializes resources under `<capability>/_shared/`.

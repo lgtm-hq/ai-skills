@@ -1,7 +1,9 @@
 # ADR 0006: Vendor bake safety: no execute, path rejection, coverage reports
 
-- Status: Accepted
+- Status: Accepted (amended 2026-12-18)
 - Date: 2026-08-27
+- Amended by: [ADR 0012](./0012-vendor-content-policy.md) (vendor content
+  policy, accepted 2026-12-18)
 - Evidence: [plugin-engine-lab DECISIONS.md][lab-decisions]
   (coverage report; symlink/path-escape validation; caveman hooks)
 
@@ -23,15 +25,21 @@ vendor-shaped special case at runtime.
 
 ## Decision
 
-Bake is a **curation contract**, not a mirror. Ingest exactly what the
-vendor-plugin registry (issue #377) declares. The lab used `skillsRoot` +
-`"*"` or paths, `extraSkills`, and `agents` — that is the #377 schema,
-not today's index-only `skillRoots` list in `vendors.yaml`. No semantic
+Bake is a **curation contract**, not a mirror.
+[ADR 0012](./0012-vendor-content-policy.md) section 1 replaces this sentence:
+ai-skills distributes what a vendor publishes and does not edit it. Ingest
+exactly what the vendor-plugin registry (issue #377) declares. The lab used
+`skillsRoot` + `"*"` or paths, `extraSkills`, and `agents` — that is the #377
+schema, not today's index-only `skillRoots` list in `vendors.yaml`. No semantic
 guessing: location carries meaning.
 
 **Never execute vendor content** during bake or install. Hooks and other
 runnable vendor files are an explicit trust decision; default is omit
 (caveman baked skills-only in the lab).
+[ADR 0012](./0012-vendor-content-policy.md) section 1 replaces the omit
+default: runnable vendor files are delivered, not dropped, and stay denied by
+default until a consumer grants them under
+[ADR 0011](./0011-manifest-provenance-locks-artifacts-trust.md).
 
 **Reject** symlinks at bake time, with two documented exceptions.
 Content-free navigation aliases outside every ingested tree (declared
@@ -46,7 +54,11 @@ silently shrink what a glob matches. Second, a wildcard-selected skill
 whose `SKILL.md` frontmatter is unusable is skipped with a printed
 reason instead of failing the vendor; explicit skill lists, `extraSkills`,
 and declared renames still fail hard. Internal references must resolve
-inside the plugin. SKILL.md must be present for ingested skills.
+inside the plugin. For documentation links in vendor content,
+[ADR 0012](./0012-vendor-content-policy.md) section 3 replaces this rule: a
+target outside the payload is rewritten to the pinned upstream URL. The rule
+still applies to first-party content and to declared resources. SKILL.md must
+be present for ingested skills.
 
 **Exclusion is fine; silent exclusion is not.** Every SKILL.md in the
 vendor tree that is not ingested is listed as SKIPPED in a coverage
