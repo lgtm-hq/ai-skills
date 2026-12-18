@@ -780,10 +780,148 @@ def test_check_accepts_overlapping_renamed_slices(
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_equal_to(0)
 
 
-def test_bake_rejects_missing_internal_markdown_link(
+_SLICE = (
+    "plugins:\n"
+    "      - id: example-plugin\n"
+    "        description: Example vendor plugin.\n"
+    "        skillsRoot: skills\n"
+    '        skills: "*"\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("suffix", "original", "reason"),
+    [
+        pytest.param(
+            "See [shared](../../shared.md).\n",
+            "../../shared.md",
+            "missing",
+            id="missing",
+        ),
+        pytest.param(
+            "See [out](../../../outside.md).\n",
+            "../../../outside.md",
+            "outside-repository",
+            id="escaping",
+        ),
+        pytest.param(
+            "See [shared][doc].\n\n[doc]: ../../shared.md\n",
+            "../../shared.md",
+            "missing",
+            id="reference-style",
+        ),
+        pytest.param(
+            "See [shared][doc].\n\n[doc]:\n ../../shared.md\n",
+            "../../shared.md",
+            "missing",
+            id="multiline-reference",
+        ),
+        pytest.param(
+            "See [shared `code ] here`](../../../outside.md).\n",
+            "../../../outside.md",
+            "outside-repository",
+            id="code-span-label",
+        ),
+        pytest.param(
+            "See [shared\ndoc](../../../outside.md).\n",
+            "../../../outside.md",
+            "outside-repository",
+            id="wrapped-link-text",
+        ),
+        pytest.param(
+            "See [x](%2e%2e/%2e%2e/%2e%2e/outside.md).\n",
+            "%2e%2e/%2e%2e/%2e%2e/outside.md",
+            "outside-repository",
+            id="percent-encoded-escape",
+        ),
+        pytest.param(
+            "See [x][doc].\n\n[doc]: <safe missing.md>\n",
+            "safe%20missing.md",
+            "missing",
+            id="angle-dest-spaces",
+        ),
+        pytest.param(
+            "> [doc]: ../../shared.md\n",
+            "../../shared.md",
+            "missing",
+            id="blockquote-ref-def",
+        ),
+        pytest.param(
+            "See [shared [nested]](../../../outside.md).\n",
+            "../../../outside.md",
+            "outside-repository",
+            id="nested-brackets",
+        ),
+    ],
+)
+def test_bake_reports_dead_vendor_markdown_link_forms(
     tmp_path: Path,
+    suffix: str,
+    original: str,
+    reason: str,
 ) -> None:
-    """Relative markdown links must resolve to a file inside the plugin."""
+    """A vendor link with no target at the pin is left, reported and accepted.
+
+    ADR 0012 section 3: missing targets and targets above the repository
+    root stay as upstream wrote them. The bake records them, lists them in
+    COVERAGE.md, and ``--check`` accepts exactly those destinations.
+    """
+    vendor_root = tmp_path / "vendor-src"
+    _write_skill(directory=vendor_root / "skills" / "alpha", name="alpha")
+    skill = vendor_root / "skills" / "alpha" / "SKILL.md"
+    skill.write_text(skill.read_text(encoding="utf-8") + suffix, encoding="utf-8")
+    _write_registry(repo_root=tmp_path, plugins_yaml=_SLICE)
+
+    bake_vendor_plugins.bake(
+        repo_root=tmp_path,
+        vendor_trees={"example-vendor": vendor_root},
+    )
+
+    baked = tmp_path / "plugins-baked" / "example-plugin" / "skills" / "alpha"
+    coverage = (tmp_path / "plugins-baked" / "COVERAGE.md").read_text(encoding="utf-8")
+    assert_that((baked / "SKILL.md").read_text(encoding="utf-8")).ends_with(suffix)
+    assert_that(coverage).contains(
+        "## Dead upstream links\n\nCount: 1\n\n"
+        f"- `example-plugin` `skills/alpha/SKILL.md`: `{original}` ({reason})"
+    )
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_bake_rewrites_vendor_link_outside_the_plugin(tmp_path: Path) -> None:
+    """A link to a vendor file outside the slice becomes a pinned permalink."""
+    vendor_root = tmp_path / "vendor-src"
+    _write_skill(directory=vendor_root / "skills" / "alpha", name="alpha")
+    (vendor_root / "docs").mkdir()
+    (vendor_root / "docs" / "guide.md").write_text("# Guide\n", encoding="utf-8")
+    skill = vendor_root / "skills" / "alpha" / "SKILL.md"
+    skill.write_text(
+        skill.read_text(encoding="utf-8") + "See [guide](../../docs/guide.md#use).\n",
+        encoding="utf-8",
+    )
+    _write_registry(repo_root=tmp_path, plugins_yaml=_SLICE)
+
+    bake_vendor_plugins.bake(
+        repo_root=tmp_path,
+        vendor_trees={"example-vendor": vendor_root},
+    )
+
+    url = f"https://github.com/owner/example/blob/{_SHA}/docs/guide.md#use"
+    baked = tmp_path / "plugins-baked" / "example-plugin" / "skills" / "alpha"
+    coverage = (tmp_path / "plugins-baked" / "COVERAGE.md").read_text(encoding="utf-8")
+    assert_that((baked / "SKILL.md").read_text(encoding="utf-8")).contains(
+        f"[guide](<{url}>)"
+    )
+    assert_that(coverage).contains(
+        "## Rewritten links\n\nCount: 1\n\n"
+        f"- `example-plugin` `skills/alpha/SKILL.md`: `../../docs/guide.md#use` "
+        f"→ {url}"
+    )
+    assert_that(coverage).contains("## Dead upstream links\n\nCount: 0\n")
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_check_rejects_dead_link_missing_from_bake_lock(tmp_path: Path) -> None:
+    """``--check`` accepts only dead links the bake itself recorded."""
     vendor_root = tmp_path / "vendor-src"
     _write_skill(directory=vendor_root / "skills" / "alpha", name="alpha")
     skill = vendor_root / "skills" / "alpha" / "SKILL.md"
@@ -791,45 +929,38 @@ def test_bake_rejects_missing_internal_markdown_link(
         skill.read_text(encoding="utf-8") + "See [shared](../../shared.md).\n",
         encoding="utf-8",
     )
-    _write_registry(
+    _write_registry(repo_root=tmp_path, plugins_yaml=_SLICE)
+    bake_vendor_plugins.bake(
         repo_root=tmp_path,
-        plugins_yaml=(
-            "plugins:\n"
-            "      - id: example-plugin\n"
-            "        description: Example vendor plugin.\n"
-            "        skillsRoot: skills\n"
-            '        skills: "*"\n'
-        ),
+        vendor_trees={"example-vendor": vendor_root},
     )
+    lock_path = tmp_path / "plugins-baked" / "BAKE.json"
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    lock["coverageInputs"]["links"] = {}
+    lock_path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="internal reference missing"):
-        bake_vendor_plugins.bake(
-            repo_root=tmp_path,
-            vendor_trees={"example-vendor": vendor_root},
-        )
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_equal_to(1)
 
 
-def test_bake_rejects_escaping_internal_markdown_link(
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        pytest.param("See [x](..\\..\\outside.md).\n", id="backslash-path"),
+        pytest.param("See [x](file:../../../outside.md).\n", id="file-scheme"),
+        pytest.param("See [x](javascript:alert(1)).\n", id="javascript-scheme"),
+        pytest.param("See [x](vbscript:foo).\n", id="vbscript-scheme"),
+    ],
+)
+def test_bake_rejects_unsafe_markdown_link_forms(
     tmp_path: Path,
+    suffix: str,
 ) -> None:
-    """Markdown links must not escape the baked plugin directory."""
+    """Unsafe schemes and backslashes still fail the vendor bake."""
     vendor_root = tmp_path / "vendor-src"
     _write_skill(directory=vendor_root / "skills" / "alpha", name="alpha")
     skill = vendor_root / "skills" / "alpha" / "SKILL.md"
-    skill.write_text(
-        skill.read_text(encoding="utf-8") + "See [out](../../../outside.md).\n",
-        encoding="utf-8",
-    )
-    _write_registry(
-        repo_root=tmp_path,
-        plugins_yaml=(
-            "plugins:\n"
-            "      - id: example-plugin\n"
-            "        description: Example vendor plugin.\n"
-            "        skillsRoot: skills\n"
-            '        skills: "*"\n'
-        ),
-    )
+    skill.write_text(skill.read_text(encoding="utf-8") + suffix, encoding="utf-8")
+    _write_registry(repo_root=tmp_path, plugins_yaml=_SLICE)
 
     with pytest.raises(ValueError, match="path escape rejected"):
         bake_vendor_plugins.bake(
@@ -838,151 +969,8 @@ def test_bake_rejects_escaping_internal_markdown_link(
         )
 
 
-def test_bake_rejects_reference_style_markdown_link(
-    tmp_path: Path,
-) -> None:
-    """Reference-style markdown definitions are validated like inline links."""
-    vendor_root = tmp_path / "vendor-src"
-    _write_skill(directory=vendor_root / "skills" / "alpha", name="alpha")
-    skill = vendor_root / "skills" / "alpha" / "SKILL.md"
-    skill.write_text(
-        skill.read_text(encoding="utf-8")
-        + "See [shared][doc].\n\n[doc]: ../../shared.md\n",
-        encoding="utf-8",
-    )
-    _write_registry(
-        repo_root=tmp_path,
-        plugins_yaml=(
-            "plugins:\n"
-            "      - id: example-plugin\n"
-            "        description: Example vendor plugin.\n"
-            "        skillsRoot: skills\n"
-            '        skills: "*"\n'
-        ),
-    )
-
-    with pytest.raises(ValueError, match="internal reference missing"):
-        bake_vendor_plugins.bake(
-            repo_root=tmp_path,
-            vendor_trees={"example-vendor": vendor_root},
-        )
-
-
-def test_bake_rejects_multiline_reference_style_markdown_link(
-    tmp_path: Path,
-) -> None:
-    """CommonMark allows one line ending between the colon and destination."""
-    vendor_root = tmp_path / "vendor-src"
-    _write_skill(directory=vendor_root / "skills" / "alpha", name="alpha")
-    skill = vendor_root / "skills" / "alpha" / "SKILL.md"
-    skill.write_text(
-        skill.read_text(encoding="utf-8")
-        + "See [shared][doc].\n\n[doc]:\n ../../shared.md\n",
-        encoding="utf-8",
-    )
-    _write_registry(
-        repo_root=tmp_path,
-        plugins_yaml=(
-            "plugins:\n"
-            "      - id: example-plugin\n"
-            "        description: Example vendor plugin.\n"
-            "        skillsRoot: skills\n"
-            '        skills: "*"\n'
-        ),
-    )
-
-    with pytest.raises(ValueError, match="internal reference missing"):
-        bake_vendor_plugins.bake(
-            repo_root=tmp_path,
-            vendor_trees={"example-vendor": vendor_root},
-        )
-
-
-@pytest.mark.parametrize(
-    ("suffix", "message"),
-    [
-        pytest.param(
-            "See [shared `code ] here`](../../../outside.md).\n",
-            "path escape rejected",
-            id="code-span-label",
-        ),
-        pytest.param(
-            "See [shared\ndoc](../../../outside.md).\n",
-            "path escape rejected",
-            id="wrapped-link-text",
-        ),
-        pytest.param(
-            "See [x](%2e%2e/%2e%2e/%2e%2e/outside.md).\n",
-            "path escape rejected",
-            id="percent-encoded-escape",
-        ),
-        pytest.param(
-            "See [x][doc].\n\n[doc]: <safe missing.md>\n",
-            "internal reference missing",
-            id="angle-dest-spaces",
-        ),
-        pytest.param(
-            "> [doc]: ../../shared.md\n",
-            "internal reference missing",
-            id="blockquote-ref-def",
-        ),
-        pytest.param(
-            "See [x](..\\..\\outside.md).\n",
-            "path escape rejected",
-            id="backslash-path",
-        ),
-        pytest.param(
-            "See [x](file:../../../outside.md).\n",
-            "path escape rejected",
-            id="file-scheme",
-        ),
-        pytest.param(
-            "See [x](javascript:alert(1)).\n",
-            "path escape rejected",
-            id="javascript-scheme",
-        ),
-        pytest.param(
-            "See [x](vbscript:foo).\n",
-            "path escape rejected",
-            id="vbscript-scheme",
-        ),
-    ],
-)
-def test_bake_rejects_commonmark_markdown_link_forms(
-    tmp_path: Path,
-    suffix: str,
-    message: str,
-) -> None:
-    """CommonMark destinations are parsed, not guessed with regex."""
-    vendor_root = tmp_path / "vendor-src"
-    _write_skill(directory=vendor_root / "skills" / "alpha", name="alpha")
-    skill = vendor_root / "skills" / "alpha" / "SKILL.md"
-    skill.write_text(
-        skill.read_text(encoding="utf-8") + suffix,
-        encoding="utf-8",
-    )
-    _write_registry(
-        repo_root=tmp_path,
-        plugins_yaml=(
-            "plugins:\n"
-            "      - id: example-plugin\n"
-            "        description: Example vendor plugin.\n"
-            "        skillsRoot: skills\n"
-            '        skills: "*"\n'
-        ),
-    )
-
-    with pytest.raises(ValueError, match=message):
-        bake_vendor_plugins.bake(
-            repo_root=tmp_path,
-            vendor_trees={"example-vendor": vendor_root},
-        )
-
-
-def test_bake_rejects_query_string_decoy_markdown_target(
-    tmp_path: Path,
-) -> None:
-    """Query components are not filename characters."""
+def test_bake_reports_query_string_decoy_as_dead(tmp_path: Path) -> None:
+    """Query components are not filename characters, even with a decoy file."""
     vendor_root = tmp_path / "vendor-src"
     skill_dir = vendor_root / "skills" / "alpha"
     _write_skill(directory=skill_dir, name="alpha")
@@ -992,52 +980,15 @@ def test_bake_rejects_query_string_decoy_markdown_target(
         skill.read_text(encoding="utf-8") + "See [x](missing.md?raw=1).\n",
         encoding="utf-8",
     )
-    _write_registry(
+    _write_registry(repo_root=tmp_path, plugins_yaml=_SLICE)
+
+    bake_vendor_plugins.bake(
         repo_root=tmp_path,
-        plugins_yaml=(
-            "plugins:\n"
-            "      - id: example-plugin\n"
-            "        description: Example vendor plugin.\n"
-            "        skillsRoot: skills\n"
-            '        skills: "*"\n'
-        ),
+        vendor_trees={"example-vendor": vendor_root},
     )
 
-    with pytest.raises(ValueError, match="internal reference missing"):
-        bake_vendor_plugins.bake(
-            repo_root=tmp_path,
-            vendor_trees={"example-vendor": vendor_root},
-        )
-
-
-def test_bake_rejects_nested_bracket_markdown_link(
-    tmp_path: Path,
-) -> None:
-    """CommonMark link text may contain nested balanced brackets."""
-    vendor_root = tmp_path / "vendor-src"
-    _write_skill(directory=vendor_root / "skills" / "alpha", name="alpha")
-    skill = vendor_root / "skills" / "alpha" / "SKILL.md"
-    skill.write_text(
-        skill.read_text(encoding="utf-8")
-        + "See [shared [nested]](../../../outside.md).\n",
-        encoding="utf-8",
-    )
-    _write_registry(
-        repo_root=tmp_path,
-        plugins_yaml=(
-            "plugins:\n"
-            "      - id: example-plugin\n"
-            "        description: Example vendor plugin.\n"
-            "        skillsRoot: skills\n"
-            '        skills: "*"\n'
-        ),
-    )
-
-    with pytest.raises(ValueError, match="path escape rejected"):
-        bake_vendor_plugins.bake(
-            repo_root=tmp_path,
-            vendor_trees={"example-vendor": vendor_root},
-        )
+    coverage = (tmp_path / "plugins-baked" / "COVERAGE.md").read_text(encoding="utf-8")
+    assert_that(coverage).contains("`missing.md?raw=1` (missing)")
 
 
 @pytest.mark.parametrize(

@@ -213,7 +213,12 @@ def validate_tree(*, root: Path) -> None:
         contained_path(path=file_path, root=root)
 
 
-def validate_internal_references(*, root: Path) -> None:
+def validate_internal_references(
+    *,
+    root: Path,
+    left: frozenset[tuple[str, str]] = frozenset(),
+    host_variables: bool = False,
+) -> None:
     """Reject markdown links that escape ``root`` or point at missing files.
 
     Destinations are taken from a CommonMark parse of each markdown file.
@@ -223,6 +228,10 @@ def validate_internal_references(*, root: Path) -> None:
 
     Args:
         root: Plugin tree to validate.
+        left: ``(file, destination)`` pairs, relative to ``root``, that the
+            vendor link rule (ADR 0012) left as upstream wrote them and
+            reported as dead.
+        host_variables: Skip vendor destinations containing ``${...}``.
 
     Raises:
         ValueError: If a relative markdown link escapes ``root`` or the
@@ -232,7 +241,12 @@ def validate_internal_references(*, root: Path) -> None:
         if file_path.suffix.lower() not in {".md", ".markdown"}:
             continue
         text = file_path.read_text(encoding="utf-8")
+        relative = file_path.relative_to(root).as_posix()
         for raw_target in iter_markdown_destinations(text=text):
+            if (relative, raw_target) in left or (
+                host_variables and "${" in unquote(raw_target)
+            ):
+                continue
             assert_relative_markdown_target(
                 raw_target=raw_target,
                 file_path=file_path,

@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from urllib.parse import urlparse
 
+from ai_skills_engine.artifacts.upstream_links import FileLinks
 from ai_skills_engine.envelopes import check_files
 from ai_skills_engine.frontmatter import read_frontmatter_name
 from ai_skills_engine.paths import resolve_repo_root
@@ -35,7 +36,7 @@ from ai_skills_engine.registry.ingest_checks import (
     validate_input_tree,
 )
 from ai_skills_engine.registry.ingest_limits import DEFAULT_LIMITS, IngestLimits
-from ai_skills_engine.registry.plugin_bake import bake_vendor_plugins
+from ai_skills_engine.registry.plugin_bake import bake_vendor_plugins, dead_links
 from ai_skills_engine.registry.plugin_bake_result import PluginBakeResult
 from ai_skills_engine.registry.plugin_ingest import ingest_record
 from ai_skills_engine.registry.plugin_manifest import (
@@ -100,6 +101,7 @@ _COVERAGE_INPUT_KEYS = (
     "collisions",
     "agentCollisions",
     "explodeNameCount",
+    "links",
 )
 
 
@@ -221,6 +223,11 @@ def collect_bake(
             {name for result in results for name in result.explode_names},
         )
         ingest_checks = ingest_record(vendors=vendors, baked_root=output_root)
+        links = {
+            result.plugin_id: [item.to_json() for item in result.links]
+            for result in results
+            if result.links
+        }
         coverage = render_coverage_report(
             vendors=vendors,
             skipped_by_vendor=skipped_by_vendor,
@@ -230,6 +237,7 @@ def collect_bake(
             agent_collisions=agent_collisions,
             explode_name_count=explode_name_count,
             ingest_checks=ingest_checks,
+            links=links,
         )
         marketplace = render_marketplace(
             plugins=_marketplace_entries(vendors=vendors),
@@ -251,6 +259,7 @@ def collect_bake(
                     collisions=skill_collisions,
                     agent_collisions=agent_collisions,
                     explode_name_count=explode_name_count,
+                    links=links,
                 ),
             ),
             encoding="utf-8",
@@ -777,6 +786,7 @@ def _coverage_inputs(
     collisions: tuple[str, ...],
     agent_collisions: tuple[str, ...],
     explode_name_count: int,
+    links: Mapping[str, list[dict[str, object]]],
 ) -> dict[str, object]:
     """Record coverage renderer inputs for ``--check`` re-render.
 
@@ -787,6 +797,7 @@ def _coverage_inputs(
         collisions: Skill explode-name collision lines.
         agent_collisions: Agent-stem collision lines.
         explode_name_count: Unique baked skill names when clean.
+        links: Plugin ID to serialized per-file link records (ADR 0012).
 
     Returns:
         JSON-serializable coverage input object.
@@ -801,6 +812,7 @@ def _coverage_inputs(
         "collisions": list(collisions),
         "agentCollisions": list(agent_collisions),
         "explodeNameCount": explode_name_count,
+        "links": {plugin_id: list(records) for plugin_id, records in links.items()},
     }
 
 
@@ -970,6 +982,11 @@ def _assert_coverage_matches_tree(
         agent_collisions=tuple(agent_collision_lines),
         explode_name_count=explode_name_count,
         ingest_checks=ingest_record(vendors=vendors, baked_root=baked_root),
+        links={
+            result.plugin_id: [item.to_json() for item in result.links]
+            for result in results
+            if result.links
+        },
     )
     if coverage_text != expected_coverage:
         msg = f"Generated file is stale: {coverage_path}"
@@ -1023,6 +1040,40 @@ def _disk_derived_coverage_inputs(
         list(agent_collisions),
         explode_name_count,
     )
+
+
+def _links_from_lock(
+    *, links: object, plugin_ids: frozenset[str]
+) -> dict[str, tuple[FileLinks, ...]]:
+    """Parse the link records the bake stored for ``--check``.
+
+    Args:
+        links: Parsed ``coverageInputs.links`` value.
+        plugin_ids: Plugin IDs declared in the registry.
+
+    Returns:
+        Plugin ID to per-file link records.
+
+    Raises:
+        TypeError: If a record has the wrong shape.
+        ValueError: If a plugin is unknown or a record is empty.
+    """
+    mapping = _require_mapping(value=links, label="BAKE.json links")
+    parsed: dict[str, tuple[FileLinks, ...]] = {}
+    for plugin_id, records in mapping.items():
+        if plugin_id not in plugin_ids:
+            msg = f"BAKE.json links unexpected plugin: {plugin_id!r}"
+            raise ValueError(msg)
+        if not isinstance(records, list) or not records:
+            msg = f"BAKE.json links[{plugin_id!r}] must be a non-empty list"
+            raise TypeError(msg)
+        parsed[plugin_id] = tuple(
+            FileLinks.from_json(
+                _require_mapping(value=item, label=f"BAKE.json links[{plugin_id!r}]")
+            )
+            for item in records
+        )
+    return parsed
 
 
 def _skipped_by_vendor_from_lock(
@@ -1152,7 +1203,11 @@ def _check_baked_output(*, repo_root: Path) -> None:
             f"expected {expected_ids}, found {actual_ids}"
         )
         raise ValueError(msg)
-    results = _results_from_disk(baked_root=baked_root, vendors=vendors)
+    links = _links_from_lock(
+        links=_parse_coverage_inputs(inputs=lock["coverageInputs"])["links"],
+        plugin_ids=frozenset(expected_ids),
+    )
+    results = _results_from_disk(baked_root=baked_root, vendors=vendors, links=links)
     skill_collisions = collect_skill_collisions(
         results=results,
         first_party_names=first_party_skill_names(repo_root=repo_root),
@@ -1193,6 +1248,7 @@ def _results_from_disk(
     *,
     baked_root: Path,
     vendors: tuple[Vendor, ...],
+    links: Mapping[str, tuple[FileLinks, ...]] | None = None,
 ) -> tuple[PluginBakeResult, ...]:
     """Rebuild bake results from committed plugin trees for ``--check``.
 
@@ -1203,6 +1259,8 @@ def _results_from_disk(
     Args:
         baked_root: ``plugins-baked`` directory.
         vendors: Registry vendors (pin-derived versions and plugin ids).
+        links: Plugin ID to the link records the bake reported; their dead
+            destinations are the only unresolved relative links accepted.
 
     Returns:
         Synthetic results used for collision checks.
@@ -1239,7 +1297,10 @@ def _results_from_disk(
                 version=expected_version,
             )
             _assert_canonical_plugin_tree(plugin_dir=plugin_dir, plugin=plugin)
-            validate_internal_references(root=plugin_dir)
+            plugin_links = (links or {}).get(plugin.id, ())
+            validate_internal_references(
+                root=plugin_dir, left=dead_links(plugin_links), host_variables=True
+            )
             explode_names = _baked_explode_names(plugin_dir=plugin_dir)
             disk_agents = _baked_agent_stems(plugin_dir=plugin_dir)
             _assert_plugin_matches_registry(
@@ -1255,6 +1316,7 @@ def _results_from_disk(
                     explode_names=explode_names,
                     agent_stems=plugin.agents,
                     renamed=plugin.rename_skills,
+                    links=plugin_links,
                 ),
             )
     return tuple(results)
