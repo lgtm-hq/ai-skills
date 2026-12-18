@@ -273,12 +273,14 @@ def _bake_plugin(
                 budget=budget,
             )
 
-    for explicit in (
-        *plugin.extra_skills,
-        *plugin.extra_files,
-        *(f"{_AGENTS_DIRECTORY}/{stem}.md" for stem in plugin.agents),
+    for explicit, marker in (
+        *((path, SKILL_MARKER) for path in plugin.extra_skills),
+        *((path, None) for path in plugin.extra_files),
+        *((f"{_AGENTS_DIRECTORY}/{stem}.md", None) for stem in plugin.agents),
     ):
-        reject_explicit(vendor=vendor.id, exclusions=vendor.exclude, path=explicit)
+        reject_explicit(
+            vendor=vendor.id, exclusions=vendor.exclude, path=explicit, marker=marker
+        )
     for extra in plugin.extra_skills:
         _ingest_skill(
             source=vendor_root / extra,

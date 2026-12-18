@@ -23,8 +23,10 @@ def manifest_digest(root: Path) -> str:
         Qualified hash of the canonical JSON encoding of ``ai-skills.yaml``.
     """
     document = read_document(root / "ai-skills.yaml")
-    for vendor in document.get("vendors", []):
-        if "exclude" in vendor:
+    vendors = document.get("vendors")
+    # Leave malformed shapes untouched; schema validation reports them.
+    for vendor in vendors if isinstance(vendors, list) else ():
+        if isinstance(vendor, dict) and isinstance(vendor.get("exclude"), list):
             vendor["exclude"] = [
                 (
                     {key: value for key, value in item.items() if key != "reason"}

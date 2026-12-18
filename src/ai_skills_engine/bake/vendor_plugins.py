@@ -483,9 +483,9 @@ def _unusable_skills(
         text = read_bounded(
             path=vendor_root / path, vendor=vendor.id, limits=vendor.ingest_limits
         ).decode("utf-8", errors="replace")
-        # One line per report entry: keep the problem, not the parser excerpt.
-        reason = (frontmatter_error(text=text) or "unusable SKILL.md").splitlines()
-        unusable[path] = safe_diagnostic(reason[0])
+        # One line per report entry, keeping the parser's whole message.
+        reason = frontmatter_error(text=text) or "unusable SKILL.md"
+        unusable[path] = safe_diagnostic(" ".join(reason.split()))
     return unusable
 
 
@@ -1118,6 +1118,9 @@ def _unusable_by_vendor_from_lock(
     parsed: dict[str, dict[str, str]] = {}
     for vendor_id, reasons in mapping.items():
         label = f"BAKE.json unusableByVendor[{vendor_id!r}]"
+        if vendor_id not in skipped_by_vendor:
+            msg = f"BAKE.json unusableByVendor unexpected vendor: {vendor_id!r}"
+            raise ValueError(msg)
         entries = _require_mapping(value=reasons, label=label)
         if any(not isinstance(reason, str) for reason in entries.values()):
             msg = f"{label} must map paths to strings"

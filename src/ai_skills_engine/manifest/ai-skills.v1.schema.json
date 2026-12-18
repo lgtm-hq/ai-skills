@@ -636,7 +636,7 @@
           "description": "Exact file, directory or glob relative to the vendor repository root.",
           "type": "string",
           "minLength": 1,
-          "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)(?:\\.{1,2})?(?:/|$))[^\\u0000]+$"
+          "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)(?:\\.{1,2})?(?:/|$))[^\\u0000-\\u001f\\u007f]+$"
         },
         "reason": {
           "type": "string",

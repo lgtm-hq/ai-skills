@@ -121,7 +121,11 @@ def materialize_sources(
                 include=tuple(entry.get("include", ())),
                 # A path exclusion locks its path; its reason never does.
                 exclude=tuple(
-                    item if isinstance(item, str) else item["path"]
+                    (
+                        item["path"]
+                        if isinstance(item, dict) and isinstance(item.get("path"), str)
+                        else item
+                    )
                     for item in entry.get("exclude", ())
                 ),
             )

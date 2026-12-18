@@ -36,7 +36,9 @@ def _marker(item: Capability | Resource) -> str | None:
     )
 
 
-def _explicit_paths(*, vendor: Vendor, declarations: Declarations) -> frozenset[str]:
+def _explicit_paths(
+    *, vendor: Vendor, declarations: Declarations
+) -> tuple[frozenset[str], frozenset[str]]:
     """Collect item paths the consumer mapping names, not discovers.
 
     Args:
@@ -44,21 +46,23 @@ def _explicit_paths(*, vendor: Vendor, declarations: Declarations) -> frozenset[
         declarations: Packages returned by the mapping, in mapping order.
 
     Returns:
-        Listed skills, ``extraSkills``, ``extraFiles`` and agent files.
+        Listed skills, ``extraSkills``, ``extraFiles`` and agent files, and
+        the subset that are files rather than skill directories.
     """
     mapping = vendor.mapping
     if mapping is None or mapping.packages is None:
-        return frozenset()
+        return frozenset(), frozenset()
     paths: set[str] = set()
+    files: set[str] = set()
     for mapped, (package, _) in zip(mapping.packages, declarations, strict=True):
         paths.update(mapped.extra_skills or ())
-        paths.update(mapped.extra_files or ())
-        paths.update(f"agents/{name}.md" for name in mapped.agents or ())
+        files.update(mapped.extra_files or ())
+        files.update(f"agents/{name}.md" for name in mapped.agents or ())
         if mapped.skills != "*":
             paths.update(
                 item.path for item in package.capabilities if item.role == Role.SKILL
             )
-    return frozenset(paths)
+    return frozenset(paths | files), frozenset(files)
 
 
 def apply_exclusions(
@@ -95,8 +99,14 @@ def apply_exclusions(
             f"vendor {vendor.id}: duplicate exclude path {duplicates[0]!r}"
         )
     if not imported:
-        for path in sorted(_explicit_paths(vendor=vendor, declarations=found)):
-            reject_explicit(vendor=vendor.id, exclusions=exclusions, path=path)
+        explicit, non_skills = _explicit_paths(vendor=vendor, declarations=found)
+        for path in sorted(explicit):
+            reject_explicit(
+                vendor=vendor.id,
+                exclusions=exclusions,
+                path=path,
+                marker=None if path in non_skills else SKILL_MARKER,
+            )
     items: list[Capability | Resource] = []
     for package, _ in found:
         items.extend(package.capabilities)
@@ -139,4 +149,19 @@ def apply_exclusions(
         )
         for package, aliases in found
     )
+    for (package, _), (kept, _) in zip(found, filtered, strict=True):
+        projection = package.artifact_resources
+        kept_paths = {item.path for item in kept.capabilities}
+        if projection is not None and (
+            bound := sorted(
+                item.path
+                for item in package.capabilities
+                if item.path not in kept_paths
+                and f"{item.role}/{item.id}" in projection.bindings
+            )
+        ):
+            raise ValueError(
+                f"vendor {vendor.id}: an exclusion covers {bound[0]!r}, which "
+                "artifactResources binds; remove that binding first"
+            )
     return filtered, tuple(sorted(excluded))

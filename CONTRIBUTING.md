@@ -470,7 +470,9 @@ exclude:
 - Exclusions apply to skills discovered by `skills: '*'` or by `skillRoots`, and
   to every item a vendor's own manifest declares. An exclusion covering an item
   the consumer mapping lists by name (`skills`, `extraSkills`, `extraFiles`,
-  `agents`) fails: edit the mapping instead.
+  `agents`) fails: edit the mapping instead. Files declared under
+  `artifactResources` cannot be excluded, and excluding a capability that
+  `artifactResources.bindings` binds fails until the binding is removed.
 - An exclusion that removes nothing, or a repeated path, fails, naming the
   vendor and the path. The same rules apply to `inventory`, `lock`, `build`,
   `repin` and the compatibility bake.

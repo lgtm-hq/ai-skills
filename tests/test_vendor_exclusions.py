@@ -28,6 +28,7 @@ from ai_skills_engine.registry.exclusions import (
     check_exclusion,
     exclusion_for,
     parse_exclusions,
+    reject_explicit,
     require_matched,
 )
 from ai_skills_engine.registry.path_exclusion import PathExclusion
@@ -191,6 +192,14 @@ def test_unmatched_exclusion_names_vendor_and_path() -> None:
         )
 
 
+def test_explicit_files_are_not_matched_as_skills() -> None:
+    """A ``SKILL.md`` pattern never claims an explicitly listed plain file."""
+    exclusions = (PathExclusion(path="**/SKILL.md", reason="Every skill."),)
+    reject_explicit(vendor="v", exclusions=exclusions, path="LICENSE", marker=None)
+    with pytest.raises(ValueError, match="vendor v: exclusion"):
+        reject_explicit(vendor="v", exclusions=exclusions, path="skills/keep")
+
+
 @pytest.mark.parametrize(
     ("path", "reason"),
     [
@@ -227,9 +236,19 @@ def test_registry_parse_requires_path_and_reason_once() -> None:
         ({"path": "skills/x", "reason": ""}, False),
         ({"path": "skills/x", "reason": "r" * (MAX_REASON_LENGTH + 1)}, False),
         ({"path": "/skills/x", "reason": "Absolute."}, False),
+        ({"path": "skills/\u0001x", "reason": "Control."}, False),
         ({"path": "skills/x", "reason": "Fine.", "extra": 1}, False),
     ],
-    ids=["string", "object", "no-reason", "empty", "long", "absolute", "extra"],
+    ids=[
+        "string",
+        "object",
+        "no-reason",
+        "empty",
+        "long",
+        "absolute",
+        "control",
+        "extra",
+    ],
 )
 def test_schema_accepts_strings_and_reasoned_objects(
     tmp_path: Path, item: object, valid: bool
@@ -243,17 +262,11 @@ def test_schema_accepts_strings_and_reasoned_objects(
             load_manifest(path)
 
 
-def test_catalog_exclusions_use_the_object_form() -> None:
-    """Every exclusion in this catalog's own manifest is a path with a reason."""
-    for vendor in read_document(ROOT / "ai-skills.yaml")["vendors"]:
-        for item in vendor.get("exclude", []):
-            assert_that(item).is_instance_of(dict).contains_key("path", "reason")
-
-
 def test_catalog_rejects_a_plain_string_exclusion(tmp_path: Path) -> None:
     """This catalog's publication fails on a plain-string exclusion, naming it."""
     data = read_document(ROOT / "ai-skills.yaml")
-    data["vendors"][0]["exclude"] = ["mattpocock/mattpocock-skills:skill/pr"]
+    vendor = next(item for item in data["vendors"] if item["id"] == "mattpocock")
+    vendor["exclude"] = ["mattpocock/mattpocock-skills:skill/pr"]
     path = tmp_path / "ai-skills.yaml"
     path.write_text(dump_document(data), encoding="utf-8")
     load_manifest(path)
@@ -268,7 +281,10 @@ def test_mattpocock_in_progress_exclusion_can_be_written(tmp_path: Path) -> None
     vendor["exclude"] = [GLOB]
     path = tmp_path / "ai-skills.yaml"
     path.write_text(dump_document(data), encoding="utf-8")
-    assert_that(load_manifest(path).vendors[0].exclude_paths).is_length(1)
+    loaded = next(
+        item for item in load_manifest(path).vendors if item.id == "mattpocock"
+    )
+    assert_that(loaded.exclude_paths).is_length(1)
     registry = tmp_path / "vendors.yaml"
     registry.write_text(
         dump_document(legacy_documents(read_document(path))["vendors.yaml"]),
@@ -392,6 +408,25 @@ def test_inventory_rejects_unusable_exclusions(
     shutil.rmtree(vendor / "skills/in-progress")
     root = _consumer(tmp_path / "consumer", exclude, **mapping)
     assert_that(_errors(root, vendor)).contains(message)
+
+
+def test_inventory_rejects_excluding_a_bound_capability(tmp_path: Path) -> None:
+    """Excluding a capability that ``artifactResources`` binds fails, naming it."""
+    vendor = _vendor_tree(tmp_path / "vendor")
+    shutil.rmtree(vendor / "skills/in-progress")
+    root = _consumer(
+        tmp_path / "consumer",
+        [EXACT],
+        artifactResources={
+            "version": 1,
+            "resources": [{"id": "license", "path": "LICENSE"}],
+            "bindings": {"skill/beta": ["license"]},
+        },
+    )
+    assert_that(_errors(root, vendor)).contains(
+        "vendor vendor: an exclusion covers 'skills/beta', which artifactResources "
+        "binds; remove that binding first"
+    )
 
 
 class _Upstream:
@@ -525,7 +560,7 @@ def test_bake_lists_every_undelivered_skill_with_its_cause(tmp_path: Path) -> No
             (
                 "- `example-vendor`: SKIPPED `skills/broken/SKILL.md`: "
                 "invalid YAML in SKILL.md frontmatter: mapping values are not "
-                "allowed here"
+                'allowed here in "<unicode string>", line 2, column 5: x: a: b ^'
             ),
             "- `example-vendor`: EXCLUDED `skills/drafts/one` by `skills/drafts`: "
             + DIRECTORY["reason"],
@@ -538,6 +573,13 @@ def test_bake_lists_every_undelivered_skill_with_its_cause(tmp_path: Path) -> No
         ]
     )
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+    lock_path = tmp_path / "plugins-baked/BAKE.json"
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    lock["coverageInputs"]["unusableByVendor"]["ghost-vendor"] = {
+        "skills/x/SKILL.md": "Invented."
+    }
+    lock_path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_equal_to(1)
 
 
 @pytest.mark.parametrize(

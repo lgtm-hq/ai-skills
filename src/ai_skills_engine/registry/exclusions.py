@@ -86,7 +86,11 @@ def require_matched(
 
 
 def reject_explicit(
-    *, vendor: str, exclusions: Iterable[PathExclusion], path: str
+    *,
+    vendor: str,
+    exclusions: Iterable[PathExclusion],
+    path: str,
+    marker: str | None = SKILL_MARKER,
 ) -> None:
     """Fail when an exclusion covers an item the consumer mapping names.
 
@@ -94,11 +98,12 @@ def reject_explicit(
         vendor: Vendor alias for the diagnostic.
         exclusions: Declared exclusions in manifest order.
         path: Explicitly declared item path relative to the vendor root.
+        marker: ``SKILL.md`` for a skill directory, None for a file.
 
     Raises:
         ValueError: Naming the vendor, the exclusion and the declared item.
     """
-    match = exclusion_for(path=path, exclusions=exclusions, marker=SKILL_MARKER)
+    match = exclusion_for(path=path, exclusions=exclusions, marker=marker)
     if match is not None:
         raise ValueError(
             f"vendor {vendor}: exclusion {match.path!r} covers {path!r}, which the "
