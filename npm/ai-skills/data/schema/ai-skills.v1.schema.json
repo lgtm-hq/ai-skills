@@ -371,10 +371,18 @@
           }
         },
         "exclude": {
+          "description": "A plain string is a capability or package selector. An object leaves every item at or below an exact file, a directory or a glob undelivered and gives the reason (ADR 0012).",
           "type": "array",
           "items": {
-            "type": "string",
-            "minLength": 1
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "$ref": "#/$defs/pathExclusion"
+              }
+            ]
           }
         },
         "ingestAllow": {
@@ -620,6 +628,28 @@
     },
     "transport": {
       "enum": ["npm", "release-asset", "git-marketplace", "offline"]
+    },
+    "pathExclusion": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "Exact file, directory or glob relative to the vendor repository root.",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)(?:\\.{1,2})?(?:/|$))[^\\u0000]+$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        }
+      },
+      "required": ["path", "reason"],
+      "patternProperties": {
+        "^x-": {}
+      },
+      "additionalProperties": false
     },
     "ingestAllow": {
       "type": "array",

@@ -2,7 +2,9 @@
 
 from collections.abc import Iterable
 
+from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.provenance.context import origin_locator
+from ai_skills_engine.registry.registry import is_within_skill_roots
 from ai_skills_engine.repin import index_diff
 from ai_skills_engine.repin.catalog_side import CatalogSide
 from ai_skills_engine.repin.change import Change
@@ -33,6 +35,42 @@ def _collisions(side: CatalogSide) -> set[str]:
     }
 
 
+def _not_delivered(
+    uncovered: Iterable[str],
+    excluded: Iterable[ExcludedItem],
+    roots: tuple[str, ...],
+) -> list[Change]:
+    """List every undelivered item at the new revision, with its cause.
+
+    Args:
+        uncovered: Upstream skill directories no capability delivers.
+        excluded: Items removed by a path exclusion, with reasons.
+        roots: Mapped skill roots.
+
+    Returns:
+        One ``not delivered`` line per excluded item and per undeclared skill
+        directory below a declared root (ADR 0012 section 4).
+    """
+    removed = tuple(excluded)
+    lines = [
+        Change(
+            subject=item.path,
+            kind="not delivered",
+            detail=f"excluded by {item.exclusion}: {item.reason}",
+        )
+        for item in removed
+    ]
+    lines.extend(
+        Change(subject=path, kind="not delivered", detail="not declared")
+        for path in uncovered
+        if is_within_skill_roots(path=path, skill_roots=roots)
+        and not any(
+            path == item.path or path.startswith(item.path + "/") for item in removed
+        )
+    )
+    return lines
+
+
 def compare(
     *,
     pin: VendorPin,
@@ -45,6 +83,8 @@ def compare(
     skill_dirs: tuple[Iterable[str], Iterable[str]] = ((), ()),
     action_required: Iterable[str] = (),
     upstream_moves: bool = False,
+    excluded: Iterable[ExcludedItem] = (),
+    declared_roots: tuple[str, ...] = (),
 ) -> RepinReport:
     """Diff the vendor-scoped indexes and attach selector outcomes.
 
@@ -60,6 +100,9 @@ def compare(
         action_required: Failures.
         upstream_moves: Report declared upstream IDs found at a new path (for
             vendors with their own manifest; mapped moves come from ``drift``).
+        excluded: Items a path exclusion left undelivered at the new revision.
+        declared_roots: Mapped skill roots; an undelivered skill directory
+            below one is reported as not declared.
 
     Returns:
         Sorted report.
@@ -140,6 +183,7 @@ def compare(
         Change(subject=path, kind="no longer uncovered")
         for path in uncovered_before - uncovered_after
     )
+    coverage.extend(_not_delivered(uncovered_after, excluded, declared_roots))
     return RepinReport(
         pin=pin,
         status="updated",

@@ -119,7 +119,11 @@ def materialize_sources(
             alias = prefix + entry["id"]
             filters = Filters(
                 include=tuple(entry.get("include", ())),
-                exclude=tuple(entry.get("exclude", ())),
+                # A path exclusion locks its path; its reason never does.
+                exclude=tuple(
+                    item if isinstance(item, str) else item["path"]
+                    for item in entry.get("exclude", ())
+                ),
             )
             previous = locked.get(alias)
             unchanged = previous is not None and (

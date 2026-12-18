@@ -21,8 +21,9 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlparse
 
 from ai_skills_engine.envelopes import check_files
-from ai_skills_engine.frontmatter import read_frontmatter_name
+from ai_skills_engine.frontmatter import frontmatter_error, read_frontmatter_name
 from ai_skills_engine.paths import resolve_repo_root
+from ai_skills_engine.registry.exclusions import SKILL_MARKER, exclusion_for
 from ai_skills_engine.registry.ingest_archive import (
     extract_tarball,
     rewrite_tarball_member,
@@ -95,6 +96,7 @@ _LOCK_KEYS = (
 )
 _COVERAGE_INPUT_KEYS = (
     "skippedByVendor",
+    "unusableByVendor",
     "ingestedCounts",
     "fetchedVendors",
     "collisions",
@@ -206,11 +208,13 @@ def collect_bake(
         temporary_root = Path(temporary_directory)
         output_root = temporary_root / PLUGINS_BAKED_DIRNAME
         output_root.mkdir()
-        results, skipped_by_vendor, ingested_counts, fetched = _bake_into(
-            vendors=vendors,
-            trees=trees,
-            temporary_root=temporary_root,
-            output_root=output_root,
+        results, skipped_by_vendor, unusable_by_vendor, ingested_counts, fetched = (
+            _bake_into(
+                vendors=vendors,
+                trees=trees,
+                temporary_root=temporary_root,
+                output_root=output_root,
+            )
         )
         skill_collisions = collect_skill_collisions(
             results=results,
@@ -224,6 +228,7 @@ def collect_bake(
         coverage = render_coverage_report(
             vendors=vendors,
             skipped_by_vendor=skipped_by_vendor,
+            unusable_by_vendor=unusable_by_vendor,
             ingested_counts=ingested_counts,
             fetched_vendors=fetched,
             collisions=skill_collisions,
@@ -246,6 +251,7 @@ def collect_bake(
                 files=_baked_file_digests(baked_root=output_root),
                 coverage_inputs=_coverage_inputs(
                     skipped_by_vendor=skipped_by_vendor,
+                    unusable_by_vendor=unusable_by_vendor,
                     ingested_counts=ingested_counts,
                     fetched=fetched,
                     collisions=skill_collisions,
@@ -376,6 +382,7 @@ def _bake_into(
 ) -> tuple[
     tuple[PluginBakeResult, ...],
     dict[str, tuple[str, ...]],
+    dict[str, dict[str, str]],
     dict[str, int],
     frozenset[str],
 ]:
@@ -388,11 +395,13 @@ def _bake_into(
         output_root: Destination for baked plugin trees.
 
     Returns:
-        Bake results, skipped SKILL.md paths, ingested counts, and the set
-        of vendor ids whose trees were materialized.
+        Bake results, skipped SKILL.md paths, the reason each discovered but
+        unusable SKILL.md was skipped, ingested counts, and the set of vendor
+        ids whose trees were materialized.
     """
     results: list[PluginBakeResult] = []
     skipped_by_vendor: dict[str, tuple[str, ...]] = {}
+    unusable_by_vendor: dict[str, dict[str, str]] = {}
     ingested_counts: dict[str, int] = {}
     fetched: set[str] = set()
     for vendor in vendors:
@@ -404,10 +413,12 @@ def _bake_into(
             temporary_root=temporary_root,
         )
         fetched.add(vendor.id)
+        candidates: list[str] = []
         plugin_results = bake_vendor_plugins(
             vendor=vendor,
             vendor_root=vendor_root,
             output_root=output_root,
+            candidates=candidates,
         )
         results.extend(plugin_results)
         ingested: set[str] = set()
@@ -417,6 +428,12 @@ def _bake_into(
             path
             for path in find_skill_markdown(root=vendor_root)
             if path not in ingested
+        )
+        unusable_by_vendor[vendor.id] = _unusable_skills(
+            vendor=vendor,
+            vendor_root=vendor_root,
+            skipped=skipped_by_vendor[vendor.id],
+            candidates=frozenset(candidates),
         )
         ingested_counts[vendor.id] = sum(
             len(find_skill_markdown(root=output_root / result.plugin_id))
@@ -428,7 +445,48 @@ def _bake_into(
                     f"bake: {vendor.id}:{old} RENAMED -> "
                     f"{result.plugin_id}/skills/{new}",
                 )
-    return tuple(results), skipped_by_vendor, ingested_counts, frozenset(fetched)
+    return (
+        tuple(results),
+        skipped_by_vendor,
+        unusable_by_vendor,
+        ingested_counts,
+        frozenset(fetched),
+    )
+
+
+def _unusable_skills(
+    *,
+    vendor: Vendor,
+    vendor_root: Path,
+    skipped: tuple[str, ...],
+    candidates: frozenset[str],
+) -> dict[str, str]:
+    """Explain each discovered skill the bake skipped for unusable frontmatter.
+
+    Args:
+        vendor: Registry vendor with its path exclusions.
+        vendor_root: Materialized vendor tree.
+        skipped: Un-ingested ``SKILL.md`` paths.
+        candidates: Wildcard-discovered skill directories.
+
+    Returns:
+        ``SKILL.md`` path to the frontmatter problem, for discovered skills
+        that no exclusion covers.
+    """
+    unusable: dict[str, str] = {}
+    for path in skipped:
+        directory = PurePosixPath(path).parent.as_posix()
+        if directory not in candidates or exclusion_for(
+            path=directory, exclusions=vendor.exclude, marker=SKILL_MARKER
+        ):
+            continue
+        text = read_bounded(
+            path=vendor_root / path, vendor=vendor.id, limits=vendor.ingest_limits
+        ).decode("utf-8", errors="replace")
+        # One line per report entry: keep the problem, not the parser excerpt.
+        reason = (frontmatter_error(text=text) or "unusable SKILL.md").splitlines()
+        unusable[path] = safe_diagnostic(reason[0])
+    return unusable
 
 
 def _materialize_vendor_tree(
@@ -772,6 +830,7 @@ def _baked_file_digests(*, baked_root: Path) -> dict[str, str]:
 def _coverage_inputs(
     *,
     skipped_by_vendor: dict[str, tuple[str, ...]],
+    unusable_by_vendor: dict[str, dict[str, str]],
     ingested_counts: dict[str, int],
     fetched: frozenset[str],
     collisions: tuple[str, ...],
@@ -782,6 +841,7 @@ def _coverage_inputs(
 
     Args:
         skipped_by_vendor: Un-ingested ``SKILL.md`` paths per vendor id.
+        unusable_by_vendor: Skipped discovered ``SKILL.md`` paths to reasons.
         ingested_counts: Ingested ``SKILL.md`` counts per vendor id.
         fetched: Vendor ids whose trees were materialized.
         collisions: Skill explode-name collision lines.
@@ -795,6 +855,13 @@ def _coverage_inputs(
         "skippedByVendor": {
             vendor_id: [safe_diagnostic(path) for path in paths]
             for vendor_id, paths in skipped_by_vendor.items()
+        },
+        "unusableByVendor": {
+            vendor_id: {
+                safe_diagnostic(path): safe_diagnostic(reason)
+                for path, reason in sorted(reasons.items())
+            }
+            for vendor_id, reasons in unusable_by_vendor.items()
         },
         "ingestedCounts": dict(ingested_counts),
         "fetchedVendors": sorted(fetched),
@@ -961,9 +1028,13 @@ def _assert_coverage_matches_tree(
         skipped=inputs["skippedByVendor"],
         fetched_vendors=frozenset(fetched_vendors),
     )
+    unusable_by_vendor = _unusable_by_vendor_from_lock(
+        unusable=inputs["unusableByVendor"], skipped_by_vendor=skipped_by_vendor
+    )
     expected_coverage = render_coverage_report(
         vendors=vendors,
         skipped_by_vendor=skipped_by_vendor,
+        unusable_by_vendor=unusable_by_vendor,
         ingested_counts=ingested_counts,
         fetched_vendors=frozenset(fetched_vendors),
         collisions=tuple(collisions),
@@ -1023,6 +1094,39 @@ def _disk_derived_coverage_inputs(
         list(agent_collisions),
         explode_name_count,
     )
+
+
+def _unusable_by_vendor_from_lock(
+    *,
+    unusable: object,
+    skipped_by_vendor: Mapping[str, tuple[str, ...]],
+) -> dict[str, dict[str, str]]:
+    """Parse the recorded reasons for discovered skills skipped as unusable.
+
+    Args:
+        unusable: Parsed ``unusableByVendor`` value.
+        skipped_by_vendor: Parsed skipped paths; every reason names one.
+
+    Returns:
+        Vendor id to ``SKILL.md`` path to reason.
+
+    Raises:
+        TypeError: If a value is not a mapping of strings.
+        ValueError: If a vendor or path was not skipped.
+    """
+    mapping = _require_mapping(value=unusable, label="BAKE.json unusableByVendor")
+    parsed: dict[str, dict[str, str]] = {}
+    for vendor_id, reasons in mapping.items():
+        label = f"BAKE.json unusableByVendor[{vendor_id!r}]"
+        entries = _require_mapping(value=reasons, label=label)
+        if any(not isinstance(reason, str) for reason in entries.values()):
+            msg = f"{label} must map paths to strings"
+            raise TypeError(msg)
+        if not set(entries) <= set(skipped_by_vendor.get(vendor_id, ())):
+            msg = f"{label} names a path that was not skipped"
+            raise ValueError(msg)
+        parsed[vendor_id] = {path: str(reason) for path, reason in entries.items()}
+    return parsed
 
 
 def _skipped_by_vendor_from_lock(

@@ -22,6 +22,26 @@ def field_key(name: str) -> str:
     return first + "".join(part.title() for part in rest)
 
 
+def _accepts(kind: Any, value: Any) -> bool:
+    """Pick the union member whose container shape matches a validated value.
+
+    Args:
+        kind: One member of a union annotation.
+        value: Validated JSON-compatible value.
+
+    Returns:
+        Whether lists map to tuples, objects to records or mappings and
+        scalars to everything else.
+    """
+    if kind is type(None):
+        return False
+    record = isinstance(kind, type) and is_dataclass(kind)
+    mapping = record or get_origin(kind) is Mapping
+    return (get_origin(kind) is tuple) == isinstance(value, list) and mapping == (
+        isinstance(value, dict)
+    )
+
+
 def decode(value: Any, kind: Any) -> Any:
     """Convert an already schema-validated value to its annotated record type.
 
@@ -37,10 +57,13 @@ def decode(value: Any, kind: Any) -> Any:
         return None
     if origin in {UnionType, Union}:
         chosen = next(
-            item
-            for item in args
-            if item is not type(None)
-            and (get_origin(item) is tuple) == isinstance(value, list)
+            (item for item in args if _accepts(item, value)),
+            next(
+                item
+                for item in args
+                if item is not type(None)
+                and (get_origin(item) is tuple) == isinstance(value, list)
+            ),
         )
         return decode(value, chosen)
     if isinstance(kind, type) and is_dataclass(kind):

@@ -10,7 +10,9 @@ class Filters:
 
     Attributes:
         include: Declared include selectors, in manifest order.
-        exclude: Declared exclude selectors, in manifest order.
+        exclude: Declared exclude selectors and path exclusions' paths, in
+            manifest order. Exclusion reasons are not recorded, so editing a
+            reason leaves the lock unchanged.
     """
 
     include: tuple[str, ...] = ()

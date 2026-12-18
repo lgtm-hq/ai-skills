@@ -28,7 +28,8 @@ def import_allowed(*, identity: str, vendor: Vendor) -> bool:
         vendor.include is None
         or any(matches(selector=value, identity=identity) for value in vendor.include)
     ) and not any(
-        matches(selector=value, identity=identity) for value in vendor.exclude or ()
+        matches(selector=value, identity=identity)
+        for value in vendor.exclude_selectors or ()
     )
 
 
