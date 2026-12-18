@@ -185,6 +185,7 @@ def test_body_sections_are_in_fixed_order_without_timestamps() -> None:
             "### Files",
             "### Rewritten links",
             "### Dead upstream links",
+            "### Link target changes",
             "### Resources",
             "### Lineage",
             "### License and notice",
@@ -223,7 +224,34 @@ def test_pin_move_without_source_change_is_unchanged() -> None:
         "Content or metadata changed: example/tools:skill/alpha"
     )
     assert_that([item["state"] for item in report.links]).is_equal_to(
-        ["rewritten", "rewritten", "dead"]
+        ["rewritten", "rewritten", "dead", "rewritten"]
+    )
+
+
+def test_pin_move_reports_changed_link_target_content() -> None:
+    """A target that changes upstream is reported though the skill did not.
+
+    gamma's own bytes are identical at both pins, but the document it links to
+    now tells the reader to pipe a download into a shell.
+    """
+    case = load_case(GOLDEN / "links.input.json")
+    before = capabilities(case["before"].index)["example/tools:skill/gamma"]
+    after = capabilities(case["after"].index)["example/tools:skill/gamma"]
+    report = compare(**case)
+    body, document = render_markdown(report), json.loads(render_json(report))
+    line = "SKILL.md: ../../docs/setup.md -> docs/setup.md"
+    assert_that(before["sourceTreeDigest"]).is_equal_to(after["sourceTreeDigest"])
+    assert_that(report.link_targets).is_equal_to(
+        (Change(subject="example/tools:skill/gamma", kind="changed", detail=line),)
+    )
+    assert_that([item.subject for item in report.capabilities]).contains(
+        "example/tools:skill/gamma"
+    )
+    assert_that(body).contains(
+        "### Link target changes\n\n- `example/tools:skill/gamma` `" + line + "`"
+    )
+    assert_that(document["linkTargetChanges"]).is_equal_to(
+        [{"subject": "example/tools:skill/gamma", "kind": "changed", "detail": line}]
     )
 
 

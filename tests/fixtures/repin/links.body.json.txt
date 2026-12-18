@@ -5,12 +5,17 @@
       "detail": "skill: sourceTreeDigest, treeDigest",
       "kind": "changed",
       "subject": "example/tools:skill/beta"
+    },
+    {
+      "detail": "skill: links, treeDigest",
+      "kind": "changed",
+      "subject": "example/tools:skill/gamma"
     }
   ],
   "collisions": [],
   "coverage": [
     {
-      "detail": "2 -> 2",
+      "detail": "3 -> 3",
       "kind": "count",
       "subject": "capabilities"
     }
@@ -24,14 +29,15 @@
       "target": "docs/gone.md"
     }
   ],
+  "deadUpstreamLinksOmitted": 0,
   "digests": [
     {
-      "detail": "sha256:5248e812caff9a35da1c462f81efdaa8405b11e99e7d8f9b01b9de8dff7c44f9 -> sha256:a297091ca123618d1dbe7bb24ac20c3da4607ec5c892301a2818aee937608ec4",
+      "detail": "sha256:ed5be933effd7628bda4293eaa789056f8b87d553a4fe8e71946ff7240f4cc72 -> sha256:c45c1ea85d2bb5ba03f119ca24936a5f84bbf87df82179aafd04f46df9540cd4",
       "kind": "artifactDigest",
       "subject": "example/tools"
     },
     {
-      "detail": "sha256:792a87353c65b8c1317986456b2678c2182e21442568431b42aae0c79868ed9a -> sha256:4e84b19b495866e62511554e2f5cbbd5d39a37dad5449c3cd5d0ad3ecf5a4d2b",
+      "detail": "sha256:2c67015b9f3b59075d91ab800352e0aca5656eac002236a0f8aa316d5e8df565 -> sha256:696e8c83de8597169b0e39346b9c60c4ac81b77b4ae6543d76a1339fc436c38d",
       "kind": "treeDigest",
       "subject": "example/tools"
     }
@@ -42,11 +48,23 @@
       "detail": "SKILL.md",
       "kind": "~",
       "subject": "example/tools:skill/beta"
+    },
+    {
+      "detail": "SKILL.md",
+      "kind": "~",
+      "subject": "example/tools:skill/gamma"
     }
   ],
   "filesOmitted": 0,
   "legal": [],
   "lineage": [],
+  "linkTargetChanges": [
+    {
+      "detail": "SKILL.md: ../../docs/setup.md -> docs/setup.md",
+      "kind": "changed",
+      "subject": "example/tools:skill/gamma"
+    }
+  ],
   "marker": "<!-- ai-skills-repin vendor=example revision=89abcdef0123456789abcdef0123456789abcdef -->",
   "pin": {
     "compare": "https://github.com/owner/example/compare/0123456789abcdef0123456789abcdef01234567...89abcdef0123456789abcdef0123456789abcdef",
@@ -63,7 +81,8 @@
       "kind": "raw",
       "original": "../../assets/logo.png",
       "result": "https://raw.githubusercontent.com/owner/example/89abcdef0123456789abcdef0123456789abcdef/assets/logo.png",
-      "target": "assets/logo.png"
+      "target": "assets/logo.png",
+      "targetDigest": "sha256:33d8344a7135c42aa3876706b908f95b702d83ff53e05e4aaff17c07bf67a98e"
     },
     {
       "capability": "example/tools:skill/alpha",
@@ -71,14 +90,25 @@
       "kind": "blob",
       "original": "../../docs/guide.md#use",
       "result": "https://github.com/owner/example/blob/89abcdef0123456789abcdef0123456789abcdef/docs/guide.md#use",
-      "target": "docs/guide.md"
+      "target": "docs/guide.md",
+      "targetDigest": "sha256:2e8faaa5c331ce0718e04ada7cce3feaa5b675d2f44bbaf0a56b809a136f7563"
+    },
+    {
+      "capability": "example/tools:skill/gamma",
+      "file": "SKILL.md",
+      "kind": "blob",
+      "original": "../../docs/setup.md",
+      "result": "https://github.com/owner/example/blob/89abcdef0123456789abcdef0123456789abcdef/docs/setup.md",
+      "target": "docs/setup.md",
+      "targetDigest": "sha256:1a4182456dfbff46ad752a6f8fce2823b5e99ad55309e773bd37063b44832ff3"
     }
   ],
+  "rewrittenLinksOmitted": 0,
   "selectors": [
     {
       "detail": "",
       "location": "mapping.packages[tools].skills",
-      "matches": 2,
+      "matches": 3,
       "selector": "*",
       "status": "ok"
     },
@@ -92,7 +122,7 @@
     {
       "detail": "",
       "location": "mapping.skillRoots",
-      "matches": 2,
+      "matches": 3,
       "selector": "skills",
       "status": "ok"
     }
@@ -100,7 +130,8 @@
   "semver": {
     "level": "patch",
     "reasons": [
-      "Content or metadata changed: example/tools:skill/beta"
+      "Content or metadata changed: example/tools:skill/beta",
+      "Content or metadata changed: example/tools:skill/gamma"
     ]
   },
   "status": "updated",

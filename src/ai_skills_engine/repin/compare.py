@@ -168,4 +168,7 @@ def compare(
             after_artifacts=after.artifact_digests,
         ),
         links=link_records(new),
+        link_targets=index_diff.link_target_changes(
+            before=old, after=new, applied=applied
+        ),
     )

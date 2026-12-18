@@ -544,6 +544,63 @@ def source_moves(
     )
 
 
+def link_target_changes(
+    *,
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+    applied: Mapping[str, str],
+) -> tuple[Change, ...]:
+    """List rewritten links whose target content changed between the pins.
+
+    A capability's own bytes can stay equal while a document it links to
+    changes upstream. The link records carry a digest of each target at its
+    pin, so such a change is reported even when the capability is not.
+
+    Args:
+        before: Vendor-scoped previous index.
+        after: Vendor-scoped current index.
+        applied: Declared renames already applied.
+
+    Returns:
+        Sorted ``changed`` lines: capability, file, destination and target.
+    """
+    old, new = capabilities(before), capabilities(after)
+    pairs = [(key, key) for key in old.keys() & new.keys()]
+    pairs.extend(applied.items())
+    lines = []
+    for source, target in pairs:
+        previous = _target_digests(old[source])
+        for key, (path, digest) in _target_digests(new[target]).items():
+            if key in previous and previous[key] != (path, digest):
+                file, original = key
+                lines.append(
+                    Change(
+                        subject=target,
+                        kind="changed",
+                        detail=f"{file}: {original} -> {path}",
+                    )
+                )
+    return tuple(sorted(lines))
+
+
+def _target_digests(
+    record: Mapping[str, Any],
+) -> dict[tuple[str, str], tuple[str, str]]:
+    """Index rewritten links by file and destination.
+
+    Args:
+        record: Capability record.
+
+    Returns:
+        ``(file, original)`` to ``(target, targetDigest)``.
+    """
+    return {
+        (item["file"], link["original"]): (link["target"], link.get("targetDigest"))
+        for item in record.get("links", ())
+        for link in item.get("rewritten", ())
+    }
+
+
 def legal_changes(
     *, before: Mapping[str, Any], after: Mapping[str, Any]
 ) -> tuple[Change, ...]:

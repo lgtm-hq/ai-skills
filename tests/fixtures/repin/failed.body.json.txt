@@ -7,6 +7,7 @@
   "collisions": [],
   "coverage": [],
   "deadUpstreamLinks": [],
+  "deadUpstreamLinksOmitted": 0,
   "digests": [],
   "drift": [
     {
@@ -24,6 +25,7 @@
   "filesOmitted": 0,
   "legal": [],
   "lineage": [],
+  "linkTargetChanges": [],
   "marker": "<!-- ai-skills-repin vendor=example revision=89abcdef0123456789abcdef0123456789abcdef -->",
   "pin": {
     "compare": "https://github.com/owner/example/compare/0123456789abcdef0123456789abcdef01234567...89abcdef0123456789abcdef0123456789abcdef",
@@ -34,6 +36,7 @@
   "repo": "owner/example",
   "resources": [],
   "rewrittenLinks": [],
+  "rewrittenLinksOmitted": 0,
   "selectors": [
     {
       "detail": "",

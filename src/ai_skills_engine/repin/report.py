@@ -34,6 +34,8 @@ class RepinReport:
         links: Vendor Markdown destinations outside the payload at the new
             revision, rewritten to pinned upstream URLs or left as dead
             (ADR 0012 section 3), one flattened record each.
+        link_targets: Rewritten links whose target content changed between
+            the two pins, even when the linking file did not.
     """
 
     pin: VendorPin
@@ -52,6 +54,7 @@ class RepinReport:
     drift: tuple[Drift, ...] = ()
     digests: tuple[Change, ...] = ()
     links: tuple[Mapping[str, Any], ...] = ()
+    link_targets: tuple[Change, ...] = ()
 
     @property
     def failed(self) -> bool:

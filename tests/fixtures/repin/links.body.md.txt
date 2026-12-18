@@ -11,10 +11,12 @@
 Level: **patch**
 
 - Content or metadata changed: example/tools:skill/beta
+- Content or metadata changed: example/tools:skill/gamma
 
 ### Capabilities
 
 - changed `example/tools:skill/beta` (skill: sourceTreeDigest, treeDigest)
+- changed `example/tools:skill/gamma` (skill: links, treeDigest)
 
 #### Unapplied: identical content at a new ID
 
@@ -24,19 +26,26 @@ None.
 
 - `example/tools:skill/beta`
   - `~` `SKILL.md`
+- `example/tools:skill/gamma`
+  - `~` `SKILL.md`
 
 ### Rewritten links
 
-Count: 2
+Count: 3
 
 - `example/tools:skill/alpha` `SKILL.md`: `../../assets/logo.png` → https://raw.githubusercontent.com/owner/example/89abcdef0123456789abcdef0123456789abcdef/assets/logo.png
 - `example/tools:skill/alpha` `SKILL.md`: `../../docs/guide.md#use` → https://github.com/owner/example/blob/89abcdef0123456789abcdef0123456789abcdef/docs/guide.md#use
+- `example/tools:skill/gamma` `SKILL.md`: `../../docs/setup.md` → https://github.com/owner/example/blob/89abcdef0123456789abcdef0123456789abcdef/docs/setup.md
 
 ### Dead upstream links
 
 Count: 1
 
 - `example/tools:skill/beta` `SKILL.md`: `../../docs/gone.md` (missing)
+
+### Link target changes
+
+- `example/tools:skill/gamma` `SKILL.md: ../../docs/setup.md -> docs/setup.md`
 
 ### Resources
 
@@ -52,7 +61,7 @@ None.
 
 ### Coverage
 
-- count `capabilities` (2 -> 2)
+- count `capabilities` (3 -> 3)
 
 ### Collisions
 
@@ -60,9 +69,9 @@ None.
 
 ### Selectors
 
-- `mapping.packages[tools].skills` `*`: 2 match(es), ok
+- `mapping.packages[tools].skills` `*`: 3 match(es), ok
 - `mapping.packages[tools].skillsRoot` `skills`: 1 match(es), ok
-- `mapping.skillRoots` `skills`: 2 match(es), ok
+- `mapping.skillRoots` `skills`: 3 match(es), ok
 
 ### Path drift
 
@@ -70,7 +79,7 @@ None.
 
 ### Digests
 
-- artifactDigest `example/tools` (sha256:5248e812caff9a35da1c462f81efdaa8405b11e99e7d8f9b01b9de8dff7c44f9 -> sha256:a297091ca123618d1dbe7bb24ac20c3da4607ec5c892301a2818aee937608ec4)
-- treeDigest `example/tools` (sha256:792a87353c65b8c1317986456b2678c2182e21442568431b42aae0c79868ed9a -> sha256:4e84b19b495866e62511554e2f5cbbd5d39a37dad5449c3cd5d0ad3ecf5a4d2b)
+- artifactDigest `example/tools` (sha256:ed5be933effd7628bda4293eaa789056f8b87d553a4fe8e71946ff7240f4cc72 -> sha256:c45c1ea85d2bb5ba03f119ca24936a5f84bbf87df82179aafd04f46df9540cd4)
+- treeDigest `example/tools` (sha256:2c67015b9f3b59075d91ab800352e0aca5656eac002236a0f8aa316d5e8df565 -> sha256:696e8c83de8597169b0e39346b9c60c4ac81b77b4ae6543d76a1339fc436c38d)
 
 <!-- ai-skills-repin vendor=example revision=89abcdef0123456789abcdef0123456789abcdef -->
