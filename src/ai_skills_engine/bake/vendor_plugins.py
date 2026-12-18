@@ -64,6 +64,7 @@ from ai_skills_engine.registry.safe_tree import (
 from ai_skills_engine.registry.upstream_surfaces import (
     UpstreamSurface,
     find_upstream_surfaces,
+    render_upstream_surfaces,
     surfaces_from_json,
     surfaces_to_json,
 )
@@ -247,7 +248,9 @@ def collect_bake(
             ingested_counts=ingested_counts,
             fetched_vendors=fetched,
             collisions=skill_collisions,
-            upstream_surfaces=upstream_surfaces,
+            upstream_section=tuple(
+                render_upstream_surfaces(surfaces=upstream_surfaces)
+            ),
             agent_collisions=agent_collisions,
             explode_name_count=explode_name_count,
             ingest_checks=ingest_checks,
@@ -1009,9 +1012,13 @@ def _assert_coverage_matches_tree(
         ingested_counts=ingested_counts,
         fetched_vendors=frozenset(fetched_vendors),
         collisions=tuple(collisions),
-        upstream_surfaces=surfaces_from_json(
-            value=inputs["upstreamSurfaces"],
-            fetched_vendors=frozenset(fetched_vendors),
+        upstream_section=tuple(
+            render_upstream_surfaces(
+                surfaces=surfaces_from_json(
+                    value=inputs.get("upstreamSurfaces"),
+                    fetched_vendors=frozenset(fetched_vendors),
+                )
+            )
         ),
         agent_collisions=tuple(agent_collision_lines),
         explode_name_count=explode_name_count,

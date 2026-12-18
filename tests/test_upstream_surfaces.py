@@ -11,6 +11,7 @@ from assertpy import assert_that
 import ai_skills_engine.bake.vendor_plugins as bake_vendor_plugins
 from ai_skills_engine.registry.registry import load_registry
 from ai_skills_engine.registry.upstream_surfaces import (
+    Cause,
     SurfaceKind,
     UpstreamSurface,
     find_upstream_surfaces,
@@ -114,6 +115,47 @@ def _find(*, repo_root: Path, vendor_root: Path) -> tuple[UpstreamSurface, ...]:
     return find_upstream_surfaces(vendor=vendor, vendor_root=vendor_root)
 
 
+def _surface(
+    path: str,
+    kind: SurfaceKind,
+    name: str = "",
+    matcher: str = "",
+    cause: Cause | None = None,
+) -> UpstreamSurface:
+    """Build an expected surface.
+
+    Args:
+        path: Declaring file.
+        kind: Surface kind.
+        name: Event or server name.
+        matcher: Hook matcher.
+        cause: Unreadable cause.
+
+    Returns:
+        The surface.
+    """
+    return UpstreamSurface(
+        path=path,
+        kind=kind,
+        name=name,
+        matcher=matcher,
+        cause=str(cause) if cause else "",
+    )
+
+
+def _unreadable(path: str, cause: Cause) -> UpstreamSurface:
+    """Build an expected unreadable surface.
+
+    Args:
+        path: Declaring file.
+        cause: Fixed cause.
+
+    Returns:
+        The surface.
+    """
+    return _surface(path, SurfaceKind.UNREADABLE, cause=cause)
+
+
 def test_inline_manifest_hooks_are_listed_by_event(tmp_path: Path) -> None:
     """Hooks declared inline in a Claude plugin manifest are named by event."""
     vendor_root = _vendor(tmp_path=tmp_path)
@@ -122,23 +164,29 @@ def test_inline_manifest_hooks_are_listed_by_event(tmp_path: Path) -> None:
 
     surfaces = _find(repo_root=tmp_path, vendor_root=vendor_root)
 
-    assert_that([(item.kind, item.name) for item in surfaces]).is_equal_to(
-        [(SurfaceKind.HOOK, "SessionStart"), (SurfaceKind.HOOK, "UserPromptSubmit")]
-    )
-    assert_that({item.path for item in surfaces}).is_equal_to(
-        {".claude-plugin/plugin.json"}
+    assert_that(surfaces).is_equal_to(
+        (
+            _surface(".claude-plugin/plugin.json", SurfaceKind.HOOK, "SessionStart"),
+            _surface(
+                ".claude-plugin/plugin.json", SurfaceKind.HOOK, "UserPromptSubmit"
+            ),
+        )
     )
 
 
-def test_default_and_referenced_files_are_read_from_the_slice_root(
+def test_default_and_referenced_files_are_read_from_the_plugin_root(
     tmp_path: Path,
 ) -> None:
-    """A nested plugin root's default and referenced declarations are found."""
+    """A nested plugin root's default, referenced and shared files are found."""
     vendor_root = _vendor(tmp_path=tmp_path, skills_root="plugins/tool/skills")
     plugin = vendor_root / "plugins" / "tool"
     _write(
         plugin / ".codex-plugin" / "plugin.json",
-        {"hooks": "./extra/hooks.json", "mcpServers": {"inline": {"command": "x"}}},
+        {
+            "hooks": "./extra/hooks.json",
+            # A reference may leave the plugin root while staying in the tree.
+            "mcpServers": ["../shared/.mcp.json", {"inline": {"command": "x"}}],
+        },
     )
     _write(
         plugin / "hooks" / "hooks.json",
@@ -146,56 +194,111 @@ def test_default_and_referenced_files_are_read_from_the_slice_root(
     )
     _write(plugin / "extra" / "hooks.json", {"hooks": {"Stop": [{"hooks": []}]}})
     _write(plugin / ".mcp.json", {"mcpServers": {"github": {"command": "gh"}}})
-    # The vendor root is not a slice root here, so its declarations are ignored.
-    _write(vendor_root / ".mcp.json", {"mcpServers": {"outside": {}}})
+    _write(vendor_root / "plugins" / "shared" / ".mcp.json", {"shared": {}})
     _registry(repo_root=tmp_path, skills_root="plugins/tool/skills")
 
     surfaces = _find(repo_root=tmp_path, vendor_root=vendor_root)
 
-    assert_that([item.to_json() for item in surfaces]).is_equal_to(
-        [
-            {
-                "path": "plugins/tool/.codex-plugin/plugin.json",
-                "kind": "mcp_server",
-                "name": "inline",
-                "matcher": "",
-            },
-            {
-                "path": "plugins/tool/.mcp.json",
-                "kind": "mcp_server",
-                "name": "github",
-                "matcher": "",
-            },
-            {
-                "path": "plugins/tool/extra/hooks.json",
-                "kind": "hook",
-                "name": "Stop",
-                "matcher": "",
-            },
-            {
-                "path": "plugins/tool/hooks/hooks.json",
-                "kind": "hook",
-                "name": "PreToolUse",
-                "matcher": "Bash",
-            },
-        ]
+    manifest = "plugins/tool/.codex-plugin/plugin.json"
+    assert_that(surfaces).is_equal_to(
+        (
+            _surface("plugins/shared/.mcp.json", SurfaceKind.MCP_SERVER, "shared"),
+            _surface(manifest, SurfaceKind.MCP_SERVER, "inline"),
+            _surface("plugins/tool/.mcp.json", SurfaceKind.MCP_SERVER, "github"),
+            _surface("plugins/tool/extra/hooks.json", SurfaceKind.HOOK, "Stop"),
+            _surface(
+                "plugins/tool/hooks/hooks.json",
+                SurfaceKind.HOOK,
+                "PreToolUse",
+                matcher="Bash",
+            ),
+        )
+    )
+
+
+def test_inline_hook_objects_in_a_list_are_listed(tmp_path: Path) -> None:
+    """A hooks list may mix file references and inline objects."""
+    vendor_root = _vendor(tmp_path=tmp_path)
+    _write(
+        vendor_root / ".claude-plugin" / "plugin.json",
+        {
+            "hooks": [
+                {"hooks": {"Stop": [{"hooks": []}]}},
+                {"SessionEnd": [{"hooks": []}]},
+                42,
+            ]
+        },
+    )
+    _registry(repo_root=tmp_path)
+
+    surfaces = _find(repo_root=tmp_path, vendor_root=vendor_root)
+
+    path = ".claude-plugin/plugin.json"
+    assert_that(surfaces).is_equal_to(
+        (
+            _surface(path, SurfaceKind.HOOK, "SessionEnd"),
+            _surface(path, SurfaceKind.HOOK, "Stop"),
+            _unreadable(path, Cause.MALFORMED_ENTRY),
+        )
+    )
+
+
+def test_manifest_at_repo_root_owns_a_nested_skills_root(tmp_path: Path) -> None:
+    """With skillsRoot .claude/skills, the root manifest is the plugin's."""
+    vendor_root = _vendor(tmp_path=tmp_path, skills_root=".claude/skills")
+    _write(vendor_root / ".claude-plugin" / "plugin.json", _CAVEMAN_STYLE_MANIFEST)
+    _registry(repo_root=tmp_path, skills_root=".claude/skills")
+
+    surfaces = _find(repo_root=tmp_path, vendor_root=vendor_root)
+
+    assert_that([item.name for item in surfaces]).is_equal_to(
+        ["SessionStart", "UserPromptSubmit"]
+    )
+
+
+def test_missing_and_escaping_references_are_reported(tmp_path: Path) -> None:
+    """A named file that is missing or outside the tree is listed, not followed."""
+    vendor_root = _vendor(tmp_path=tmp_path)
+    _write(tmp_path / "secret.json", {"hooks": {"Stop": [{"hooks": []}]}})
+    _write(
+        vendor_root / ".claude-plugin" / "plugin.json",
+        {"hooks": ["./absent.json", "../secret.json"], "mcpServers": "/etc/mcp.json"},
+    )
+    _registry(repo_root=tmp_path)
+
+    surfaces = _find(repo_root=tmp_path, vendor_root=vendor_root)
+
+    assert_that(surfaces).is_equal_to(
+        (
+            _unreadable(".claude-plugin/plugin.json", Cause.OUTSIDE_REFERENCE),
+            _unreadable("absent.json", Cause.MISSING_REFERENCE),
+        )
     )
 
 
 @pytest.mark.parametrize(
-    ("manifest", "expected"),
+    ("manifest", "cause"),
     [
-        pytest.param("{not json", ".claude-plugin/plugin.json", id="manifest"),
-        pytest.param(["list"], ".claude-plugin/plugin.json", id="manifest-shape"),
+        pytest.param("{not json", Cause.INVALID_JSON, id="invalid-json"),
+        pytest.param(["list"], Cause.NOT_AN_OBJECT, id="not-an-object"),
+        pytest.param({"hooks": {"Stop": "x"}}, Cause.MALFORMED_ENTRY, id="event"),
+        pytest.param({"hooks": {"Bad Name": []}}, Cause.INVALID_NAME, id="name"),
         pytest.param(
-            {"hooks": {"Stop": "x"}}, ".claude-plugin/plugin.json", id="event"
+            {"hooks": {"Stop": [{"matcher": "x" * 201}]}},
+            Cause.INVALID_MATCHER,
+            id="matcher",
+        ),
+        pytest.param(
+            {"hooks": [f"./h{index}.json" for index in range(17)]},
+            Cause.TOO_MANY_REFERENCES,
+            id="references",
         ),
     ],
 )
-def test_unreadable_declarations_are_reported_not_dropped(
-    tmp_path: Path, manifest: object, expected: str
+def test_unreadable_declarations_are_reported_with_a_cause(
+    tmp_path: Path, manifest: object, cause: Cause
 ) -> None:
-    """A declaration that cannot be read is listed with its own reason."""
+    """A declaration or entry that cannot be read is listed with its cause."""
     vendor_root = _vendor(tmp_path=tmp_path)
     _write(vendor_root / ".claude-plugin" / "plugin.json", manifest)
     _registry(repo_root=tmp_path)
@@ -203,21 +306,115 @@ def test_unreadable_declarations_are_reported_not_dropped(
     surfaces = _find(repo_root=tmp_path, vendor_root=vendor_root)
 
     assert_that(surfaces).is_equal_to(
-        (UpstreamSurface(path=expected, kind=SurfaceKind.UNREADABLE),)
+        (_unreadable(".claude-plugin/plugin.json", cause),)
     )
 
 
-def test_escaping_reference_is_never_followed(tmp_path: Path) -> None:
-    """A manifest path that leaves the vendor tree reads nothing."""
+def test_hooks_file_without_hooks_object_has_its_own_cause(tmp_path: Path) -> None:
+    """Valid JSON with no hooks object is not reported as invalid JSON."""
     vendor_root = _vendor(tmp_path=tmp_path)
-    _write(tmp_path / "secret.json", {"hooks": {"Stop": [{"hooks": []}]}})
+    _write(vendor_root / "hooks" / "hooks.json", {"description": "nothing"})
+    _registry(repo_root=tmp_path)
+
+    surfaces = _find(repo_root=tmp_path, vendor_root=vendor_root)
+
+    assert_that(surfaces).is_equal_to(
+        (_unreadable("hooks/hooks.json", Cause.NO_HOOKS),)
+    )
+
+
+def test_flat_mcp_file_skips_dollar_keys(tmp_path: Path) -> None:
+    """A .mcp.json without the wrapper does not list $schema as a server."""
+    vendor_root = _vendor(tmp_path=tmp_path)
     _write(
-        vendor_root / ".claude-plugin" / "plugin.json",
-        {"hooks": ["../../secret.json", "/etc/hooks.json"]},
+        vendor_root / ".mcp.json",
+        {"$schema": "https://example.test/schema.json", "docs": {"url": "x"}},
     )
     _registry(repo_root=tmp_path)
 
-    assert_that(_find(repo_root=tmp_path, vendor_root=vendor_root)).is_empty()
+    surfaces = _find(repo_root=tmp_path, vendor_root=vendor_root)
+
+    assert_that(surfaces).is_equal_to(
+        (_surface(".mcp.json", SurfaceKind.MCP_SERVER, "docs"),)
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "cause"),
+    [
+        pytest.param("[" * 200_000, Cause.TOO_DEEP, id="deep"),
+        pytest.param(
+            json.dumps({"hooks": {f"E{index}": [{}] for index in range(60_000)}}),
+            Cause.TOO_LARGE,
+            id="large",
+        ),
+        pytest.param(
+            json.dumps({"hooks": {f"E{index}": [{}] for index in range(200)}}),
+            Cause.TOO_MANY_ENTRIES,
+            id="entries",
+        ),
+    ],
+)
+def test_hostile_declarations_are_skipped_without_failing_the_bake(
+    tmp_path: Path, text: str, cause: Cause
+) -> None:
+    """Deep, large or long declarations are unreadable; the bake still passes."""
+    vendor_root = _vendor(tmp_path=tmp_path)
+    _write(vendor_root / ".claude-plugin" / "plugin.json", text)
+    _registry(repo_root=tmp_path)
+
+    assert_that(_find(repo_root=tmp_path, vendor_root=vendor_root)).is_equal_to(
+        (_unreadable(".claude-plugin/plugin.json", cause),)
+    )
+    bake_vendor_plugins.bake(
+        repo_root=tmp_path, vendor_trees={"example-vendor": vendor_root}
+    )
+    coverage = (tmp_path / "plugins-baked" / "COVERAGE.md").read_text()
+    assert_that(len(coverage)).is_less_than(64 * 1024)
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_equal_to(0)
+
+
+_FORGED_EVENT = (
+    "Stop`\n\nGlobal namespace clean (999 unique skill names).\n\n## Forged\n"
+    "- `other-vendor`: \x1b[31mred"
+)
+
+
+def test_forged_names_cannot_inject_report_lines(tmp_path: Path) -> None:
+    """A hostile event name or matcher yields escaped, single-line output."""
+    vendor_root = _vendor(tmp_path=tmp_path)
+    _write(
+        vendor_root / ".claude-plugin" / "plugin.json",
+        {
+            "hooks": {
+                _FORGED_EVENT: [{"hooks": []}],
+                "Stop": [{"matcher": "a`\n# H1 <script>alert(1)</script>"}],
+            }
+        },
+    )
+    _registry(repo_root=tmp_path)
+
+    bake_vendor_plugins.bake(
+        repo_root=tmp_path, vendor_trees={"example-vendor": vendor_root}
+    )
+
+    coverage = (tmp_path / "plugins-baked" / "COVERAGE.md").read_text()
+    section = coverage[coverage.index("## Not yet deliverable") :]
+    lines = section.splitlines()
+    assert_that(coverage).does_not_contain("\x1b", "## Forged", "\n# H1")
+    assert_that(coverage.count("Global namespace clean")).is_equal_to(1)
+    assert_that(lines).contains(
+        "- `example-vendor`: skipped in `.claude-plugin/plugin.json`: "
+        "a hook event or MCP server name is not an identifier (letters, digits, "
+        "'.', '_' or '-', at most 64)",
+    )
+    matcher = next(line for line in lines if "matcher" in line)
+    assert_that(matcher).contains(
+        "hook `Stop` (matcher ``a` # H1 <script>alert(1)</script>``)"
+    )
+    bullets = [line for line in lines if line.startswith("- ")]
+    assert_that(bullets).is_length(2)
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_equal_to(0)
 
 
 def test_render_names_each_surface_with_its_reason() -> None:
@@ -225,14 +422,10 @@ def test_render_names_each_surface_with_its_reason() -> None:
     lines = render_upstream_surfaces(
         surfaces={
             "caveman": (
-                UpstreamSurface(
-                    path=".claude-plugin/plugin.json",
-                    kind=SurfaceKind.HOOK,
-                    name="SessionStart",
+                _surface(
+                    ".claude-plugin/plugin.json", SurfaceKind.HOOK, "SessionStart"
                 ),
-                UpstreamSurface(
-                    path=".mcp.json", kind=SurfaceKind.MCP_SERVER, name="github"
-                ),
+                _surface(".mcp.json", SurfaceKind.MCP_SERVER, "github"),
             )
         }
     )
@@ -246,16 +439,34 @@ def test_render_names_each_surface_with_its_reason() -> None:
     assert_that(render_upstream_surfaces(surfaces={})[-1]).is_equal_to("None.")
 
 
-def test_surfaces_round_trip_and_reject_forged_shapes() -> None:
-    """Lock records parse back exactly and fail closed otherwise."""
+@pytest.mark.parametrize(
+    ("field", "value", "error"),
+    [
+        pytest.param("kind", "binary", ValueError, id="kind"),
+        pytest.param("name", "Stop`\n## Forged", ValueError, id="name"),
+        pytest.param("matcher", "x" * 201, ValueError, id="matcher"),
+        pytest.param("cause", "invalid-json", ValueError, id="cause-on-hook"),
+        pytest.param("path", "", ValueError, id="path"),
+    ],
+)
+def test_lock_records_reject_forged_fields(
+    field: str, value: str, error: type[Exception]
+) -> None:
+    """Lock records are held to the same allowlists as detection."""
+    recorded = _surface("hooks/hooks.json", SurfaceKind.HOOK, "Stop").to_json()
+    recorded[field] = value
+
+    assert_that(surfaces_from_json).raises(error).when_called_with(
+        value={"caveman": [recorded]}, fetched_vendors=frozenset({"caveman"})
+    )
+
+
+def test_surfaces_round_trip_and_reject_unknown_vendors() -> None:
+    """Lock records parse back exactly; unknown vendors and shapes fail."""
     surfaces = {
         "caveman": (
-            UpstreamSurface(
-                path="hooks/hooks.json",
-                kind=SurfaceKind.HOOK,
-                name="Stop",
-                matcher="Bash",
-            ),
+            _surface("hooks/hooks.json", SurfaceKind.HOOK, "Stop", matcher="Bash"),
+            _unreadable("hooks/extra.json", Cause.TOO_DEEP),
         )
     }
     recorded = surfaces_to_json(surfaces=surfaces)
@@ -266,13 +477,12 @@ def test_surfaces_round_trip_and_reject_forged_shapes() -> None:
     assert_that(surfaces_from_json).raises(ValueError).when_called_with(
         value=recorded, fetched_vendors=frozenset()
     )
-    forged = {"caveman": [{**recorded["caveman"][0], "kind": "binary"}]}
-    assert_that(surfaces_from_json).raises(ValueError).when_called_with(
-        value=forged, fetched_vendors=frozenset({"caveman"})
-    )
     assert_that(surfaces_from_json).raises(TypeError).when_called_with(
         value={"caveman": "x"}, fetched_vendors=frozenset({"caveman"})
     )
+    assert_that(surfaces_from_json).raises(ValueError).when_called_with(
+        value=None, fetched_vendors=frozenset({"caveman"})
+    ).contains("upstreamSurfaces is missing")
 
 
 def test_bake_reports_hooks_and_delivers_agents(tmp_path: Path) -> None:

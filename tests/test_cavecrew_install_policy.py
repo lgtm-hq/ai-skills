@@ -1,4 +1,4 @@
-"""Installing cavecrew under a policy without specialists fails and writes nothing."""
+"""Installing caveman under a policy without specialists leaves cavecrew out."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import pytest
 from artifact_helpers import bake_fixture
 from assertpy import assert_that
 from install_helpers import profile_path, run
-from inventory_helpers import snapshot
 
 from ai_skills_engine.manifest.edit import dump_document
 
@@ -24,6 +23,8 @@ _POLICY_API = "apiVersion: ai-skills.dev/policy/v1\n"
 def _cavecrew_artifact(*, source: Path, destination: Path) -> Path:
     """Build a caveman-shaped artifact: cavecrew requires three agents.
 
+    The package also has a plain ``caveman`` skill that needs nothing blocked.
+
     Args:
         source: Empty directory for the publication.
         destination: Artifact output directory.
@@ -31,14 +32,16 @@ def _cavecrew_artifact(*, source: Path, destination: Path) -> Path:
     Returns:
         Artifact directory.
     """
-    skill = source / "skills" / "cavecrew"
-    skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text(
-        "---\nname: cavecrew\ndescription: Delegate to the crew.\n---\n\n# Crew\n"
-    )
+    for name in ("cavecrew", "caveman"):
+        skill = source / "skills" / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Fixture.\n---\n\n# {name}\n"
+        )
     (source / "agents").mkdir()
     capabilities: list[dict[str, object]] = [
-        {"id": "cavecrew", "path": "skills/cavecrew", "requires": list(_AGENTS)}
+        {"id": "cavecrew", "path": "skills/cavecrew", "requires": list(_AGENTS)},
+        {"id": "caveman", "path": "skills/caveman"},
     ]
     for agent in _AGENTS:
         name = agent.rsplit("/", 1)[1]
@@ -61,14 +64,14 @@ def _cavecrew_artifact(*, source: Path, destination: Path) -> Path:
 
 
 @pytest.mark.parametrize("layer", ["repository", "explicit", "profile"])
-def test_install_refuses_cavecrew_naming_agents_role_and_policy_source(
+def test_install_leaves_cavecrew_out_naming_agents_role_and_policy_source(
     tmp_path: Path,
     consumer: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     layer: str,
 ) -> None:
-    """The closure error names each agent, the role and the blocking source."""
+    """Install keeps the rest, reports cavecrew with the blocking rule only."""
     artifacts = _cavecrew_artifact(
         source=tmp_path / "src", destination=tmp_path / "out"
     )
@@ -90,24 +93,31 @@ def test_install_refuses_cavecrew_naming_agents_role_and_policy_source(
             "apiVersion: ai-skills.dev/selection/v1\npolicy:\n"
             "  apiVersion: ai-skills.dev/policy/v1\n  roles: {allow: [skill]}\n"
         )
-    before = snapshot(consumer, work, artifacts)
 
     status, report, error = run(capsys, "install", "--artifacts", str(artifacts))
 
-    assert_that(status).is_equal_to(1)
-    assert_that(report).is_none()
+    assert_that(status).described_as(error).is_zero()
+    assert_that(report).is_not_none()
+    report = report or {}
+    assert_that(report["kept"]["capabilities"]).is_equal_to(
+        ["caveman/caveman:skill/caveman"]
+    )
     rule = (
         f"role specialist excluded by consumer policy.roles in {source} "
         "(allows: skill)"
     )
-    for agent in _AGENTS:
-        assert_that(error).contains(
-            f"caveman/caveman:skill/cavecrew -> {agent} ({agent} policy-blocked: "
-            + rule
-        )
-    if layer != "explicit":
-        assert_that(error).does_not_contain(str(permissive))
-    assert_that(snapshot(consumer, work, artifacts)).is_equal_to(before)
-    assert_that(sorted(path.name for path in work.iterdir())).is_equal_to(
-        ["ai-skills.yaml"] if layer == "repository" else []
+    removed = report["removed"]
+    assert_that(removed["caveman/caveman:skill/cavecrew"]).is_equal_to(
+        f"policy-blocked: requires {', '.join(_AGENTS)}; {rule}"
     )
+    for agent in _AGENTS:
+        assert_that(removed[agent]).is_equal_to(f"policy-blocked: {rule}")
+    if layer != "explicit":
+        assert_that(str(report)).does_not_contain(str(permissive))
+    written = [
+        path
+        for home in (consumer, work)
+        for path in home.rglob("*")
+        if "cavecrew" in path.relative_to(home).as_posix()
+    ]
+    assert_that(written).is_empty()

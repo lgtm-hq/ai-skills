@@ -38,18 +38,72 @@ def _caveman_package(data: dict[str, Any]) -> dict[str, Any]:
     return package
 
 
-def _lock_capabilities() -> dict[str, dict[str, Any]]:
-    """Index every capability recorded in the committed lock by ID.
+def _lock_capabilities(path: Path) -> dict[str, dict[str, Any]]:
+    """Index every capability recorded in a lock by ID.
+
+    Args:
+        path: Lock file.
 
     Returns:
         Capability records keyed by ID.
     """
-    lock = json.loads((_ROOT / "ai-skills.lock").read_text(encoding="utf-8"))
+    lock = json.loads(path.read_text(encoding="utf-8"))
     return {
         record["id"]: record
         for package in lock["packages"]
         for record in package.get("capabilities", ())
     }
+
+
+def _regenerate_caveman_lock(tmp_path: Path) -> Path:
+    """Lock the real caveman mapping against a caveman-shaped vendor tree.
+
+    The consumer copies caveman's entry from the catalog manifest, without
+    its documentation resources, and the lock is built by the real CLI.
+
+    Args:
+        tmp_path: Private directory; the source cache is already isolated.
+
+    Returns:
+        The regenerated lock path.
+    """
+    vendor = tmp_path / "vendor"
+    for name in ("cavecrew", "caveman"):
+        (vendor / "skills" / name).mkdir(parents=True)
+        (vendor / "skills" / name / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Fixture.\n---\n\n# {name}\n"
+        )
+    (vendor / "agents").mkdir()
+    for name in _AGENTS:
+        (vendor / "agents" / f"{name}.md").write_text(
+            f"---\nname: {name}\ndescription: Crew agent.\n---\n\n# {name}\n"
+        )
+    (vendor / "LICENSE").write_text("MIT License\n")
+    entry = copy.deepcopy(
+        next(
+            item
+            for item in read_document(_ROOT / "ai-skills.yaml")["vendors"]
+            if item["id"] == "caveman"
+        )
+    )
+    entry["mapping"]["packages"][0].pop("artifactResources")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "ai-skills.yaml").write_text(
+        dump_document(
+            {
+                "apiVersion": "ai-skills.dev/v1",
+                "publisher": {"id": "consumer", "repo": "fixture/consumer"},
+                "vendors": [entry],
+            }
+        )
+    )
+    assert_that(
+        cli.main(
+            ["--repo-root", str(repo), "lock", "--vendor-root", f"caveman={vendor}"]
+        )
+    ).is_zero()
+    return repo / "ai-skills.lock"
 
 
 def test_manifest_declares_agents_and_the_cavecrew_requirement() -> None:
@@ -62,21 +116,24 @@ def test_manifest_declares_agents_and_the_cavecrew_requirement() -> None:
     )
 
 
-def test_lock_records_specialists_with_agent_lineage() -> None:
-    """Each agent is a specialist whose upstream lineage is agents/<name>.md."""
-    capabilities = _lock_capabilities()
+def test_regenerated_lock_has_specialists_and_cavecrew_closure(
+    tmp_path: Path,
+) -> None:
+    """A fresh lock of the caveman mapping matches the committed lock's shape."""
+    fresh = _lock_capabilities(_regenerate_caveman_lock(tmp_path))
+    committed = _lock_capabilities(_ROOT / "ai-skills.lock")
 
     for name, identity in zip(_AGENTS, _SPECIALISTS, strict=True):
-        upstream = capabilities[identity]["lineage"][0]["lineage"][0]
+        upstream = fresh[identity]["lineage"][0]["lineage"][0]
         assert_that(upstream["origin"]).is_equal_to("github.com/JuliusBrussee/caveman")
         assert_that(upstream["path"]).is_equal_to(f"agents/{name}.md")
-
-
-def test_selecting_cavecrew_pulls_in_the_three_agents() -> None:
-    """cavecrew's recorded closure contains every cavecrew agent."""
-    closure = _lock_capabilities()["caveman/caveman:skill/cavecrew"]["closure"]
-
-    assert_that(closure).contains(*_SPECIALISTS)
+        assert_that(
+            committed[identity]["lineage"][0]["lineage"][0]["path"]
+        ).is_equal_to(upstream["path"])
+        assert_that(fresh[identity]["closure"]).is_equal_to([identity])
+    cavecrew = "caveman/caveman:skill/cavecrew"
+    assert_that(fresh[cavecrew]["closure"]).is_equal_to([cavecrew, *_SPECIALISTS])
+    assert_that(committed[cavecrew]["closure"]).contains(*_SPECIALISTS)
 
 
 def test_legacy_registries_list_the_agents_on_the_caveman_plugin() -> None:
@@ -128,14 +185,18 @@ def test_legacy_writer_still_rejects_other_requires(
     )
 
 
-def _crew_consumer(*, root: Path, vendor: Path) -> tuple[str, ...]:
+def _crew_consumer(
+    *, root: Path, vendor: Path, explicit: bool = True
+) -> tuple[str, ...]:
     """Shape the inventory fixture like caveman: a skill requiring three agents.
 
-    The consumer selects only that skill and its policy allows skills alone.
+    The consumer's policy allows skills alone. It either includes that skill by
+    its exact ID or takes the whole vendor by default.
 
     Args:
         root: Consumer repository copied from the inventory fixture.
         vendor: Manifestless vendor snapshot copied from the fixture.
+        explicit: Include the skill by its exact ID instead of by default.
 
     Returns:
         The three blocked specialist IDs.
@@ -150,7 +211,8 @@ def _crew_consumer(*, root: Path, vendor: Path) -> tuple[str, ...]:
     agents = tuple(f"vendor/tools:specialist/{name}" for name in _AGENTS)
     document = read_document(root / "ai-skills.yaml")
     document["packages"][0]["include"] = []
-    document["vendors"][0]["include"] = ["vendor/tools:skill/crew"]
+    if explicit:
+        document["vendors"][0]["include"] = ["vendor/tools:skill/crew"]
     package = document["vendors"][0]["mapping"]["packages"][0]
     package["agents"] = [*package["agents"], *_AGENTS]
     package["capabilities"]["crew"] = {"requires": list(agents)}
@@ -198,3 +260,49 @@ def test_policy_without_specialist_refuses_cavecrew_naming_agents_and_policy(
     assert_that(text).contains("policy.roles in ai-skills.yaml (allows: skill)")
     assert_that(snapshot(root)).is_equal_to(before)
     assert_that((root / "ai-skills.lock").exists()).is_false()
+
+
+def test_default_selection_leaves_cavecrew_out_and_plans_the_rest(
+    inventory_repo: tuple[Path, Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A skill-only consumer taking the vendor by default still gets its skills."""
+    root, vendor = inventory_repo
+    agents = _crew_consumer(root=root, vendor=vendor, explicit=False)
+    before = snapshot(root)
+
+    status = cli.main(
+        [
+            "--repo-root",
+            str(root),
+            "plan",
+            "--json",
+            "--vendor-root",
+            f"vendor={vendor}",
+        ]
+    )
+
+    output = json.loads(capsys.readouterr().out)
+    assert_that(status).is_zero()
+    states = {item["id"]: item for item in output["capabilities"]}
+    crew = states["vendor/tools:skill/crew"]
+    assert_that(crew["state"]).is_equal_to("unsupported")
+    assert_that(crew["reason"]).contains(
+        *agents, "role specialist excluded by consumer policy.roles in ai-skills.yaml"
+    )
+    assert_that(states["vendor/tools:skill/helper"]["state"]).is_equal_to("selected")
+    codes = [item["code"] for item in output["diagnostics"]]
+    assert_that(codes).does_not_contain("selection.required-unsupported")
+    warning = next(
+        item
+        for item in output["diagnostics"]
+        if item["code"] == "selection.default-requires-blocked-role"
+    )
+    assert_that(warning["warning"]).is_true()
+    assert_that(warning["location"]).is_equal_to("vendor/tools:skill/crew")
+    assert_that(warning["message"]).contains(
+        "left out of default include vendor:vendor",
+        *agents,
+        "policy.roles in ai-skills.yaml (allows: skill)",
+    )
+    assert_that(snapshot(root)).is_equal_to(before)

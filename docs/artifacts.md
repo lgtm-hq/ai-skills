@@ -422,7 +422,13 @@ provenance: { strict: true }
 Every allow-list must match. An empty list allows nothing. Denials accumulate
 and any `strict: true` requires lineage. The engine checks the transport before
 opening the artifact directory (`file`), checks every origin in every lineage
-chain and drops disallowed roles before checking dependency closure. Artifact
+chain and drops disallowed roles before checking dependency closure. A
+capability that arrives by default (a whole vendor or package) and requires a
+disallowed role is left out too, with a warning that names the blocked
+capabilities and each `policy.roles` rule that blocks them. Install always
+selects whole packages, so this always applies there. A capability your
+manifest includes by its exact ID still fails the plan with
+`selection.required-unsupported`. Artifact
 v1 always requires lineage. The legacy gateway checks the package origin and
 skill role and refuses strict installs because its catalog lacks lineage.
 The manifest's `provenance.mode` independently controls build diagnostics.

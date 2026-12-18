@@ -4,20 +4,27 @@ ADR 0012 section 1 delivers everything in a declared slice in its own role, with
 executable surfaces denied by default under ADR 0011. Until the lifecycle and
 integration adapters exist (lgtm-hq/ai-skills#383), the bake coverage report
 lists each declared hook and MCP server as present upstream and not yet
-deliverable, so nothing is dropped silently. Declarations are read as data;
-nothing here runs vendor code.
+deliverable, so nothing is dropped silently.
+
+Declarations are vendor data, read but never run. Hook events and server names
+are accepted only as short identifiers; everything rendered is escaped. A
+declaration that is too large, too deep, too long or malformed is listed as
+unreadable with a fixed cause (ADR 0012 section 4) instead of failing the bake.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Mapping
+import posixpath
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum, auto
 from pathlib import Path, PurePosixPath
 
 from ai_skills_engine.registry.ingest_checks import read_bounded, safe_diagnostic
 from ai_skills_engine.registry.plugin_bake import expand_skills_roots
+from ai_skills_engine.registry.report_text import code_span
 from ai_skills_engine.registry.vendor import Vendor
 
 # Host plugin manifests may declare hooks and MCP servers inline or by path.
@@ -29,8 +36,16 @@ _PLUGIN_MANIFESTS = (
 # Files a Claude-format plugin loads by default from its root.
 _DEFAULT_HOOKS = "hooks/hooks.json"
 _DEFAULT_MCP = ".mcp.json"
-# A parsed value no declaration can have, so callers report it as unreadable.
-_UNREADABLE = "\x00unreadable"
+# Hook events and MCP server keys are identifiers, never prose.
+_IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+_MAX_MATCHER = 200
+_MAX_PATH = 512
+# Caps keep one hostile vendor from failing the whole bake (ADR 0012 sec. 4).
+_MAX_DECLARATION_BYTES = 256 * 1024
+_MAX_DEPTH = 64
+_MAX_ENTRIES_PER_FILE = 128
+_MAX_REFERENCES = 16
+_MAX_SURFACES_PER_VENDOR = 512
 
 
 class SurfaceKind(StrEnum):
@@ -40,6 +55,56 @@ class SurfaceKind(StrEnum):
     MCP_SERVER = auto()
     UNREADABLE = auto()
 
+
+class Cause(StrEnum):
+    """Why a declaration, or one entry in it, is listed as unreadable."""
+
+    INVALID_JSON = "invalid-json"
+    TOO_LARGE = "too-large"
+    TOO_DEEP = "too-deep"
+    TOO_MANY_ENTRIES = "too-many-entries"
+    TOO_MANY_REFERENCES = "too-many-references"
+    TOO_MANY_SURFACES = "too-many-surfaces"
+    NOT_AN_OBJECT = "not-an-object"
+    NO_HOOKS = "no-hooks"
+    MALFORMED_ENTRY = "malformed-entry"
+    INVALID_NAME = "invalid-name"
+    INVALID_MATCHER = "invalid-matcher"
+    MISSING_REFERENCE = "missing-reference"
+    OUTSIDE_REFERENCE = "outside-reference"
+    NOT_A_FILE = "not-a-file"
+
+
+_CAUSES = {
+    Cause.INVALID_JSON: "the file is not valid JSON",
+    Cause.TOO_LARGE: f"the file is larger than {_MAX_DECLARATION_BYTES} bytes",
+    Cause.TOO_DEEP: f"the JSON nests deeper than {_MAX_DEPTH} levels",
+    Cause.TOO_MANY_ENTRIES: (
+        f"the file declares more than {_MAX_ENTRIES_PER_FILE} entries"
+    ),
+    Cause.TOO_MANY_REFERENCES: (
+        f"a field references more than {_MAX_REFERENCES} declaration files"
+    ),
+    Cause.TOO_MANY_SURFACES: (
+        f"the vendor declares more than {_MAX_SURFACES_PER_VENDOR} surfaces; "
+        "the rest are not listed"
+    ),
+    Cause.NOT_AN_OBJECT: "the declaration is not a JSON object",
+    Cause.NO_HOOKS: "the JSON has no hooks object",
+    Cause.MALFORMED_ENTRY: "an entry has an unexpected shape",
+    Cause.INVALID_NAME: (
+        "a hook event or MCP server name is not an identifier "
+        "(letters, digits, '.', '_' or '-', at most 64)"
+    ),
+    Cause.INVALID_MATCHER: (
+        f"a hook matcher is not a string of at most {_MAX_MATCHER} characters"
+    ),
+    Cause.MISSING_REFERENCE: "a referenced declaration file is missing",
+    Cause.OUTSIDE_REFERENCE: (
+        "a declaration reference leaves the vendor tree and is not followed"
+    ),
+    Cause.NOT_A_FILE: "the declaration is not a regular file",
+}
 
 _REASONS = {
     SurfaceKind.HOOK: (
@@ -52,10 +117,6 @@ _REASONS = {
         "writes MCP config and a mapped vendor cannot declare integration "
         "capabilities (lgtm-hq/ai-skills#383)"
     ),
-    SurfaceKind.UNREADABLE: (
-        "declaration could not be read as JSON, so its hooks and MCP servers "
-        "are not listed; nothing from it is delivered"
-    ),
 }
 
 
@@ -65,15 +126,17 @@ class UpstreamSurface:
 
     Attributes:
         path: Declaring file, relative to the vendor root.
-        kind: Hook, MCP server or an unreadable declaration.
-        name: Hook event or MCP server key; empty for an unreadable file.
+        kind: Hook, MCP server or an unreadable declaration or entry.
+        name: Hook event or MCP server key; empty when unreadable.
         matcher: Hook tool matcher, when the declaration has one.
+        cause: Why an unreadable surface was skipped; empty otherwise.
     """
 
     path: str
     kind: SurfaceKind
     name: str = ""
     matcher: str = ""
+    cause: str = ""
 
     def to_json(self) -> dict[str, str]:
         """Serialize for ``BAKE.json`` coverage inputs.
@@ -86,6 +149,7 @@ class UpstreamSurface:
             "kind": str(self.kind),
             "name": self.name,
             "matcher": self.matcher,
+            "cause": self.cause,
         }
 
     @classmethod
@@ -101,45 +165,86 @@ class UpstreamSurface:
 
         Raises:
             TypeError: If the value is not an object of strings.
-            ValueError: If keys or the kind are unknown.
+            ValueError: If keys, kind, name, matcher, cause or path are invalid.
         """
         if not isinstance(value, dict) or any(
             not isinstance(item, str) for item in value.values()
         ):
             msg = f"{label} must be an object of strings"
             raise TypeError(msg)
-        if set(value) != {"path", "kind", "name", "matcher"}:
-            msg = f"{label} must have exactly path, kind, name and matcher"
+        if set(value) != {"path", "kind", "name", "matcher", "cause"}:
+            msg = f"{label} must have exactly path, kind, name, matcher and cause"
             raise ValueError(msg)
         if value["kind"] not in set(SurfaceKind):
             msg = f"{label} unknown kind: {value['kind']!r}"
             raise ValueError(msg)
-        return cls(
+        surface = cls(
             path=value["path"],
             kind=SurfaceKind(value["kind"]),
             name=value["name"],
             matcher=value["matcher"],
+            cause=value["cause"],
+        )
+        if not surface.valid():
+            msg = f"{label} has an invalid path, name, matcher or cause"
+            raise ValueError(msg)
+        return surface
+
+    def valid(self) -> bool:
+        """Check the invariants detection guarantees.
+
+        Returns:
+            Whether every field is within its allowlist and caps.
+        """
+        if not self.path or len(self.path) > _MAX_PATH:
+            return False
+        if self.kind is SurfaceKind.UNREADABLE:
+            return (
+                not self.name
+                and not self.matcher
+                and self.cause in {str(item) for item in Cause}
+            )
+        return (
+            _IDENTIFIER.fullmatch(self.name) is not None
+            and len(self.matcher) <= _MAX_MATCHER
+            and not self.cause
+            and (self.kind is SurfaceKind.HOOK or not self.matcher)
         )
 
     def render(self, *, vendor_id: str) -> str:
-        """Render the coverage report bullet with its reason.
+        """Render the coverage report bullet with its reason, escaped.
 
         Args:
             vendor_id: Owning vendor.
 
         Returns:
-            One Markdown bullet.
+            One Markdown bullet on a single line.
         """
-        subject = {
-            SurfaceKind.HOOK: f"hook `{self.name}`",
-            SurfaceKind.MCP_SERVER: f"MCP server `{self.name}`",
-            SurfaceKind.UNREADABLE: "declaration",
-        }[self.kind]
-        if self.matcher:
-            subject += f" (matcher `{self.matcher}`)"
+        if self.kind is SurfaceKind.UNREADABLE:
+            subject = "skipped"
+            reason = _CAUSES[Cause(self.cause)]
+        else:
+            noun = "hook" if self.kind is SurfaceKind.HOOK else "MCP server"
+            subject = f"{noun} {code_span(self.name)}"
+            if self.matcher:
+                subject += f" (matcher {code_span(self.matcher)})"
+            reason = _REASONS[self.kind]
         return safe_diagnostic(
-            f"- `{vendor_id}`: {subject} in `{self.path}`: {_REASONS[self.kind]}"
+            f"- {code_span(vendor_id)}: {subject} in {code_span(self.path)}: {reason}"
         )
+
+
+def _unreadable(path: str, cause: Cause) -> UpstreamSurface:
+    """Build an unreadable surface.
+
+    Args:
+        path: Declaring file.
+        cause: Fixed cause.
+
+    Returns:
+        The surface.
+    """
+    return UpstreamSurface(path=path, kind=SurfaceKind.UNREADABLE, cause=str(cause))
 
 
 def find_upstream_surfaces(
@@ -147,208 +252,378 @@ def find_upstream_surfaces(
 ) -> tuple[UpstreamSurface, ...]:
     """List hooks and MCP servers declared by each plugin slice root.
 
-    A slice root is the parent of each expanded ``skillsRoot``: the directory a
-    Claude-format plugin keeps ``skills/`` in. Its host plugin manifests and
-    default ``hooks/hooks.json`` and ``.mcp.json`` files are read as data.
+    A slice's plugin root is the nearest directory, from the parent of its
+    expanded ``skillsRoot`` up to the vendor root, holding a host plugin
+    manifest; without one it is the parent of ``skillsRoot``. Its manifests and
+    default ``hooks/hooks.json`` and ``.mcp.json`` are read as data.
 
     Args:
         vendor: Registry vendor with its plugin slices.
         vendor_root: Validated, materialized vendor tree.
 
     Returns:
-        Sorted, de-duplicated surfaces.
+        Sorted, de-duplicated surfaces, at most the per-vendor cap.
     """
-    surfaces: set[UpstreamSurface] = set()
     roots: set[Path] = set()
     for plugin in vendor.plugins:
         roots.update(
-            path.parent
+            _plugin_root(vendor_root=vendor_root, skills_root=path)
             for path in expand_skills_roots(
                 vendor_root=vendor_root, pattern=plugin.skills_root
             )
         )
+    surfaces: set[UpstreamSurface] = set()
     for root in sorted(roots):
         surfaces.update(
-            _root_surfaces(vendor=vendor, vendor_root=vendor_root, root=root)
+            _root_surfaces(
+                vendor=vendor,
+                vendor_root=vendor_root,
+                root=root.relative_to(vendor_root).as_posix(),
+            )
         )
-    return tuple(sorted(surfaces))
+    ordered = sorted(surfaces)
+    if len(ordered) > _MAX_SURFACES_PER_VENDOR:
+        ordered = [
+            *ordered[: _MAX_SURFACES_PER_VENDOR - 1],
+            _unreadable(".", Cause.TOO_MANY_SURFACES),
+        ]
+    return tuple(ordered)
+
+
+def _plugin_root(*, vendor_root: Path, skills_root: Path) -> Path:
+    """Find the plugin root that owns a skills root.
+
+    Args:
+        vendor_root: Materialized vendor tree.
+        skills_root: Expanded ``skillsRoot`` inside it.
+
+    Returns:
+        Nearest ancestor with a host plugin manifest, else the parent.
+    """
+    for candidate in (
+        skills_root.parent,
+        *(
+            parent
+            for parent in skills_root.parent.parents
+            if parent.is_relative_to(vendor_root)
+        ),
+    ):
+        if any(
+            (candidate / manifest).is_file() and not (candidate / manifest).is_symlink()
+            for manifest in _PLUGIN_MANIFESTS
+        ):
+            return candidate
+    return skills_root.parent
 
 
 def _root_surfaces(
-    *, vendor: Vendor, vendor_root: Path, root: Path
-) -> Iterator[UpstreamSurface]:
-    """Yield the surfaces one plugin root declares.
+    *, vendor: Vendor, vendor_root: Path, root: str
+) -> list[UpstreamSurface]:
+    """Collect the surfaces one plugin root declares.
 
     Args:
         vendor: Registry vendor, for bounded reads.
         vendor_root: Materialized vendor tree.
-        root: Plugin root inside it.
+        root: Plugin root, relative to the vendor root.
 
-    Yields:
-        Declared surfaces.
+    Returns:
+        Declared surfaces, including unreadable entries with their causes.
     """
-    hook_files = {_DEFAULT_HOOKS}
-    mcp_files = {_DEFAULT_MCP}
+    found: list[UpstreamSurface] = []
+    hook_refs: list[tuple[str, str]] = []
+    mcp_refs: list[tuple[str, str]] = []
     for manifest in _PLUGIN_MANIFESTS:
-        relative = _relative(vendor_root=vendor_root, path=root / manifest)
-        data = _read_json(vendor=vendor, vendor_root=vendor_root, relative=relative)
+        path = posixpath.normpath(posixpath.join(root, manifest))
+        data = _load(vendor=vendor, vendor_root=vendor_root, relative=path)
         if data is None:
+            continue
+        if isinstance(data, Cause):
+            found.append(_unreadable(path, data))
             continue
         if not isinstance(data, dict):
-            yield UpstreamSurface(path=relative, kind=SurfaceKind.UNREADABLE)
+            found.append(_unreadable(path, Cause.NOT_AN_OBJECT))
             continue
-        hooks = data.get("hooks")
-        if isinstance(hooks, dict):
-            yield from _hooks(path=relative, events=hooks)
-        else:
-            hook_files.update(_references(hooks))
-        servers = data.get("mcpServers")
-        if isinstance(servers, dict):
-            yield from _servers(path=relative, servers=servers)
-        else:
-            mcp_files.update(_references(servers))
-    for reference in sorted(hook_files):
-        relative = _inside(vendor_root=vendor_root, root=root, reference=reference)
-        data = _read_json(vendor=vendor, vendor_root=vendor_root, relative=relative)
-        if data is None:
+        entries: list[UpstreamSurface] = []
+        entries.extend(
+            _field(path=path, value=data.get("hooks"), refs=hook_refs, hooks=True)
+        )
+        entries.extend(
+            _field(path=path, value=data.get("mcpServers"), refs=mcp_refs, hooks=False)
+        )
+        found.extend(_capped(path=path, entries=entries))
+    for default, refs in ((_DEFAULT_HOOKS, hook_refs), (_DEFAULT_MCP, mcp_refs)):
+        refs.append(("", default))
+    for refs, hooks in ((hook_refs, True), (mcp_refs, False)):
+        for declaring, reference in refs:
+            found.extend(
+                _referenced(
+                    vendor=vendor,
+                    vendor_root=vendor_root,
+                    root=root,
+                    declaring=declaring,
+                    reference=reference,
+                    hooks=hooks,
+                )
+            )
+    return found
+
+
+def _field(
+    *, path: str, value: object, refs: list[tuple[str, str]], hooks: bool
+) -> list[UpstreamSurface]:
+    """Read a manifest ``hooks`` or ``mcpServers`` field: inline or by path.
+
+    Args:
+        path: Declaring manifest.
+        value: Field value.
+        refs: Collected ``(declaring file, reference)`` pairs, appended to.
+        hooks: Whether this is the hooks field.
+
+    Returns:
+        Inline surfaces and unreadable entries.
+    """
+    if value is None:
+        return []
+    items = value if isinstance(value, list) else [value]
+    found: list[UpstreamSurface] = []
+    references = [item for item in items if isinstance(item, str)]
+    if len(references) > _MAX_REFERENCES:
+        found.append(_unreadable(path, Cause.TOO_MANY_REFERENCES))
+    else:
+        refs.extend((path, item) for item in references)
+    for item in items:
+        if isinstance(item, str):
             continue
-        events = data.get("hooks") if isinstance(data, dict) else None
+        if not isinstance(item, dict):
+            found.append(_unreadable(path, Cause.MALFORMED_ENTRY))
+        elif hooks:
+            # An inline object is the events mapping, or wraps it in "hooks".
+            events = item.get("hooks", item)
+            found.extend(
+                _hooks(path=path, events=events)
+                if isinstance(events, dict)
+                else [_unreadable(path, Cause.MALFORMED_ENTRY)]
+            )
+        else:
+            found.extend(_servers(path=path, data=item))
+    return found
+
+
+def _referenced(
+    *,
+    vendor: Vendor,
+    vendor_root: Path,
+    root: str,
+    declaring: str,
+    reference: str,
+    hooks: bool,
+) -> list[UpstreamSurface]:
+    """Read one declaration file named by a manifest, or a default file.
+
+    Args:
+        vendor: Registry vendor, for bounded reads.
+        vendor_root: Materialized vendor tree.
+        root: Plugin root, relative to the vendor root.
+        declaring: Manifest naming the file; empty for a default file.
+        reference: Path relative to the plugin root.
+        hooks: Whether this is a hooks file rather than an MCP file.
+
+    Returns:
+        Surfaces from the file, or one unreadable entry with its cause.
+    """
+    path = _resolve(root=root, reference=reference)
+    if path is None:
+        return [_unreadable(declaring or root or ".", Cause.OUTSIDE_REFERENCE)]
+    data = _load(vendor=vendor, vendor_root=vendor_root, relative=path)
+    if data is None:
+        # A missing default file is normal; a missing named file is reported.
+        return [_unreadable(path, Cause.MISSING_REFERENCE)] if declaring else []
+    if isinstance(data, Cause):
+        return [_unreadable(path, data)]
+    if not isinstance(data, dict):
+        return [_unreadable(path, Cause.NOT_AN_OBJECT)]
+    if hooks:
+        events = data.get("hooks")
         if not isinstance(events, dict):
-            yield UpstreamSurface(path=relative, kind=SurfaceKind.UNREADABLE)
-            continue
-        yield from _hooks(path=relative, events=events)
-    for reference in sorted(mcp_files):
-        relative = _inside(vendor_root=vendor_root, root=root, reference=reference)
-        data = _read_json(vendor=vendor, vendor_root=vendor_root, relative=relative)
-        if data is None:
-            continue
-        if not isinstance(data, dict):
-            yield UpstreamSurface(path=relative, kind=SurfaceKind.UNREADABLE)
-            continue
-        servers = data.get("mcpServers", data)
-        if not isinstance(servers, dict):
-            yield UpstreamSurface(path=relative, kind=SurfaceKind.UNREADABLE)
-            continue
-        yield from _servers(path=relative, servers=servers)
+            return [_unreadable(path, Cause.NO_HOOKS)]
+        return _capped(path=path, entries=_hooks(path=path, events=events))
+    return _capped(path=path, entries=_servers(path=path, data=data))
 
 
-def _hooks(*, path: str, events: Mapping[str, object]) -> Iterator[UpstreamSurface]:
-    """Yield one surface per event and matcher group.
+def _capped(*, path: str, entries: list[UpstreamSurface]) -> list[UpstreamSurface]:
+    """Replace a file's entries with one unreadable entry when over the cap.
+
+    Args:
+        path: Declaring file.
+        entries: Its surfaces.
+
+    Returns:
+        The entries, or a single too-many-entries surface.
+    """
+    if len(entries) > _MAX_ENTRIES_PER_FILE:
+        return [_unreadable(path, Cause.TOO_MANY_ENTRIES)]
+    return entries
+
+
+def _hooks(*, path: str, events: Mapping[object, object]) -> list[UpstreamSurface]:
+    """List one surface per event and matcher group.
 
     Args:
         path: Declaring file.
         events: Event name to matcher groups.
 
-    Yields:
-        Hook surfaces; a malformed event or group yields an unreadable one.
+    Returns:
+        Hook surfaces; malformed events, groups, names or matchers are
+        unreadable entries.
     """
+    if len(events) > _MAX_ENTRIES_PER_FILE:
+        return [_unreadable(path, Cause.TOO_MANY_ENTRIES)]
+    found: list[UpstreamSurface] = []
     for event, groups in events.items():
-        if not isinstance(groups, list):
-            yield UpstreamSurface(path=path, kind=SurfaceKind.UNREADABLE)
+        if not isinstance(event, str) or not _IDENTIFIER.fullmatch(event):
+            found.append(_unreadable(path, Cause.INVALID_NAME))
             continue
+        if not isinstance(groups, list):
+            found.append(_unreadable(path, Cause.MALFORMED_ENTRY))
+            continue
+        if len(groups) > _MAX_ENTRIES_PER_FILE:
+            return [_unreadable(path, Cause.TOO_MANY_ENTRIES)]
         for group in groups:
             if not isinstance(group, dict):
-                yield UpstreamSurface(path=path, kind=SurfaceKind.UNREADABLE)
+                found.append(_unreadable(path, Cause.MALFORMED_ENTRY))
                 continue
-            matcher = group.get("matcher")
-            yield UpstreamSurface(
-                path=path,
-                kind=SurfaceKind.HOOK,
-                name=str(event),
-                matcher=matcher if isinstance(matcher, str) else "",
+            matcher = group.get("matcher", "")
+            if not isinstance(matcher, str) or len(matcher) > _MAX_MATCHER:
+                found.append(_unreadable(path, Cause.INVALID_MATCHER))
+                continue
+            found.append(
+                UpstreamSurface(
+                    path=path, kind=SurfaceKind.HOOK, name=event, matcher=matcher
+                )
             )
+    return found
 
 
-def _servers(*, path: str, servers: Mapping[str, object]) -> Iterator[UpstreamSurface]:
-    """Yield one surface per declared MCP server key.
+def _servers(*, path: str, data: Mapping[object, object]) -> list[UpstreamSurface]:
+    """List one surface per MCP server key.
 
     Args:
         path: Declaring file.
-        servers: Server key to configuration.
-
-    Yields:
-        MCP server surfaces.
-    """
-    for name in servers:
-        yield UpstreamSurface(path=path, kind=SurfaceKind.MCP_SERVER, name=str(name))
-
-
-def _references(value: object) -> set[str]:
-    """Collect declaration file paths a manifest field points to.
-
-    Args:
-        value: ``hooks`` or ``mcpServers`` value that is not inline.
+        data: An ``mcpServers`` wrapper or a flat server mapping. Keys that
+            start with ``$`` (such as ``$schema``) are metadata, not servers.
 
     Returns:
-        Referenced paths, relative to the plugin root.
+        MCP server surfaces; invalid names are unreadable entries.
     """
-    if isinstance(value, str):
-        return {value}
-    if isinstance(value, list):
-        return {item for item in value if isinstance(item, str)}
-    return set()
+    servers = data.get("mcpServers", data)
+    if not isinstance(servers, dict):
+        return [_unreadable(path, Cause.MALFORMED_ENTRY)]
+    if len(servers) > _MAX_ENTRIES_PER_FILE:
+        return [_unreadable(path, Cause.TOO_MANY_ENTRIES)]
+    found: list[UpstreamSurface] = []
+    for name, config in servers.items():
+        if isinstance(name, str) and name.startswith("$"):
+            continue
+        if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
+            found.append(_unreadable(path, Cause.INVALID_NAME))
+        elif not isinstance(config, dict):
+            found.append(_unreadable(path, Cause.MALFORMED_ENTRY))
+        else:
+            found.append(
+                UpstreamSurface(path=path, kind=SurfaceKind.MCP_SERVER, name=name)
+            )
+    return found
 
 
-def _relative(*, vendor_root: Path, path: Path) -> str:
-    """Return a vendor-root-relative POSIX path.
+def _resolve(*, root: str, reference: str) -> str | None:
+    """Resolve a plugin-relative reference inside the vendor tree.
 
     Args:
-        vendor_root: Materialized vendor tree.
-        path: Path inside it.
-
-    Returns:
-        Relative path text.
-    """
-    return path.relative_to(vendor_root).as_posix()
-
-
-def _inside(*, vendor_root: Path, root: Path, reference: str) -> str:
-    """Resolve a plugin-relative reference without leaving the vendor tree.
-
-    Args:
-        vendor_root: Materialized vendor tree.
-        root: Plugin root.
+        root: Plugin root, relative to the vendor root.
         reference: Declared path such as ``./hooks/hooks.json``.
 
     Returns:
-        Vendor-root-relative path; an escaping reference is kept as written so
-        the read finds nothing and the bake never follows it.
+        Normalized vendor-root-relative path, or ``None`` when it is absolute,
+        too long, or leaves the vendor tree.
     """
-    joined = PurePosixPath(_relative(vendor_root=vendor_root, path=root), reference)
-    parts: list[str] = []
-    for part in joined.parts:
-        if part in {"", "."}:
-            continue
-        if part == ".." or PurePosixPath(part).is_absolute():
-            return reference
-        parts.append(part)
-    return PurePosixPath(*parts).as_posix() if parts else reference
+    if (
+        not reference
+        or len(reference) > _MAX_PATH
+        or "\x00" in reference
+        or "\\" in reference
+        or PurePosixPath(reference).is_absolute()
+    ):
+        return None
+    path = posixpath.normpath(posixpath.join(root, reference))
+    if path in {".", ".."} or path.startswith("../"):
+        return None
+    return path
 
 
-def _read_json(*, vendor: Vendor, vendor_root: Path, relative: str) -> object | None:
+def _load(*, vendor: Vendor, vendor_root: Path, relative: str) -> object | None:
     """Read one declaration as bounded JSON data.
 
     Args:
         vendor: Registry vendor, for its ingest limits.
         vendor_root: Materialized vendor tree.
-        relative: Vendor-root-relative path.
+        relative: Normalized vendor-root-relative path.
 
     Returns:
-        Parsed JSON, ``None`` when the file is absent or outside the tree, or
-        a non-JSON sentinel string when it cannot be parsed.
+        Parsed JSON; ``None`` when the file is absent; a :class:`Cause` when it
+        cannot be read within the caps.
     """
-    if PurePosixPath(relative).is_absolute() or ".." in PurePosixPath(relative).parts:
-        return None
     path = vendor_root / relative
-    if path.is_symlink() or not path.is_file():
+    if not path.exists() and not path.is_symlink():
         return None
+    if path.is_symlink() or not path.is_file():
+        return Cause.NOT_A_FILE
+    if path.stat().st_size > _MAX_DECLARATION_BYTES:
+        return Cause.TOO_LARGE
     try:
-        data: object = json.loads(
-            read_bounded(path=path, vendor=vendor.id, limits=vendor.ingest_limits)
-        )
-    except (UnicodeDecodeError, ValueError):
-        return _UNREADABLE
+        raw = read_bounded(path=path, vendor=vendor.id, limits=vendor.ingest_limits)
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return Cause.INVALID_JSON
+    except (OSError, ValueError):
+        return Cause.NOT_A_FILE
+    if _depth(text) > _MAX_DEPTH:
+        return Cause.TOO_DEEP
+    try:
+        data: object = json.loads(text)
+    except RecursionError:
+        return Cause.TOO_DEEP
+    except ValueError:
+        return Cause.INVALID_JSON
     return data
+
+
+def _depth(text: str) -> int:
+    """Measure JSON container nesting without recursion.
+
+    Args:
+        text: Candidate JSON text.
+
+    Returns:
+        Deepest ``[``/``{`` nesting outside strings.
+    """
+    depth = deepest = 0
+    in_string = escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            deepest = max(deepest, depth)
+        elif char in "]}":
+            depth -= 1
+    return deepest
 
 
 def render_upstream_surfaces(
@@ -402,7 +677,7 @@ def surfaces_from_json(
     """Parse recorded surfaces that ``--check`` cannot re-derive offline.
 
     Args:
-        value: Parsed ``upstreamSurfaces`` value.
+        value: Parsed ``upstreamSurfaces`` value; ``None`` when absent.
         fetched_vendors: Vendor ids that declared plugin slices.
 
     Returns:
@@ -410,9 +685,13 @@ def surfaces_from_json(
 
     Raises:
         TypeError: If the value or an entry has the wrong shape.
-        ValueError: If a vendor was not fetched or an entry is malformed.
+        ValueError: If the field is missing, a vendor was not fetched, an
+            entry is malformed, or a vendor exceeds the per-vendor cap.
     """
-    label = "BAKE.json upstreamSurfaces"
+    label = "BAKE.json coverageInputs.upstreamSurfaces"
+    if value is None:
+        msg = f"{label} is missing; rerun scripts/bake_vendor_plugins.py"
+        raise ValueError(msg)
     if not isinstance(value, dict):
         msg = f"{label} must be a mapping"
         raise TypeError(msg)
@@ -424,6 +703,9 @@ def surfaces_from_json(
         if not isinstance(items, list):
             msg = f"{label}[{vendor_id!r}] must be a list"
             raise TypeError(msg)
+        if len(items) > _MAX_SURFACES_PER_VENDOR:
+            msg = f"{label}[{vendor_id!r}] exceeds {_MAX_SURFACES_PER_VENDOR} entries"
+            raise ValueError(msg)
         parsed[vendor_id] = tuple(
             UpstreamSurface.from_json(item, label=f"{label}[{vendor_id!r}]")
             for item in items

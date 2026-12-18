@@ -535,10 +535,14 @@ is the review point.
   server a slice's plugin root declares: inline or by path in
   `.claude-plugin/`, `.codex-plugin/` or `.cursor-plugin/plugin.json`, and
   the default `hooks/hooks.json` and `.mcp.json`. A slice's plugin root is
-  the parent of its `skillsRoot`. The bake reads these files as data and
+  the nearest directory above its `skillsRoot` with a host plugin manifest,
+  or else the parent of `skillsRoot`. The bake reads these files as data and
   never copies or runs them; no adapter delivers the lifecycle or
   integration role yet ([ADR 0012](docs/adr/0012-vendor-content-policy.md)).
-  `BAKE.json` records them so `--check` re-renders the same report.
+  Event and server names must be identifiers, all report text is escaped,
+  and a declaration that is too large, too deep, has too many entries or is
+  malformed is listed as skipped with a fixed cause instead of failing the
+  bake. `BAKE.json` records them so `--check` re-renders the same report.
 - Stage the complete tree in a temp directory and publish it with an
   atomic directory exchange so `plugins-baked/` is never absent or mixed,
   then mirror onto the original destination inode so resident shells keep

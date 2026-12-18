@@ -60,3 +60,20 @@ def role_block_reason(*, role: str, rules: Iterable[tuple[str, Iterable[str]]]) 
         for source, allowed in rules
     ]
     return f"role {role} excluded by consumer " + "; ".join(clauses or ["policy.roles"])
+
+
+def requirement_reason(*, blocked: Mapping[str, str]) -> str:
+    """Explain why a capability is left out: what it requires and why not.
+
+    Selection and install both use this wording for a capability that arrives
+    by default but requires a role the consumer's policy blocks.
+
+    Args:
+        blocked: Each blocked required ID with its ``role_block_reason``.
+
+    Returns:
+        Reason text naming every blocked requirement and each blocking rule.
+    """
+    targets = ", ".join(sorted(blocked))
+    reasons = "; ".join(sorted(set(blocked.values())))
+    return f"requires {targets}; {reasons}"

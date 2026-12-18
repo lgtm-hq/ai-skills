@@ -5,7 +5,11 @@ from collections.abc import Mapping
 from ai_skills_engine.inventory.capability_id import CapabilityId
 from ai_skills_engine.inventory.model import Inventory
 from ai_skills_engine.manifest.overrides import Overrides
-from ai_skills_engine.manifest.policy import Policy, role_block_reason
+from ai_skills_engine.manifest.policy import (
+    Policy,
+    requirement_reason,
+    role_block_reason,
+)
 from ai_skills_engine.selection.closure import closure, dependency_chain
 from ai_skills_engine.selection.cycles import strongly_connected
 from ai_skills_engine.selection.deny import deny_matches
@@ -113,11 +117,13 @@ def select(
         key: (State.EXCLUDED, reason) for key, reason in excluded.items()
     }
     allowed_roles = policy.allowed_roles if policy else None
+    role_blocked: dict[str, str] = {}
     for identity in capability_ids:
         if allowed_roles is not None and identity.role not in allowed_roles:
             reason = role_block_reason(
                 role=identity.role, rules=((policy_source, allowed_roles),)
             )
+            role_blocked[str(identity)] = reason
             blocked[str(identity)] = (State.UNSUPPORTED, reason)
     for key, match in denies.items():
         if len(match.chain) == 1:
@@ -139,6 +145,32 @@ def select(
         if edge.field != "related":
             source = str(edge.source)
             graph[source] = tuple(sorted({*graph.get(source, ()), edge.target}))
+    # A root that only arrives by default (a whole vendor, package or glob)
+    # and requires a role the consumer blocks is left out with a warning; an
+    # exact capability include keeps the hard error below.
+    vetoed = set(blocked)
+    for root, how in sorted(roots.items()):
+        if root in vetoed or _named_exactly(how):
+            continue
+        reach = closure(graph=graph, roots=(root,), blocked=vetoed)
+        needed = {key: role_blocked[key] for key in reach if key in role_blocked}
+        if not needed:
+            continue
+        why = requirement_reason(blocked=needed)
+        blocked[root] = (State.UNSUPPORTED, why)
+        findings.append(
+            SelectionDiagnostic(
+                code="selection.default-requires-blocked-role",
+                location=root,
+                message=f"{root} left out of {how}: {why}",
+                chain=(root,),
+                fix=(
+                    f"Allow the role in policy.roles, exclude {root}, or include "
+                    f"it by its exact ID to make this an error."
+                ),
+                warning=True,
+            )
+        )
     parents = closure(
         graph=graph, roots=set(roots) - set(blocked), blocked=set(blocked)
     )
@@ -347,4 +379,21 @@ def select(
         ),
         dangling_related=dangling,
         namespace=namespace,
+    )
+
+
+def _named_exactly(how: str) -> bool:
+    """Tell whether a root came from an include naming that exact capability.
+
+    Args:
+        how: Root reason from selector resolution.
+
+    Returns:
+        False for default includes, package selectors and globs.
+    """
+    selector = how.removeprefix("include: ")
+    return (
+        how.startswith("include: ")
+        and ":" in selector
+        and not any(char in selector for char in "*?[")
     )
