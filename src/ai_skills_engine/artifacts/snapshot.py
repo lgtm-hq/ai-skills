@@ -5,11 +5,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ai_skills_engine.artifacts.upstream_links import Upstream
 from ai_skills_engine.inventory.capability import Capability
 from ai_skills_engine.inventory.payload import payload_files, source_path
 from ai_skills_engine.inventory.resource_record import Resource
 from ai_skills_engine.manifest.load import read_document
 from ai_skills_engine.provenance.context import origin_locator
+from ai_skills_engine.provenance.hop import LineageHop
 from ai_skills_engine.registry.plugin_version import plugin_version
 
 
@@ -62,6 +64,37 @@ def publications(
     return result
 
 
+def _authenticated(
+    *,
+    record: Capability | Resource,
+    snapshots: Mapping[tuple[str, str | None], tuple[Path, dict[str, Any]]],
+) -> tuple[Path, Path, LineageHop]:
+    """Find the newest lineage hop whose supplied snapshot holds the record bytes.
+
+    Args:
+        record: Selected inventory record.
+        snapshots: Explicit publication roots.
+
+    Returns:
+        Source file/directory, its publication root and the matching hop.
+
+    Raises:
+        ValueError: If lineage is missing or no authenticated input matches.
+    """
+    for chain in record.lineage:
+        for hop in reversed(chain.lineage):
+            snapshot = snapshots.get((hop.origin, hop.rev))
+            if snapshot is None or hop.tree_digest != "sha256:" + record.tree_digest:
+                continue
+            try:
+                source = source_path(root=snapshot[0], relative=hop.path)
+                if payload_files(source) == record.payload:
+                    return source, snapshot[0], hop
+            except (OSError, ValueError):
+                continue
+    raise ValueError(f"No authenticated source bytes for {record.id}")
+
+
 def record_source(
     *,
     record: Capability | Resource,
@@ -75,22 +108,29 @@ def record_source(
 
     Returns:
         Safe original file/directory containing exactly the inventoried bytes/modes.
-
-    Raises:
-        ValueError: If lineage is missing or no authenticated input matches.
     """
-    for chain in record.lineage:
-        for hop in reversed(chain.lineage):
-            snapshot = snapshots.get((hop.origin, hop.rev))
-            if snapshot is None or hop.tree_digest != "sha256:" + record.tree_digest:
-                continue
-            try:
-                source = source_path(root=snapshot[0], relative=hop.path)
-                if payload_files(source) == record.payload:
-                    return source
-            except (OSError, ValueError):
-                continue
-    raise ValueError(f"No authenticated source bytes for {record.id}")
+    return _authenticated(record=record, snapshots=snapshots)[0]
+
+
+def record_upstream(
+    *,
+    record: Capability | Resource,
+    snapshots: Mapping[tuple[str, str | None], tuple[Path, dict[str, Any]]],
+) -> Upstream | None:
+    """Name the pinned publication whose bytes ``record_source`` returns.
+
+    Args:
+        record: Selected inventory record.
+        snapshots: Explicit publication roots.
+
+    Returns:
+        Pinned tree, origin and commit of a vendor record; None for the local
+        (first-party) publication, which keeps the strict link rule.
+    """
+    _source, root, hop = _authenticated(record=record, snapshots=snapshots)
+    if hop.rev is None:
+        return None
+    return Upstream(root=root, origin=hop.origin, sha=hop.rev)
 
 
 def identity_assertion(

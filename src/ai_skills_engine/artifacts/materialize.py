@@ -16,6 +16,12 @@ from ai_skills_engine.artifacts.references import (
     rewrite_fields,
     rewrite_markdown,
 )
+from ai_skills_engine.artifacts.upstream_links import (
+    FileLinks,
+    Upstream,
+    host_variable,
+    rewrite_upstream_links,
+)
 from ai_skills_engine.inventory.capability import Capability
 from ai_skills_engine.inventory.payload import source_path
 from ai_skills_engine.inventory.resource_record import Resource
@@ -245,18 +251,58 @@ def resource_files(*, resource: Resource, source: Path) -> Files:
     return files
 
 
+def _inside(
+    raw: str,
+    *,
+    original: Path,
+    relative: str,
+    coordinates: Mapping[Path, str],
+) -> str | None:
+    """Spell a destination inside the payload, or None when it is outside it.
+
+    Args:
+        raw: Parsed destination.
+        original: Containing source file.
+        relative: Capability-local containing output file.
+        coordinates: Declared physical source to output file mapping.
+
+    Returns:
+        Relocated or unchanged destination, None for an outside or remote one.
+    """
+    local = _local_markdown_path(raw_target=raw)
+    if local is None or host_variable(raw):
+        return None
+    if _destination((original.parent / local).resolve(), coordinates) is None:
+        return None
+    return (
+        _relocate(raw, original=original, relative=relative, coordinates=coordinates)
+        or raw
+    )
+
+
 def materialize(
     *,
     capability: Capability,
     source: Path,
     resources: tuple[tuple[Resource, Path], ...],
+    upstream: Upstream | None = None,
+    links: list[FileLinks] | None = None,
+    left: set[tuple[str, str]] | None = None,
 ) -> tuple[Files, list[dict[str, Any]], list[dict[str, str]]]:
     """Copy explicit requirements and rewrite only structurally proven references.
+
+    Vendor Markdown (``upstream`` given) follows ADR 0012 section 3: a link
+    outside the payload becomes a pinned upstream URL or is left and reported.
+    First-party content keeps the strict rule.
 
     Args:
         capability: Selected capability.
         source: Safe observed source payload.
         resources: Its selected, declared resource records and physical roots.
+        upstream: Pinned tree of a vendor capability; None for first-party.
+        links: Accumulator for per-file rewritten and dead link records.
+        left: Accumulator for ``(file, destination)`` pairs of vendor Markdown
+            left as upstream wrote them (dead links and host variables).
 
     Returns:
         Capability-relative files, per-copy resource records and portability losses.
@@ -274,6 +320,8 @@ def materialize(
         files=files,
         coordinates=coordinates,
     )
+    # Declared resources copied from elsewhere keep the strict link rule.
+    own = frozenset(coordinates)
     copies: list[tuple[Resource, str, Path]] = []
     declarations = dict.fromkeys(capability.resource_paths)
     for resource, original in resources:
@@ -329,8 +377,11 @@ def materialize(
 
         markdown = Path(relative).suffix.lower() in _MARKDOWN
         pointers = tuple(pointer for file, pointer in declarations if file == relative)
+        # Vendor destinations left as upstream wrote them are reported, not lost.
+        kept: set[str] = set()
+        pinned = upstream if original in own else None
         try:
-            if markdown:
+            if markdown and pinned is None:
                 for raw in iter_markdown_destinations(text=markdown_body(text)[1]):
                     local = _local_markdown_path(raw_target=raw)
                     if (
@@ -357,8 +408,36 @@ def materialize(
                         reasons=reasons,
                     ),
                 )
-            if markdown:
+            if markdown and pinned is None:
                 text = rewrite_markdown(text=text, replace=relocate)
+            elif markdown and pinned is not None:
+                text, outcomes = rewrite_upstream_links(
+                    text=text,
+                    source_file=original,
+                    upstream=pinned,
+                    inside=partial(
+                        _inside,
+                        original=original,
+                        relative=relative,
+                        coordinates=coordinates,
+                    ),
+                )
+                kept.update(item.original for item in outcomes if not item.rewritten)
+                kept.update(
+                    raw
+                    for raw in iter_markdown_destinations(text=markdown_body(text)[1])
+                    if host_variable(raw)
+                )
+                if left is not None:
+                    left.update((relative, raw) for raw in kept)
+                if outcomes and links is not None:
+                    links.append(
+                        FileLinks(
+                            file=relative,
+                            source_digest=digest(data),
+                            outcomes=outcomes,
+                        )
+                    )
             if opaque_references(text=text, replace=relocate):
                 reasons.add(
                     f"{relative}: reference outside structurally understood fields"
@@ -371,6 +450,8 @@ def materialize(
         if markdown:
             for raw in iter_markdown_destinations(text=markdown_body(text)[1]):
                 try:
+                    if raw in kept:
+                        continue
                     local = _local_markdown_path(raw_target=raw)
                     if local is None:
                         continue

@@ -28,7 +28,9 @@ from ai_skills_engine.artifacts.snapshot import (
     identity_assertion,
     publications,
     record_source,
+    record_upstream,
 )
+from ai_skills_engine.artifacts.upstream_links import FileLinks
 from ai_skills_engine.inventory.capability import Capability
 from ai_skills_engine.inventory.model import Inventory
 from ai_skills_engine.inventory.resource_record import Resource
@@ -162,6 +164,7 @@ def write_artifacts(
     records: list[dict[str, Any]] = []
     resource_records: list[dict[str, Any]] = []
     closures: dict[str, set[str]] = {}
+    rewritten_origins: dict[str, str] = {}
     document = read_document(root / "ai-skills.yaml")
     builder = (
         engine_version if engine_version is not None else installed_engine_version()
@@ -193,9 +196,21 @@ def write_artifacts(
                 (resources[str(target)], sources[str(target)])
                 for target in capability.resources
             )
+            upstream = record_upstream(record=capability, snapshots=snapshots)
+            links: list[FileLinks] = []
+            left: set[tuple[str, str]] = set()
             payload, copies, portability = materialize(
-                capability=capability, source=sources[key], resources=required
+                capability=capability,
+                source=sources[key],
+                resources=required,
+                upstream=upstream,
+                links=links,
+                left=left,
             )
+            if upstream is not None and any(
+                outcome.rewritten for item in links for outcome in item.outcomes
+            ):
+                rewritten_origins[key] = upstream.origin
             path = capability_path(capability)
             files.update(
                 {path + "/" + relative: value for relative, value in payload.items()}
@@ -207,7 +222,7 @@ def write_artifacts(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(data)
             if not portability:
-                validate_artifact_references(root=check_root)
+                validate_artifact_references(root=check_root, left=frozenset(left))
             closure_ids = set(closure(graph=graph, roots=(key,), blocked=set()))
             closures[key] = closure_ids
             legal, licenses = legal_files(
@@ -268,6 +283,16 @@ def write_artifacts(
                         for item in capability.host_attributes
                     ],
                     "executionSurface": delivered,
+                    **(
+                        {
+                            "links": [
+                                item.to_json()
+                                for item in sorted(links, key=lambda item: item.file)
+                            ]
+                        }
+                        if links
+                        else {}
+                    ),
                     **executable,
                     **identity_assertion(record=capability, snapshots=snapshots),
                 }
@@ -276,7 +301,11 @@ def write_artifacts(
             *caps.values(),
             *resources.values(),
         )
-        legal, _licenses = legal_files(records=all_records, snapshots=snapshots)
+        legal, _licenses = legal_files(
+            records=all_records,
+            snapshots=snapshots,
+            rewritten=frozenset(rewritten_origins.values()),
+        )
         catalog = build_index(
             records=records,
             resource_records=resource_records,
@@ -311,6 +340,11 @@ def write_artifacts(
                     item for key, item in observed_records.items() if key in members
                 ),
                 snapshots=snapshots,
+                rewritten=frozenset(
+                    origin
+                    for key, origin in rewritten_origins.items()
+                    if key in members
+                ),
             )
             payload.update(obligations)
             index = build_index(

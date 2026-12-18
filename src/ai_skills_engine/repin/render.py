@@ -6,9 +6,14 @@ The JSON document mirrors the Markdown, including the cap.
 """
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
+from ai_skills_engine.artifacts.upstream_links import (
+    LINK_CAP,
+    code,
+    render_link_sections,
+)
 from ai_skills_engine.repin.change import Change
 from ai_skills_engine.repin.declined import marker
 from ai_skills_engine.repin.report import RepinReport
@@ -85,8 +90,8 @@ def _files(report: RepinReport) -> list[str]:
     for item in shown:
         if item.subject != current:
             current = item.subject
-            lines.append(f"- `{current}`")
-        lines.append(f"  - `{item.kind}` `{item.detail}`")
+            lines.append(f"- {code(current)}")
+        lines.append(f"  - {code(item.kind)} {code(item.detail)}")
     omitted = len(report.files) - len(shown)
     if omitted:
         lines.append(f"- … {omitted} more file change(s) omitted (cap {FILE_CAP})")
@@ -149,6 +154,14 @@ def render_markdown(report: RepinReport) -> str:
         ),
     )
     _section(lines, "### Files", _files(report))
+    lines.extend([*render_link_sections(report.links), ""])
+    _section(
+        lines,
+        "### Link target changes",
+        _lines(
+            f"{code(item.subject)} {code(item.detail)}" for item in report.link_targets
+        ),
+    )
     _section(lines, "### Resources", _lines(map(_change, report.resources)))
     _section(lines, "### Lineage", _lines(map(_change, report.lineage)))
     _section(lines, "### License and notice", _lines(map(_change, report.legal)))
@@ -231,8 +244,42 @@ def to_json(report: RepinReport) -> dict[str, Any]:
         "selectors": [item.to_json() for item in report.selectors],
         "drift": [item.to_json() for item in report.drift],
         "digests": [item.to_json() for item in report.digests],
+        **_links_json(report),
+        "linkTargetChanges": [item.to_json() for item in report.link_targets],
         "marker": None if report.status == "declined" else _marker(report),
     }
+
+
+def _links_json(report: RepinReport) -> dict[str, Any]:
+    """Mirror the capped link sections of the Markdown body.
+
+    Args:
+        report: Re-pin report.
+
+    Returns:
+        Rewritten and dead link lists with their omitted counts.
+    """
+    result: dict[str, Any] = {}
+    for key, state in (("rewrittenLinks", "rewritten"), ("deadUpstreamLinks", "dead")):
+        chosen = [_link_json(item) for item in report.links if item["state"] == state]
+        result[key] = chosen[:LINK_CAP]
+        result[key + "Omitted"] = max(len(chosen) - LINK_CAP, 0)
+    return result
+
+
+def _link_json(item: Mapping[str, Any]) -> dict[str, Any]:
+    """Serialize one flattened link record for the JSON report.
+
+    Args:
+        item: Flattened link record.
+
+    Returns:
+        The record with ``capability`` naming its owner and no ``state``.
+    """
+    record = {
+        key: value for key, value in item.items() if key not in {"state", "owner"}
+    }
+    return {"capability": item["owner"], **record}
 
 
 def render_json(report: RepinReport) -> str:

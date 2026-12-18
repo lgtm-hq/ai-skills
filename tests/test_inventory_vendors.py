@@ -298,9 +298,11 @@ def test_roots_only_mapping_retains_stem_identity(
     )
     assert_that(str(helper.id)).is_equal_to("vendor/vendor:skill/help")
     assert_that(helper.aliases).is_empty()
-    assert_that([item.code for item in result.diagnostics]).contains(
-        "inventory.undeclared-resource"
-    )
+    # ADR 0012: the README-style link to the vendor's root NOTICE.md exists at
+    # the pin, so the build rewrites it instead of failing.
+    codes = [item.code for item in result.diagnostics]
+    assert_that(codes).does_not_contain("inventory.undeclared-resource")
+    assert_that(codes).does_not_contain("inventory.dead-upstream-link")
 
 
 def test_mapping_discovery_error_redacts_secret_shaped_names(

@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from ai_skills_engine.artifacts.upstream_links import Upstream
 from ai_skills_engine.bake.vendor_plugins import _materialize_vendor_tree
 from ai_skills_engine.inventory.capability_id import CapabilityId
 from ai_skills_engine.inventory.collect import collect_package
@@ -338,8 +339,10 @@ def _collect(
                     safe_diagnostic(str(error).replace(str(vendor_root), ".")),
                 )
             )
+    upstreams: dict[CapabilityId, Upstream] = {}
     for source_root, publisher, origin, package, aliases, import_vendor in packages:
         package_id = PackageId(publisher=publisher, name=package.id)
+        collected = len(pending)
         collect_package(
             root=source_root,
             package=package,
@@ -357,6 +360,14 @@ def _collect(
             diagnostics=diagnostics,
             rejected=rejected,
         )
+        if import_vendor is not None:
+            # ADR 0012: vendor payload links follow the pinned-upstream rule.
+            upstream = Upstream(
+                root=source_root, origin=origin_locator(origin), sha=import_vendor.sha
+            )
+            upstreams.update(
+                (item.capability.id, upstream) for item in pending[collected:]
+            )
     capabilities, edge_findings, unresolved_edges = resolve_edges(
         pending=pending,
         resource_ids=tuple(item.id for item in resources),
@@ -378,6 +389,7 @@ def _collect(
             sources={item.capability.id: item.source for item in pending},
             resource_paths=resource_paths,
             resource_records=tuple(resources),
+            upstreams=upstreams,
             projected=frozenset(
                 ResourceId(
                     package=PackageId(publisher=publisher, name=package.id),

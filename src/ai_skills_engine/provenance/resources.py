@@ -3,6 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
+from ai_skills_engine.artifacts.upstream_links import Upstream
 from ai_skills_engine.inventory.lint import lint_inventory
 from ai_skills_engine.inventory.model import Inventory
 from ai_skills_engine.inventory.payload import payload_files, source_path, tree_digest
@@ -45,6 +46,13 @@ def recheck_resources(
         if str(item.id) in own and all(target in paths for target in item.resources)
     )
     checked = {str(item.id) for item in capabilities}
+    capability_ids = tuple(item.id for item in capabilities)
+    # A pinned publication's own content is vendor content to its consumer.
+    upstream = (
+        None
+        if context.rev is None
+        else Upstream(root=root, origin=context.origin, sha=context.rev)
+    )
     findings = lint_inventory(
         capabilities=capabilities,
         sources={
@@ -52,6 +60,7 @@ def recheck_resources(
             for item in capabilities
         },
         resource_paths=paths,
+        upstreams=({} if upstream is None else dict.fromkeys(capability_ids, upstream)),
     )
     return replace(
         inventory,

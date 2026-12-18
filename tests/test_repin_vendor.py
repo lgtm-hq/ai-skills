@@ -15,6 +15,8 @@ from assertpy import assert_that
 from repin_helpers import (
     AFTER,
     BEFORE,
+    LINKS_AFTER,
+    LINKS_BEFORE,
     NEW_SHA,
     NEWER_SHA,
     NUMERIC_SHA,
@@ -37,6 +39,7 @@ from ai_skills_engine.repin import run as run_module
 from ai_skills_engine.repin.change import Change
 from ai_skills_engine.repin.compare import COLLISION_CODES, compare
 from ai_skills_engine.repin.declined import declined_pr, marker, markers
+from ai_skills_engine.repin.index_diff import capabilities
 from ai_skills_engine.repin.legal_text import content_digest, revision_free
 from ai_skills_engine.repin.render import FILE_CAP, render_json, render_markdown
 from ai_skills_engine.repin.report import RepinReport
@@ -62,6 +65,7 @@ GOLDEN_RUNS: dict[str, tuple[dict[str, Tree], dict[str, Any]]] = {
         {OLD_SHA: BEFORE, NEW_SHA: AMBIGUOUS},
         consumer_document(skills=["alpha", "beta"]),
     ),
+    "links": ({OLD_SHA: LINKS_BEFORE, NEW_SHA: LINKS_AFTER}, consumer_document()),
 }
 
 
@@ -109,7 +113,7 @@ def _vendor(root: Path) -> dict[str, Any]:
     return dict(read_document(root / "ai-skills.yaml")["vendors"][0])
 
 
-@pytest.mark.parametrize("name", ["updated", "failed"])
+@pytest.mark.parametrize("name", ["updated", "failed", "links"])
 def test_golden_bodies_are_byte_identical(name: str) -> None:
     """Rendering the same indexes twice matches the pinned golden bodies."""
     first = compare(**load_case(GOLDEN / f"{name}.input.json"))
@@ -179,6 +183,9 @@ def test_body_sections_are_in_fixed_order_without_timestamps() -> None:
             "### Capabilities",
             "#### Unapplied: identical content at a new ID",
             "### Files",
+            "### Rewritten links",
+            "### Dead upstream links",
+            "### Link target changes",
             "### Resources",
             "### Lineage",
             "### License and notice",
@@ -193,6 +200,59 @@ def test_body_sections_are_in_fixed_order_without_timestamps() -> None:
         marker(vendor="example", revision=NEW_SHA)
     )
     assert_that(body).does_not_match(r"20\d\d-\d\d-\d\d")
+
+
+def test_pin_move_without_source_change_is_unchanged() -> None:
+    """Rewritten URLs move with the pin, yet the capability reports unchanged.
+
+    ADR 0012 section 3: changes are classified from source bytes plus the
+    pin-free link records, not from the delivered bytes that embed the pin.
+    """
+    case = load_case(GOLDEN / "links.input.json")
+    before = capabilities(case["before"].index)["example/tools:skill/alpha"]
+    after = capabilities(case["after"].index)["example/tools:skill/alpha"]
+    report = compare(**case)
+    assert_that(before["treeDigest"]).is_not_equal_to(after["treeDigest"])
+    assert_that(before["sourceTreeDigest"]).is_equal_to(after["sourceTreeDigest"])
+    assert_that([item.subject for item in report.capabilities]).does_not_contain(
+        "example/tools:skill/alpha"
+    )
+    assert_that([item.subject for item in report.files]).does_not_contain(
+        "example/tools:skill/alpha"
+    )
+    assert_that(report.semver.reasons if report.semver else ()).does_not_contain(
+        "Content or metadata changed: example/tools:skill/alpha"
+    )
+    assert_that([item["state"] for item in report.links]).is_equal_to(
+        ["rewritten", "rewritten", "dead", "rewritten"]
+    )
+
+
+def test_pin_move_reports_changed_link_target_content() -> None:
+    """A target that changes upstream is reported though the skill did not.
+
+    gamma's own bytes are identical at both pins, but the document it links to
+    now tells the reader to pipe a download into a shell.
+    """
+    case = load_case(GOLDEN / "links.input.json")
+    before = capabilities(case["before"].index)["example/tools:skill/gamma"]
+    after = capabilities(case["after"].index)["example/tools:skill/gamma"]
+    report = compare(**case)
+    body, document = render_markdown(report), json.loads(render_json(report))
+    line = "SKILL.md: ../../docs/setup.md -> docs/setup.md"
+    assert_that(before["sourceTreeDigest"]).is_equal_to(after["sourceTreeDigest"])
+    assert_that(report.link_targets).is_equal_to(
+        (Change(subject="example/tools:skill/gamma", kind="changed", detail=line),)
+    )
+    assert_that([item.subject for item in report.capabilities]).contains(
+        "example/tools:skill/gamma"
+    )
+    assert_that(body).contains(
+        "### Link target changes\n\n- `example/tools:skill/gamma` `" + line + "`"
+    )
+    assert_that(document["linkTargetChanges"]).is_equal_to(
+        [{"subject": "example/tools:skill/gamma", "kind": "changed", "detail": line}]
+    )
 
 
 def test_body_includes_semver_level_and_every_reason() -> None:
