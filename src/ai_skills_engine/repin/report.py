@@ -1,6 +1,8 @@
 """Complete deterministic re-pin delta for one vendor."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from ai_skills_engine.repin.change import Change
 from ai_skills_engine.repin.drift import Drift
@@ -29,6 +31,11 @@ class RepinReport:
         selectors: Consumer selectors with their match counts.
         drift: Path-drift reconciliations and failures.
         digests: Package ``treeDigest`` and ``artifactDigest`` changes.
+        links: Vendor Markdown destinations outside the payload at the new
+            revision, rewritten to pinned upstream URLs or left as dead
+            (ADR 0012 section 3), one flattened record each.
+        link_targets: Rewritten links whose target content changed between
+            the two pins, even when the linking file did not.
     """
 
     pin: VendorPin
@@ -46,6 +53,8 @@ class RepinReport:
     selectors: tuple[SelectorStatus, ...] = ()
     drift: tuple[Drift, ...] = ()
     digests: tuple[Change, ...] = ()
+    links: tuple[Mapping[str, Any], ...] = ()
+    link_targets: tuple[Change, ...] = ()
 
     @property
     def failed(self) -> bool:

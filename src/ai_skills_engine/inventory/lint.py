@@ -8,7 +8,12 @@ from pathlib import Path
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-from ai_skills_engine.artifacts.references import resource_path, rewrite_fields
+from ai_skills_engine.artifacts.references import (
+    destinations,
+    resource_path,
+    rewrite_fields,
+)
+from ai_skills_engine.artifacts.upstream_links import Upstream, classify, other_scheme
 from ai_skills_engine.frontmatter import split_frontmatter
 from ai_skills_engine.inventory.capability import Capability
 from ai_skills_engine.inventory.capability_id import CapabilityId
@@ -82,6 +87,38 @@ def _check_scalar_reference(
         raise ValueError("Symlink in structural field")
 
 
+def _report_upstream(
+    raw: str,
+    *,
+    path: Path,
+    label: str,
+    capability: CapabilityId,
+    upstream: Upstream,
+    diagnostics: list[Diagnostic],
+) -> None:
+    """Warn about a vendor destination the build will leave as upstream wrote it.
+
+    Args:
+        raw: Parsed destination outside the payload.
+        path: Vendor file containing it.
+        label: Payload-relative file label.
+        capability: Owning capability.
+        upstream: Pinned upstream tree.
+        diagnostics: Accumulator.
+    """
+    outcome = classify(raw, source_file=path, upstream=upstream, image=False)
+    if outcome is None or outcome.rewritten:
+        return
+    diagnostics.append(
+        Diagnostic(
+            "inventory.dead-upstream-link",
+            str(capability),
+            f"{label}: {raw}: {outcome.reason}; left as upstream wrote it",
+            warning=True,
+        )
+    )
+
+
 def lint_inventory(
     *,
     capabilities: tuple[Capability, ...],
@@ -89,8 +126,15 @@ def lint_inventory(
     resource_paths: Mapping[ResourceId, Path],
     resource_records: tuple[Resource, ...] = (),
     projected: frozenset[ResourceId] = frozenset(),
+    upstreams: Mapping[CapabilityId, Upstream] | None = None,
 ) -> tuple[Diagnostic, ...]:
     """Report actual Markdown destinations and undeclared prose mentions.
+
+    A vendor capability's own Markdown follows ADR 0012 section 3: a
+    destination outside its payload is rewritten to the pinned upstream URL at
+    build time, so it is not an error. One whose target is absent at the pin
+    or above the repository root is a warning. First-party content and
+    declared resources keep the strict rule.
 
     Args:
         capabilities: Edge-resolved immutable records.
@@ -98,6 +142,7 @@ def lint_inventory(
         resource_paths: Physical resource roots by declared identity.
         resource_records: Observed resources with structural scalar declarations.
         projected: Artifact-only resources requiring a complete closure.
+        upstreams: Pinned upstream trees of vendor capabilities.
 
     Returns:
         Error/warning observations with no implicit dependency graph changes.
@@ -137,8 +182,9 @@ def lint_inventory(
                             f"{record.id}/{file} {pointer}: {error}",
                         )
                     )
+        upstream = (upstreams or {}).get(capability.id)
         markdown_files = [
-            (str(item.path), base / item.path)
+            (str(item.path), base / item.path, upstream)
             for item in capability.payload
             if item.path.suffix.lower() in {".md", ".markdown", ".mdc"}
         ]
@@ -149,12 +195,18 @@ def lint_inventory(
             )
             resource_base = resource if resource.is_dir() else resource.parent
             markdown_files.extend(
-                (f"{identity}/{path.relative_to(resource_base).as_posix()}", path)
+                (
+                    f"{identity}/{path.relative_to(resource_base).as_posix()}",
+                    path,
+                    None,
+                )
                 for path in files
                 if path.suffix.lower() in {".md", ".markdown", ".mdc"}
             )
         texts = []
-        for label, path in sorted(markdown_files):
+        for label, path, pinned in sorted(
+            markdown_files, key=lambda item: (item[0], item[1])
+        ):
             try:
                 text = split_frontmatter(path.read_text(encoding="utf-8"))[1]
             except (OSError, UnicodeError) as error:
@@ -167,19 +219,44 @@ def lint_inventory(
                 )
                 continue
             texts.append(text)
-            for raw in sorted(set(iter_markdown_destinations(text=text))):
+            raws = set(iter_markdown_destinations(text=text))
+            if pinned is not None:
+                # ADR 0012 covers HTML <a href> and <img src> in vendor files.
+                raws.update(item.value for item in destinations(text)[0] if item.html)
+            for raw in sorted(raws):
                 try:
+                    if pinned is not None and other_scheme(raw):
+                        _report_upstream(
+                            raw,
+                            path=path,
+                            label=label,
+                            capability=capability.id,
+                            upstream=pinned,
+                            diagnostics=diagnostics,
+                        )
+                        continue
                     local = _local_markdown_path(raw_target=raw)
                     if local is None:
                         continue
                     target = path.parent / local
                     resolved = target.resolve()
-                    if (
+                    outside = (
                         not _allowed(
                             target=resolved, source=source, resources=resources
                         )
                         or not resolved.exists()
-                    ):
+                    )
+                    if outside and pinned is not None:
+                        _report_upstream(
+                            raw,
+                            path=path,
+                            label=label,
+                            capability=capability.id,
+                            upstream=pinned,
+                            diagnostics=diagnostics,
+                        )
+                        continue
+                    if outside:
                         raise ValueError(
                             "outside payload/declared resources or missing"
                         )

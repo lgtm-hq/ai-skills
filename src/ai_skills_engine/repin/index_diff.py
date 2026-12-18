@@ -15,7 +15,7 @@ from ai_skills_engine.repin.change import Change
 # Lineage hop fields that move with every revision bump and are reported
 # through the pin and digest sections instead.
 _VOLATILE_HOP_FIELDS = frozenset({"rev", "treeDigest"})
-_IGNORED_RECORD_FIELDS = frozenset({"lineage", "resources", "closure"})
+_IGNORED_RECORD_FIELDS = frozenset({"lineage", "resources", "closure", "links"})
 _RENAME_FIELDS = frozenset({"id", "names", "path", "closure", "lineage"})
 
 
@@ -140,6 +140,82 @@ def _stable_lineage(record: Mapping[str, Any]) -> list[Any]:
     ]
 
 
+def _stable_links(record: Mapping[str, Any]) -> list[Any]:
+    """Drop the pinned URL from link records; the target and kind remain.
+
+    A rewritten destination embeds the pin, so its URL changes on every pin
+    move. The source digest, original destination, repository target and URL
+    form are pin-independent (ADR 0012 section 3).
+
+    Args:
+        record: Capability record.
+
+    Returns:
+        Link records without ``result``.
+    """
+    return [
+        {
+            **item,
+            "rewritten": [
+                {key: value for key, value in link.items() if key != "result"}
+                for link in item.get("rewritten", ())
+            ],
+        }
+        for item in record.get("links", ())
+    ]
+
+
+def _link_outcomes(record: Mapping[str, Any]) -> list[Any]:
+    """Pin-free link outcomes without per-file source digests.
+
+    Args:
+        record: Capability record.
+
+    Returns:
+        Link records reduced to what each destination became.
+    """
+    return [
+        {key: value for key, value in item.items() if key != "sourceDigest"}
+        for item in _stable_links(record)
+    ]
+
+
+def _pin_only(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
+    """Whether delivered bytes can differ only because rewritten URLs carry the pin.
+
+    Args:
+        before: Previous capability record.
+        after: Current capability record.
+
+    Returns:
+        True when source bytes and pin-free link records are equal and at
+        least one side rewrites a link.
+    """
+    return (
+        bool(before.get("links") or after.get("links"))
+        and before.get("sourceTreeDigest") == after.get("sourceTreeDigest")
+        and _stable_links(before) == _stable_links(after)
+    )
+
+
+def _stable_record(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Make a capability record comparable across pins.
+
+    Args:
+        record: Capability record.
+
+    Returns:
+        Record with revision-bound lineage fields and pinned link URLs
+        removed; ``treeDigest`` is dropped when links were rewritten, since the
+        source digest and the link records then describe the content.
+    """
+    stable = {**record, "lineage": _stable_lineage(record)}
+    if record.get("links"):
+        stable["links"] = _stable_links(record)
+        stable.pop("treeDigest", None)
+    return stable
+
+
 def stable_index(index: Mapping[str, Any]) -> dict[str, Any]:
     """Drop revision-bound lineage fields so a bare pin bump is not a change.
 
@@ -158,8 +234,7 @@ def stable_index(index: Mapping[str, Any]) -> dict[str, Any]:
             {
                 **package,
                 "capabilities": [
-                    {**item, "lineage": _stable_lineage(item)}
-                    for item in package["capabilities"]
+                    _stable_record(item) for item in package["capabilities"]
                 ],
                 "resources": [
                     {**item, "lineage": _stable_lineage(item)}
@@ -196,6 +271,11 @@ def _changed_fields(before: Mapping[str, Any], after: Mapping[str, Any]) -> list
         fields.append("resources")
     if before.get("closure") != after.get("closure"):
         fields.append("closure")
+    if _link_outcomes(before) != _link_outcomes(after):
+        fields.append("links")
+    if "treeDigest" in fields and _pin_only(before, after):
+        # Source bytes and link targets are unchanged; only URLs moved.
+        fields.remove("treeDigest")
     return sorted(fields)
 
 
@@ -333,6 +413,7 @@ def file_changes(
     for source, target in pairs:
         previous = _members(before.files, old[source]["path"])
         current = _members(after.files, new[target]["path"])
+        unchanged = _pin_only_files(old[source], new[target])
         lines.extend(
             Change(subject=target, kind="+", detail=path)
             for path in current.keys() - previous.keys()
@@ -344,9 +425,25 @@ def file_changes(
         lines.extend(
             Change(subject=target, kind="~", detail=path)
             for path in previous.keys() & current.keys()
-            if previous[path] != current[path]
+            if previous[path] != current[path] and path not in unchanged
         )
     return tuple(sorted(lines))
+
+
+def _pin_only_files(before: Mapping[str, Any], after: Mapping[str, Any]) -> set[str]:
+    """Name files whose delivered bytes differ only by pinned link URLs.
+
+    Args:
+        before: Previous capability record.
+        after: Current capability record.
+
+    Returns:
+        Capability-relative files with equal source digests and equal
+        pin-free link records on both sides.
+    """
+    old = {item["file"]: item for item in _stable_links(before)}
+    new = {item["file"]: item for item in _stable_links(after)}
+    return {file for file in old.keys() & new.keys() if old[file] == new[file]}
 
 
 def resource_changes(
@@ -445,6 +542,63 @@ def source_moves(
             if _origin_path(old[key]) != _origin_path(new[key])
         )
     )
+
+
+def link_target_changes(
+    *,
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+    applied: Mapping[str, str],
+) -> tuple[Change, ...]:
+    """List rewritten links whose target content changed between the pins.
+
+    A capability's own bytes can stay equal while a document it links to
+    changes upstream. The link records carry a digest of each target at its
+    pin, so such a change is reported even when the capability is not.
+
+    Args:
+        before: Vendor-scoped previous index.
+        after: Vendor-scoped current index.
+        applied: Declared renames already applied.
+
+    Returns:
+        Sorted ``changed`` lines: capability, file, destination and target.
+    """
+    old, new = capabilities(before), capabilities(after)
+    pairs = [(key, key) for key in old.keys() & new.keys()]
+    pairs.extend(applied.items())
+    lines = []
+    for source, target in pairs:
+        previous = _target_digests(old[source])
+        for key, (path, digest) in _target_digests(new[target]).items():
+            if key in previous and previous[key] != (path, digest):
+                file, original = key
+                lines.append(
+                    Change(
+                        subject=target,
+                        kind="changed",
+                        detail=f"{file}: {original} -> {path}",
+                    )
+                )
+    return tuple(sorted(lines))
+
+
+def _target_digests(
+    record: Mapping[str, Any],
+) -> dict[tuple[str, str], tuple[str, str]]:
+    """Index rewritten links by file and destination.
+
+    Args:
+        record: Capability record.
+
+    Returns:
+        ``(file, original)`` to ``(target, targetDigest)``.
+    """
+    return {
+        (item["file"], link["original"]): (link["target"], link.get("targetDigest"))
+        for item in record.get("links", ())
+        for link in item.get("rewritten", ())
+    }
 
 
 def legal_changes(

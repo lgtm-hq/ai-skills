@@ -62,12 +62,15 @@ def legal_files(
     *,
     records: tuple[Capability | Resource, ...],
     snapshots: Mapping[tuple[str, str | None], tuple[Path, dict[str, Any]]],
+    rewritten: frozenset[str] = frozenset(),
 ) -> tuple[Files, dict[str, str]]:
     """Propagate root and shipped-payload license/notice bytes across every hop.
 
     Args:
         records: Exactly the capabilities and resources present in an artifact.
         snapshots: Bound local or pinned publication metadata.
+        rewritten: Origins whose delivered Markdown has link destinations
+            rewritten to pinned upstream URLs (ADR 0012 section 3).
 
     Returns:
         Legal output files and declared licenses keyed by origin.
@@ -182,5 +185,12 @@ def legal_files(
         f"[{origin_file(origin)}]({quote(origin_file(origin), safe='/')})\n"
         for origin in sorted(sections)
     )
+    modified = sorted(rewritten & sections.keys())
+    if modified:
+        notice += "\n## Modified files\n\n" + "".join(
+            f"- `{origin}`: link destinations in delivered Markdown were rewritten "
+            "to pinned upstream URLs; the artifact index lists each one.\n"
+            for origin in modified
+        )
     files["NOTICE.md"] = (notice.encode(), 0o644)
     return files, licenses

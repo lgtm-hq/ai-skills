@@ -8,11 +8,13 @@
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ai_skills_engine.artifacts.drift import report_difference
+from ai_skills_engine.artifacts.upstream_links import link_records
 from ai_skills_engine.commands.mapping_scaffold import require_accepted
 from ai_skills_engine.commands.source_mode import SourceMode
 from ai_skills_engine.commands.sources import (
@@ -151,6 +153,24 @@ def _read_existing(*, path: Path, fetch: bool) -> Lock | None:
         ) from error
 
 
+def _print_links(index: Path) -> None:
+    """Report the vendor link outcomes of a build without failing the lock.
+
+    Args:
+        index: Catalog ``index.json`` the build wrote.
+    """
+    try:
+        records = link_records(json.loads(index.read_text(encoding="utf-8")))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"lock: link summary unavailable: {error}", file=sys.stderr)
+        return
+    rewritten = sum(item["state"] == "rewritten" for item in records)
+    print(
+        f"lock: {rewritten} rewritten link(s), "
+        f"{len(records) - rewritten} dead upstream link(s)"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Resolve, check or fetch the resolution lock.
 
@@ -196,9 +216,10 @@ def main(argv: list[str] | None = None) -> int:
                 vendors=vendors,
                 destination=scratch / "artifacts",
             )
-        written = write_lock(path=path, lock=lock)
-        loads(path.read_bytes())
-        print(f"lock: {'wrote' if written else 'unchanged'} {path.name}")
+            written = write_lock(path=path, lock=lock)
+            loads(path.read_bytes())
+            print(f"lock: {'wrote' if written else 'unchanged'} {path.name}")
+            _print_links(scratch / "artifacts/index.json")
         return 0
     except FAILURES as error:
         print("lock: " + safe_diagnostic(str(error)), file=sys.stderr)

@@ -1,0 +1,30 @@
+---
+apiVersion: ai-skills.dev/v1
+publisher:
+  id: consumer
+  repo: fixture/consumer
+packages:
+  - id: local
+    description: First-party fixture package.
+    capabilities:
+      - id: local
+        path: skills/local
+exports: [local, example/tools]
+policy:
+  provenance:
+    mode: strict
+vendors:
+  - id: example
+    repo: owner/example
+    sha: 0123456789abcdef0123456789abcdef01234567
+    branch: main
+    displayRef: latest
+    license: MIT
+    homepage: https://github.com/owner/example
+    mapping:
+      skillRoots: [skills]
+      packages:
+        - id: tools
+          description: Example tools.
+          skillsRoot: skills
+          skills: '*'

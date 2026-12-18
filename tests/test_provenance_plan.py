@@ -380,12 +380,23 @@ def test_publisher_dependency_migrations_survive_recursive_resolution(
 
 
 @pytest.mark.parametrize(
-    "control", ["missing-copy", "outside-boundary", "unverifiable-warn"]
+    ("control", "valid", "code"),
+    [
+        ("missing-copy", False, "inventory.dead-upstream-link"),
+        ("outside-boundary", True, None),
+        ("unverifiable-warn", True, None),
+    ],
 )
-def test_resolved_shared_links_remain_fail_closed(
-    provenance_repo: Path, control: str
+def test_vendor_shared_links_follow_the_upstream_link_rule(
+    provenance_repo: Path, control: str, valid: bool, code: str | None
 ) -> None:
-    """Real copied-resource links need verified bytes and an explicit boundary."""
+    """Resource bytes still need verification; vendor doc links follow ADR 0012.
+
+    A missing shared copy still fails through the unbound resource and its link
+    is reported dead. A link outside the boundary to a file present at Y's pin,
+    or to a copy whose lineage cannot be verified, is rewritten to Y's pinned
+    upstream URL instead of failing; no unverified bytes are delivered.
+    """
     from provenance_helpers import refresh_index
 
     root = provenance_repo
@@ -403,10 +414,11 @@ def test_resolved_shared_links_remain_fail_closed(
     else:
         (root / "y/ai-skills.lineage.json").write_text("[")
     result = load_selection(root / "z", vendor_roots=vendor_roots(root))
-    assert_that(result.valid).is_false()
-    assert_that([item.code for item in result.diagnostics]).contains(
-        "inventory.undeclared-resource"
-    )
+    codes = [item.code for item in result.diagnostics]
+    assert_that(result.valid).is_equal_to(valid)
+    assert_that(codes).does_not_contain("inventory.undeclared-resource")
+    if code is not None:
+        assert_that(codes).contains(code)
 
 
 def test_equal_local_resource_copy_needs_a_current_publication_hop(

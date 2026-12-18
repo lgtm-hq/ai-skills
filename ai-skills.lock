@@ -7,7 +7,7 @@
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
     "digest": "sha256:b960abb2b02dab8cb828e0772827016baf33640da54126587c8c7f2c7a0d29e7",
-    "inputsDigest": "sha256:103acc129dc9f076564fa0fb4019363dbca486d2d353d114f2da6608c4aea789"
+    "inputsDigest": "sha256:14a8ca9df40d0f7b60972b39954959f1dd59b00d0f920ee19a90ca4edfbdf55a"
   },
   "packages": [
     {
@@ -953,7 +953,7 @@
       "version": "c82f95b"
     },
     {
-      "artifactDigest": "sha256:be78a475ff0cd9d21757e19729a8d2b4fa9b35d5346a36011c93fad57ce910cc",
+      "artifactDigest": "sha256:a44b71d184f76efd31c2e438c27c53595b7d35b44f4ff8bfc225b3d7e4082082",
       "capabilities": [
         {
           "closure": [
@@ -2616,7 +2616,7 @@
           ]
         }
       ],
-      "treeDigest": "sha256:c0ae9d895cef45a855a5f7fceb89abd6e1061d4805c0170195bb4181183ad8a0",
+      "treeDigest": "sha256:90c25bf94e2f9f03ccc17e78b946e6c2110e8a53d0f6e7eb269aa6217c0d60b5",
       "version": "15581d1"
     },
     {
