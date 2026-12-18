@@ -63,7 +63,7 @@
       ]
     },
     {
-      "description": "Never automerge manifest vendor pins: vendor skills are third-party agent instructions that need human review (ADR 0011).",
+      "description": "Never automerge manifest vendor pins until an automated content review of vendor updates exists. The repository operator merges green pin updates without a per-update human review (ADR 0012).",
       "matchManagers": ["custom.jsonata"],
       "matchFileNames": ["ai-skills.yaml"],
       "automerge": false

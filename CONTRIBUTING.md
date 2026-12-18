@@ -509,7 +509,10 @@ is the review point.
   `extraSkills`, `extraFiles`, `agents` from `{repo}/agents/<stem>.md`).
   Rewrite SKILL.md frontmatter `name:` to the explode directory on every
   ingest so display-case vendor titles become kebab-case identities.
-  Drop skill-root `README.md` files that typically link outside the slice.
+  The bake still drops skill-root `README.md` files. This is a current gap,
+  not policy: [ADR 0012](docs/adr/0012-vendor-content-policy.md) delivers
+  skill READMEs in every plane and rewrites links outside the slice to the
+  pinned upstream URL.
 - Apply `renameSkills` to the skill directory **and** the SKILL.md
   frontmatter `name:`. After copy (and any rename), frontmatter `name`
   must equal the skill directory name — that name is the explode
@@ -651,9 +654,10 @@ the `customType: "jsonata"` query from `renovate.json` against `ai-skills.yaml`
 with the `jsonata` and `yaml` packages. It asserts one dependency per vendor
 with the expected `repo`, `sha` and `branch`. It also checks that reordered and
 re-indented records are still found. Vendor digest PRs never automerge:
-a `custom.jsonata` package rule sets `automerge: false`, because vendor content
-is third-party agent instruction that needs human review
-([ADR 0011](docs/adr/0011-manifest-provenance-locks-artifacts-trust.md)).
+a `custom.jsonata` package rule sets `automerge: false` until an automated
+content review of vendor updates exists. No person reviews each pin update;
+whoever operates the repository merges a green update as routine work
+([ADR 0012](docs/adr/0012-vendor-content-policy.md) section 6).
 
 [`.github/workflows/vendor-pin-regen.yml`](.github/workflows/vendor-pin-regen.yml)
 refreshes generated data on same-repository `renovate/**` PRs authored by
