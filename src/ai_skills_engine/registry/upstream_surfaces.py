@@ -72,6 +72,7 @@ class Cause(StrEnum):
     INVALID_MATCHER = "invalid-matcher"
     MISSING_REFERENCE = "missing-reference"
     OUTSIDE_REFERENCE = "outside-reference"
+    PATH_TOO_LONG = "path-too-long"
     NOT_A_FILE = "not-a-file"
 
 
@@ -100,6 +101,10 @@ _CAUSES = {
         f"a hook matcher is not a string of at most {_MAX_MATCHER} characters"
     ),
     Cause.MISSING_REFERENCE: "a referenced declaration file is missing",
+    Cause.PATH_TOO_LONG: (
+        f"a declaration path is longer than {_MAX_PATH} characters, so it is "
+        "not followed or named"
+    ),
     Cause.OUTSIDE_REFERENCE: (
         "a declaration reference leaves the vendor tree and is not followed"
     ),
@@ -196,7 +201,7 @@ class UpstreamSurface:
         Returns:
             Whether every field is within its allowlist and caps.
         """
-        if not self.path or len(self.path) > _MAX_PATH:
+        if not valid_path(self.path):
             return False
         if self.kind is SurfaceKind.UNREADABLE:
             return (
@@ -247,6 +252,34 @@ def _unreadable(path: str, cause: Cause) -> UpstreamSurface:
     return UpstreamSurface(path=path, kind=SurfaceKind.UNREADABLE, cause=str(cause))
 
 
+def valid_path(path: str) -> bool:
+    """Check a recorded declaration path; bake and ``--check`` share it.
+
+    Args:
+        path: Vendor-root-relative path.
+
+    Returns:
+        Whether it is non-empty and within the length cap.
+    """
+    return 0 < len(path) <= _MAX_PATH
+
+
+def _checked(surface: UpstreamSurface) -> UpstreamSurface:
+    """Keep a surface ``--check`` accepts, or replace it with one it does.
+
+    Args:
+        surface: Detected surface.
+
+    Returns:
+        The surface, or an unreadable entry for a path over the cap.
+    """
+    if surface.valid():
+        return surface
+    if not valid_path(surface.path):
+        return _unreadable(".", Cause.PATH_TOO_LONG)
+    return _unreadable(surface.path, Cause.MALFORMED_ENTRY)
+
+
 def find_upstream_surfaces(
     *, vendor: Vendor, vendor_root: Path
 ) -> tuple[UpstreamSurface, ...]:
@@ -281,7 +314,8 @@ def find_upstream_surfaces(
                 root=root.relative_to(vendor_root).as_posix(),
             )
         )
-    ordered = sorted(surfaces)
+    # Bake records only what --check accepts: both use UpstreamSurface.valid.
+    ordered = sorted({_checked(item) for item in surfaces})
     if len(ordered) > _MAX_SURFACES_PER_VENDOR:
         ordered = [
             *ordered[: _MAX_SURFACES_PER_VENDOR - 1],
@@ -432,8 +466,8 @@ def _referenced(
         Surfaces from the file, or one unreadable entry with its cause.
     """
     path = _resolve(root=root, reference=reference)
-    if path is None:
-        return [_unreadable(declaring or root or ".", Cause.OUTSIDE_REFERENCE)]
+    if isinstance(path, Cause):
+        return [_unreadable(declaring or root or ".", path)]
     data = _load(vendor=vendor, vendor_root=vendor_root, relative=path)
     if data is None:
         # A missing default file is normal; a missing named file is reported.
@@ -535,7 +569,7 @@ def _servers(*, path: str, data: Mapping[object, object]) -> list[UpstreamSurfac
     return found
 
 
-def _resolve(*, root: str, reference: str) -> str | None:
+def _resolve(*, root: str, reference: str) -> str | Cause:
     """Resolve a plugin-relative reference inside the vendor tree.
 
     Args:
@@ -543,21 +577,23 @@ def _resolve(*, root: str, reference: str) -> str | None:
         reference: Declared path such as ``./hooks/hooks.json``.
 
     Returns:
-        Normalized vendor-root-relative path, or ``None`` when it is absolute,
-        too long, or leaves the vendor tree.
+        Normalized vendor-root-relative path; ``PATH_TOO_LONG`` when the
+        reference or the joined path is over the cap; ``OUTSIDE_REFERENCE``
+        when it is absolute or leaves the vendor tree.
     """
+    if len(reference) > _MAX_PATH:
+        return Cause.PATH_TOO_LONG
     if (
         not reference
-        or len(reference) > _MAX_PATH
         or "\x00" in reference
         or "\\" in reference
         or PurePosixPath(reference).is_absolute()
     ):
-        return None
+        return Cause.OUTSIDE_REFERENCE
     path = posixpath.normpath(posixpath.join(root, reference))
     if path in {".", ".."} or path.startswith("../"):
-        return None
-    return path
+        return Cause.OUTSIDE_REFERENCE
+    return path if valid_path(path) else Cause.PATH_TOO_LONG
 
 
 def _load(*, vendor: Vendor, vendor_root: Path, relative: str) -> object | None:

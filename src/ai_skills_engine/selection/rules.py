@@ -19,7 +19,7 @@ from ai_skills_engine.selection.entry import SelectionEntry
 from ai_skills_engine.selection.model import SelectionResult
 from ai_skills_engine.selection.namespace import check_namespace, names_and_skips
 from ai_skills_engine.selection.scope import SelectionScope
-from ai_skills_engine.selection.selectors import resolve_selectors
+from ai_skills_engine.selection.selectors import exact_selector, resolve_selectors
 from ai_skills_engine.selection.state import State
 
 
@@ -391,9 +391,4 @@ def _named_exactly(how: str) -> bool:
     Returns:
         False for default includes, package selectors and globs.
     """
-    selector = how.removeprefix("include: ")
-    return (
-        how.startswith("include: ")
-        and ":" in selector
-        and not any(char in selector for char in "*?[")
-    )
+    return how.startswith("include: ") and exact_selector(how.removeprefix("include: "))

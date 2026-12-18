@@ -525,3 +525,45 @@ def test_check_rejects_dropped_or_missing_upstream_surfaces(tmp_path: Path) -> N
     del lock["coverageInputs"]["upstreamSurfaces"]
     lock_path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_equal_to(1)
+
+
+def test_long_joined_reference_is_skipped_and_check_accepts_the_bake(
+    tmp_path: Path,
+) -> None:
+    """A reference short alone but over the cap once joined is never recorded."""
+    vendor_root = _vendor(tmp_path=tmp_path, skills_root="plugins/p/skills")
+    reference = "a/" * 251 + "x.json"
+    assert_that(len(reference)).is_less_than_or_equal_to(512)
+    manifest = vendor_root / "plugins" / "p" / ".claude-plugin" / "plugin.json"
+    _write(manifest, {"hooks": reference})
+    _registry(repo_root=tmp_path, skills_root="plugins/p/skills")
+
+    surfaces = _find(repo_root=tmp_path, vendor_root=vendor_root)
+
+    assert_that(surfaces).is_equal_to(
+        (_unreadable("plugins/p/.claude-plugin/plugin.json", Cause.PATH_TOO_LONG),)
+    )
+    bake_vendor_plugins.bake(
+        repo_root=tmp_path, vendor_trees={"example-vendor": vendor_root}
+    )
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_equal_to(0)
+
+
+def test_long_manifest_path_is_skipped_and_check_accepts_the_bake(
+    tmp_path: Path,
+) -> None:
+    """A plugin root deeper than the cap is reported without naming its path."""
+    deep = "/".join(["d" * 200] * 3)
+    vendor_root = _vendor(tmp_path=tmp_path, skills_root=f"{deep}/skills")
+    _write(
+        vendor_root / deep / ".claude-plugin" / "plugin.json", _CAVEMAN_STYLE_MANIFEST
+    )
+    _registry(repo_root=tmp_path, skills_root=f"{deep}/skills")
+
+    surfaces = _find(repo_root=tmp_path, vendor_root=vendor_root)
+
+    assert_that(surfaces).is_equal_to((_unreadable(".", Cause.PATH_TOO_LONG),))
+    bake_vendor_plugins.bake(
+        repo_root=tmp_path, vendor_trees={"example-vendor": vendor_root}
+    )
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_equal_to(0)

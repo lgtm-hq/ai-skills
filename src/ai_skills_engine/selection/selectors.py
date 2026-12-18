@@ -87,5 +87,25 @@ def resolve_selectors(
                     )
                 destination = roots if field == "include" else excluded
                 for identity in found:
-                    destination.setdefault(identity, f"{field}: {selector}")
+                    current = destination.get(identity)
+                    # An include naming the exact capability is recorded over a
+                    # broader selector, whatever order the selectors sort in.
+                    if current is None or (
+                        field == "include"
+                        and exact_selector(selector)
+                        and not exact_selector(current.removeprefix("include: "))
+                    ):
+                        destination[identity] = f"{field}: {selector}"
     return roots, excluded, findings
+
+
+def exact_selector(selector: str) -> bool:
+    """Tell whether a selector names one capability rather than a group.
+
+    Args:
+        selector: Qualified selector as written.
+
+    Returns:
+        False for package and publisher selectors and globs.
+    """
+    return ":" in selector and not any(char in selector for char in "*?[")

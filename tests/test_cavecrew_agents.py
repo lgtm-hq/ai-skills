@@ -186,17 +186,20 @@ def test_legacy_writer_still_rejects_other_requires(
 
 
 def _crew_consumer(
-    *, root: Path, vendor: Path, explicit: bool = True
+    *,
+    root: Path,
+    vendor: Path,
+    include: tuple[str, ...] | None = ("vendor/tools:skill/crew",),
 ) -> tuple[str, ...]:
     """Shape the inventory fixture like caveman: a skill requiring three agents.
 
-    The consumer's policy allows skills alone. It either includes that skill by
-    its exact ID or takes the whole vendor by default.
+    The consumer's policy allows skills alone. It includes the vendor with the
+    given selectors, or takes the whole vendor by default when ``None``.
 
     Args:
         root: Consumer repository copied from the inventory fixture.
         vendor: Manifestless vendor snapshot copied from the fixture.
-        explicit: Include the skill by its exact ID instead of by default.
+        include: Vendor include selectors, in the order written.
 
     Returns:
         The three blocked specialist IDs.
@@ -211,8 +214,8 @@ def _crew_consumer(
     agents = tuple(f"vendor/tools:specialist/{name}" for name in _AGENTS)
     document = read_document(root / "ai-skills.yaml")
     document["packages"][0]["include"] = []
-    if explicit:
-        document["vendors"][0]["include"] = ["vendor/tools:skill/crew"]
+    if include is not None:
+        document["vendors"][0]["include"] = list(include)
     package = document["vendors"][0]["mapping"]["packages"][0]
     package["agents"] = [*package["agents"], *_AGENTS]
     package["capabilities"]["crew"] = {"requires": list(agents)}
@@ -221,13 +224,33 @@ def _crew_consumer(
     return agents
 
 
+_EXACT = "vendor/tools:skill/crew"
+
+
+@pytest.mark.parametrize(
+    "include",
+    [
+        pytest.param((_EXACT,), id="exact"),
+        pytest.param(("vendor/tools", _EXACT), id="package-first"),
+        pytest.param((_EXACT, "vendor/tools"), id="package-last"),
+        pytest.param(("vendor/*", _EXACT), id="publisher-first"),
+        pytest.param((_EXACT, "vendor/*"), id="publisher-last"),
+        pytest.param(("vendor/tools:skill/c*", _EXACT), id="glob-first"),
+        pytest.param((_EXACT, "vendor/tools:skill/c*"), id="glob-last"),
+    ],
+)
 def test_policy_without_specialist_refuses_cavecrew_naming_agents_and_policy(
     inventory_repo: tuple[Path, Path],
     capsys: pytest.CaptureFixture[str],
+    include: tuple[str, ...],
 ) -> None:
-    """Selecting the skill fails, names each agent and the rule, writes nothing."""
+    """An exact include fails, names each agent and the rule, writes nothing.
+
+    A broader selector beside the exact ID never downgrades it to the default
+    warning, in any order.
+    """
     root, vendor = inventory_repo
-    agents = _crew_consumer(root=root, vendor=vendor)
+    agents = _crew_consumer(root=root, vendor=vendor, include=include)
     before = snapshot(root)
     args = ["--repo-root", str(root)]
     vendor_root = ["--vendor-root", f"vendor={vendor}"]
@@ -268,7 +291,7 @@ def test_default_selection_leaves_cavecrew_out_and_plans_the_rest(
 ) -> None:
     """A skill-only consumer taking the vendor by default still gets its skills."""
     root, vendor = inventory_repo
-    agents = _crew_consumer(root=root, vendor=vendor, explicit=False)
+    agents = _crew_consumer(root=root, vendor=vendor, include=None)
     before = snapshot(root)
 
     status = cli.main(

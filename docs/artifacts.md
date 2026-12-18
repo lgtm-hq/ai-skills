@@ -428,7 +428,7 @@ disallowed role is left out too, with a warning that names the blocked
 capabilities and each `policy.roles` rule that blocks them. Install always
 selects whole packages, so this always applies there. A capability your
 manifest includes by its exact ID still fails the plan with
-`selection.required-unsupported`. Artifact
+`selection.required-unsupported`, even when a broader selector also matches it. Artifact
 v1 always requires lineage. The legacy gateway checks the package origin and
 skill role and refuses strict installs because its catalog lacks lineage.
 The manifest's `provenance.mode` independently controls build diagnostics.
