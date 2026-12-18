@@ -1,6 +1,6 @@
 """Consumer policy, never inherited from vendor declarations."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -37,3 +37,26 @@ class Policy(Record):
     def allowed_roles(self) -> tuple[Role, ...] | None:
         """Return the allowed roles for either manifest spelling."""
         return self.roles["allow"] if isinstance(self.roles, Mapping) else self.roles
+
+
+def role_block_reason(*, role: str, rules: Iterable[tuple[str, Iterable[str]]]) -> str:
+    """Explain which consumer ``policy.roles`` rules exclude a role.
+
+    Selection and install both use this wording, so a blocked capability
+    always names its role, each policy source whose rule excludes it and what
+    that rule allows.
+
+    Args:
+        role: Blocked role.
+        rules: Each excluding policy source with the roles its rule allows.
+
+    Returns:
+        Reason text, for example ``role specialist excluded by consumer
+        policy.roles in ai-skills.yaml (allows: skill)``.
+    """
+    clauses = [
+        f"policy.roles in {source} "
+        f"(allows: {', '.join(sorted(map(str, allowed))) or 'no roles'})"
+        for source, allowed in rules
+    ]
+    return f"role {role} excluded by consumer " + "; ".join(clauses or ["policy.roles"])

@@ -105,6 +105,24 @@ class Policy:
                 result = allowed if result is None else result & allowed
         return result
 
+    def role_rules(self, role: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        """Return each source whose roles rule excludes ``role``.
+
+        Args:
+            role: Capability role to check.
+
+        Returns:
+            Source path and the roles its rule allows, in load order.
+        """
+        rules = []
+        for source, doc in self.sources:
+            if "roles" in doc:
+                value = doc["roles"]
+                allowed = tuple(value if isinstance(value, list) else value["allow"])
+                if role not in allowed:
+                    rules.append((source, allowed))
+        return tuple(rules)
+
     @property
     def strict(self) -> bool:
         """Combine provenance requirements. Artifact v1 always requires lineage."""

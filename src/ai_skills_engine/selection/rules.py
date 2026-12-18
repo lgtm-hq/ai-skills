@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from ai_skills_engine.inventory.capability_id import CapabilityId
 from ai_skills_engine.inventory.model import Inventory
 from ai_skills_engine.manifest.overrides import Overrides
-from ai_skills_engine.manifest.policy import Policy
+from ai_skills_engine.manifest.policy import Policy, role_block_reason
 from ai_skills_engine.selection.closure import closure, dependency_chain
 from ai_skills_engine.selection.cycles import strongly_connected
 from ai_skills_engine.selection.deny import deny_matches
@@ -115,10 +115,8 @@ def select(
     allowed_roles = policy.allowed_roles if policy else None
     for identity in capability_ids:
         if allowed_roles is not None and identity.role not in allowed_roles:
-            allows = ", ".join(sorted(map(str, allowed_roles))) or "no roles"
-            reason = (
-                f"role {identity.role} excluded by consumer policy.roles in "
-                f"{policy_source} (allows: {allows})"
+            reason = role_block_reason(
+                role=identity.role, rules=((policy_source, allowed_roles),)
             )
             blocked[str(identity)] = (State.UNSUPPORTED, reason)
     for key, match in denies.items():
