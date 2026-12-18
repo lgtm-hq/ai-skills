@@ -588,8 +588,12 @@ def test_ci_publish_and_validate_gate_on_the_lock(tmp_path: Path, failing: str) 
         "run ai-skills-engine lock --fetch",
         "run ai-skills-engine lock --check",
         "run ai-skills-engine build",
+        (
+            "run python -m ai_skills_engine.artifacts.link_summary "
+            "dist/artifacts/index.json"
+        ),
     ]
-    stop = {"": 3, "--fetch": 1, "--check": 2, "build": 3}[failing]
+    stop = {"": 4, "--fetch": 1, "--check": 2, "build": 3}[failing]
     assert_that(result.returncode).is_equal_to(9 if failing else 0)
     assert_that(calls.read_text().splitlines()).is_equal_to(expected[:stop])
 
