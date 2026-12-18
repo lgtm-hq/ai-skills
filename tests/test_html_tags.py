@@ -139,6 +139,8 @@ def test_comments_and_script_states_follow_the_tokenizer(
         pytest.param("a&copy b", "a\u00a9 b", id="legacy-before-space"),
         pytest.param("&amp;x&#61;&#x3D;", "&x==", id="terminated-and-numeric"),
         pytest.param("&nosuch;", "&nosuch;", id="unknown-name"),
+        pytest.param("?a=1&section;b", "?a=1&section;b", id="longest-match-legacy"),
+        pytest.param("&sect;x", "\u00a7x", id="terminated-name"),
     ],
 )
 def test_attribute_values_decode_like_browsers(raw: str, decoded: str) -> None:

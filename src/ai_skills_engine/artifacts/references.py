@@ -7,6 +7,7 @@ from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -190,7 +191,9 @@ def _destination_start(body: str, start: int) -> int:
     return start
 
 
-def _link_attributes(text: str) -> Iterator[tuple[Tag, Attribute, int, int]]:
+def _link_attributes(
+    text: str, found: Iterable[Tag] | None = None
+) -> Iterator[tuple[Tag, Attribute, int, int]]:
     """Yield link and image attribute values of real ``<a>``/``<img>`` tags.
 
     Tags come from an HTML tokenizer, so text inside another tag's quoted
@@ -198,12 +201,13 @@ def _link_attributes(text: str) -> Iterator[tuple[Tag, Attribute, int, int]]:
 
     Args:
         text: Text to tokenize.
+        found: Tags already tokenized from ``text``.
 
     Yields:
         Tag, attribute and the ``(start, end)`` span of one URL (each
         ``srcset`` URL separately).
     """
-    for tag in html_tags.tags(text):
+    for tag in html_tags.tags(text) if found is None else found:
         wanted = _HTML_LINKS.get(tag.name)
         if wanted is None:
             continue
@@ -262,78 +266,240 @@ def _line_mapper(
     return mapped
 
 
-def _html_candidates(body: str) -> tuple[list[_Candidate], Counter[str]]:
-    """Read link attributes from each HTML token CommonMark produced.
+@dataclass(frozen=True)
+class _Piece:
+    """One HTML token (or inline HTML tag) with its place in the body.
 
-    Tokenizing each HTML token on its own keeps a stray ``<`` in prose or
-    code from shifting the scan. Each value is mapped back to the body and
-    must read the same there, or it is not a candidate (and is reported).
-    A ``<script>``, ``<style>``, ``<textarea>`` or ``<title>`` opened in an
-    HTML token runs, on the whole body, to its real end tag; anything inside
-    that range is script or text, whichever token CommonMark put it in.
+    Attributes:
+        text: Token content.
+        base: Offset of ``text`` within the token content of ``mapper``.
+        mapper: Token content offset to body offset.
+        token_end: Body offset where the CommonMark token ends.
+    """
+
+    text: str
+    base: int
+    mapper: Callable[[int], int | None]
+    token_end: int
+
+
+@dataclass(frozen=True)
+class _HtmlScan:
+    """HTML links of a body, and the ones that are not links.
+
+    Attributes:
+        candidates: Link attribute values outside raw text, mapped to the body.
+        values: Every link value read from HTML tokens outside raw text.
+        skipped: ``(value, cause)`` of link-like values that are not links:
+            inside a raw-text element, or a tag CommonMark renders as text.
+    """
+
+    candidates: tuple[_Candidate, ...]
+    values: Counter[str]
+    skipped: tuple[tuple[str, str], ...]
+
+
+def _pieces(body: str) -> tuple[list[_Piece], list[str]]:
+    """Collect HTML tokens and the text runs between inline HTML tags.
 
     Args:
         body: Markdown body.
 
     Returns:
-        HTML candidates, and the values found inside raw-text ranges (they
-        are not links, so they are neither edited nor reported).
+        HTML pieces in document order, and inline text runs (prose that may
+        look like a tag CommonMark did not accept as HTML).
     """
     lines = body.split("\n")
     starts, offset = [], 0
     for line in lines:
         starts.append(offset)
         offset += len(line) + 1
-    collected: list[_Candidate] = []
-    raw: list[tuple[int, int]] = []
+    pieces: list[_Piece] = []
+    texts: list[str] = []
     for token in _COMMONMARK.parse(src=body):
-        if token.map is None:
+        if token.map is None or token.type not in {"html_block", "inline"}:
             continue
-        if token.type == "html_block":
-            pieces = [(token.content, 0)]
-        elif token.type == "inline" and token.children:
-            pieces, cursor = [], 0
-            for child in token.children:
-                if child.type != "html_inline":
-                    continue
-                found = token.content.find(child.content, cursor)
-                if found >= 0:
-                    pieces.append((child.content, found))
-                    cursor = found + len(child.content)
-        else:
-            continue
+        last = min(token.map[1], len(lines)) - 1
+        token_end = starts[last] + len(lines[last])
         mapper = _line_mapper(token.content, lines, starts, token.map[0])
-        for text, base in pieces:
-            for tag in html_tags.tags(text):
-                opened = (
-                    mapper(base + tag.end) if tag.name in html_tags.RAW_TEXT else None
-                )
-                if opened is not None:
-                    raw.append((opened, html_tags.raw_text_end(body, tag.name, opened)))
-            for tag, attribute, start, end in _link_attributes(text):
-                literal = text[start:end]
-                at = None if "\n" in literal else mapper(base + start)
-                if at is None or body[at : at + len(literal)] != literal:
-                    continue
-                collected.append(
-                    _Candidate(
-                        start=at,
-                        end=at + len(literal),
-                        value=html_tags.decode_attribute(literal),
-                        html=True,
-                        image=tag.name == "img",
-                        quoted=attribute.quote != "",
-                        tag=text[tag.start : tag.end],
-                        tag_value=(start - tag.start, end - tag.start),
-                    )
-                )
-    inside = [
-        item for item in collected if any(low <= item.start < high for low, high in raw)
-    ]
-    return (
-        [item for item in collected if item not in inside],
-        Counter(item.value for item in inside),
+        if token.type == "html_block":
+            pieces.append(_Piece(token.content, 0, mapper, token_end))
+            continue
+        cursor, run = 0, ""
+        for child in token.children or ():
+            if child.type == "text":
+                run += child.content
+                continue
+            if run:
+                texts.append(run)
+                run = ""
+            if child.type != "html_inline":
+                continue
+            found = token.content.find(child.content, cursor)
+            if found >= 0:
+                pieces.append(_Piece(child.content, found, mapper, token_end))
+                cursor = found + len(child.content)
+        if run:
+            texts.append(run)
+    return pieces, texts
+
+
+def _closing(name: str) -> re.Pattern[str]:
+    """Match an end tag that closes a raw-text element.
+
+    Args:
+        name: Lower-case element name.
+
+    Returns:
+        ASCII case-insensitive pattern for ``</name`` before a delimiter.
+    """
+    return re.compile(
+        "</" + re.escape(name) + r"(?=[ \t\n\r\f/>])", re.IGNORECASE | re.ASCII
     )
+
+
+@lru_cache(maxsize=16)
+def _html_scan(body: str) -> _HtmlScan:
+    """Read HTML links per CommonMark token, with raw-text ranges on the body.
+
+    Each HTML token is tokenized on its own, so a stray ``<`` in prose or code
+    cannot shift the scan, carrying only SVG/MathML nesting forward. A
+    ``<script>``, ``<style>``, ``<textarea>`` or ``<title>`` left open by an
+    HTML token makes a raw-text range. The range ends at the next matching
+    end tag in an HTML token, or else at the end of the opening token, never
+    at the end of the file. While it is open, other raw-text start tags open
+    nothing. Link-like values inside a range, and tags CommonMark renders as
+    text, are reported, never dropped silently.
+
+    Args:
+        body: Markdown body.
+
+    Returns:
+        Candidates, all link values in HTML and the skipped values.
+    """
+    pieces, texts = _pieces(body)
+    scans, foreign = [], 0
+    for piece in pieces:
+        result = html_tags.scan(piece.text, foreign)
+        foreign = result.foreign
+        scans.append(result)
+
+    ranges: list[tuple[int, int, str]] = []
+
+    def inside(position: int) -> str | None:
+        return next(
+            (name for low, high, name in ranges if low <= position < high), None
+        )
+
+    for index, (piece, result) in enumerate(zip(pieces, scans, strict=True)):
+        for raw in result.raw:
+            if raw.closed:
+                continue
+            opened = piece.mapper(piece.base + raw.start)
+            if opened is None or inside(opened) is not None:
+                continue
+            close = piece.token_end
+            for later in pieces[index + 1 :]:
+                match = _closing(raw.name).search(later.text)
+                at = None if match is None else later.mapper(later.base + match.start())
+                if at is not None:
+                    close = at
+                    break
+            ranges.append((opened, max(close, opened), raw.name))
+
+    candidates: list[_Candidate] = []
+    values: Counter[str] = Counter()
+    skipped: list[tuple[str, str]] = []
+    for piece, result in zip(pieces, scans, strict=True):
+        start_at = piece.mapper(piece.base)
+        enclosing = None if start_at is None else inside(start_at)
+        for raw in result.raw:
+            content = piece.text[raw.start : raw.end]
+            skipped.extend(
+                (html_tags.decode_attribute(value), _raw_cause(raw.name))
+                for value in _link_like(content)
+            )
+        for tag, attribute, low, high in _link_attributes(piece.text, result.tags):
+            literal = piece.text[low:high]
+            value = html_tags.decode_attribute(literal)
+            at = None if "\n" in literal else piece.mapper(piece.base + low)
+            element = enclosing if at is None else inside(at)
+            if element is not None:
+                skipped.append((value, _raw_cause(element)))
+                continue
+            values[value] += 1
+            if at is None or body[at : at + len(literal)] != literal:
+                continue
+            candidates.append(
+                _Candidate(
+                    start=at,
+                    end=at + len(literal),
+                    value=value,
+                    html=True,
+                    image=tag.name == "img",
+                    quoted=attribute.quote != "",
+                    tag=piece.text[tag.start : tag.end],
+                    tag_value=(low - tag.start, high - tag.start),
+                )
+            )
+    for text in texts:
+        skipped.extend(
+            (html_tags.decode_attribute(text[low:high]), _TEXT_CAUSE)
+            for _tag, _attribute, low, high in _link_attributes(text)
+        )
+    return _HtmlScan(
+        candidates=tuple(candidates), values=values, skipped=tuple(skipped)
+    )
+
+
+_TEXT_CAUSE = "tag is not HTML to CommonMark and renders as text"
+# Report-only sweep of raw text: script content is not markup, so comments and
+# strings there may hide a link-like tag the tokenizer never reads as a tag.
+_LINK_LIKE = re.compile(
+    r"""<(?:a|img)\b[^>]*?\b(?:href|src)\s*=\s*"""
+    r"""(?:"(?P<dq>[^"]*)"|'(?P<sq>[^']*)'|(?P<uq>[^\s>"']+))""",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def _link_like(content: str) -> Iterator[str]:
+    """Find link-like ``<a href>``/``<img src>`` values in raw text, to report.
+
+    Args:
+        content: Raw-text element content.
+
+    Yields:
+        Literal attribute values.
+    """
+    for match in _LINK_LIKE.finditer(content):
+        value = match["dq"] if match["dq"] is not None else match["sq"]
+        value = match["uq"] if value is None else value
+        if value:
+            yield value
+
+
+def _raw_cause(name: str) -> str:
+    """Describe why a link-like value inside raw text is not a link.
+
+    Args:
+        name: Raw-text element name.
+
+    Returns:
+        Report cause.
+    """
+    return f"inside raw-text element <{name}>"
+
+
+def skipped_html(body: str) -> tuple[tuple[str, str], ...]:
+    """List link-like HTML values that are not links, with the reason.
+
+    Args:
+        body: Markdown body without frontmatter.
+
+    Returns:
+        ``(value, cause)`` pairs in document order.
+    """
+    return _html_scan(body).skipped
 
 
 def _candidates(
@@ -350,8 +516,8 @@ def _candidates(
         known: Destinations parsed from the original body.
 
     Returns:
-        Non-overlapping candidates in document order, and HTML link values
-        found inside raw-text elements.
+        Non-overlapping candidates in document order, and every HTML link
+        value outside raw text (to report the ones that are not proven).
     """
     found = []
     for match in _CANDIDATES.finditer(body):
@@ -364,13 +530,13 @@ def _candidates(
             found.append(
                 _Candidate(start=start, end=parsed.pos, value=value, html=False)
             )
-    html, inside_raw_text = _html_candidates(body)
-    found.extend(html)
+    html = _html_scan(body)
+    found.extend(html.candidates)
     kept: list[_Candidate] = []
     for item in sorted(found, key=lambda item: (item.start, item.end)):
         if not kept or item.start >= kept[-1].end:
             kept.append(item)
-    return kept, inside_raw_text
+    return kept, html.values
 
 
 def _walk(tokens: Sequence[Token]) -> Iterator[Token]:
@@ -455,22 +621,6 @@ def _parse(text: str) -> _Parsed:
     )
 
 
-def _html_values(contents: Iterable[str]) -> Counter[str]:
-    """Collect every link and image URL of real tags in HTML tokens.
-
-    Args:
-        contents: HTML token contents.
-
-    Returns:
-        Decoded values, to report any the proof could not locate.
-    """
-    return Counter(
-        html_tags.decode_attribute(content[start:end])
-        for content in contents
-        for _tag, _attribute, start, end in _link_attributes(content)
-    )
-
-
 def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
     """Prove every link, image and HTML destination of a body.
 
@@ -493,8 +643,7 @@ def destinations(body: str) -> tuple[tuple[Destination, ...], Counter[str]]:
     """
     original = _parse(body)
     expected = Counter(href for href, _image in original.hrefs if href)
-    candidates, inside_raw_text = _candidates(body, frozenset(expected))
-    in_html = _html_values(original.html) - inside_raw_text
+    candidates, in_html = _candidates(body, frozenset(expected))
     marker = "aisdest"
     while marker in body:
         marker += "x"
@@ -605,6 +754,19 @@ def _html_value(destination: Destination, new: str) -> str | None:
     if not destination.quoted and _UNQUOTED_UNSAFE.search(escaped):
         return None
     return escaped
+
+
+def needs_quotes(destination: Destination, new: str) -> bool:
+    """Whether writing ``new`` into this HTML value would need added quotes.
+
+    Args:
+        destination: Proven HTML destination.
+        new: Replacement URL.
+
+    Returns:
+        True for an unquoted value whose replacement needs quoting.
+    """
+    return _html_value(destination, new) is None
 
 
 def _tag_keeps_shape(destination: Destination, value: str) -> bool:

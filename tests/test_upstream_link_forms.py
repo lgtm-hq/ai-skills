@@ -318,7 +318,9 @@ def test_unreadable_html_attribute_is_reported(
 ) -> None:
     """An attribute the tag scanner cannot read is reported, never skipped."""
     monkeypatch.setattr(
-        references, "_candidates", lambda _body, _known: ([], Counter())
+        references,
+        "_candidates",
+        lambda _body, _known: ([], Counter({"../docs/guide.md": 1})),
     )
     text = '<a href="../docs/guide.md">g</a>\n'
     output, outcomes = _rewrite(tree, text)
@@ -545,7 +547,9 @@ def test_script_content_is_never_rewritten(tree: Path, text: str) -> None:
     """Text inside a script, including its escape states, is not markup."""
     output, outcomes = _rewrite(tree, text)
     assert_that(output).is_equal_to(text)
-    assert_that(outcomes).is_empty()
+    assert_that({(str(item.reason), item.cause) for item in outcomes}).is_equal_to(
+        {("unrewritable", RAW_SCRIPT)}
+    )
 
 
 def test_noscript_links_are_rewritten(tree: Path) -> None:
@@ -603,4 +607,66 @@ def test_script_split_across_tokens_is_never_rewritten(tree: Path, text: str) ->
     """A script runs to its end tag on the whole body, across CommonMark tokens."""
     output, outcomes = _rewrite(tree, text)
     assert_that(output).is_equal_to(text)
-    assert_that(outcomes).is_empty()
+    assert_that({(str(item.reason), item.cause) for item in outcomes}).is_equal_to(
+        {("unrewritable", RAW_SCRIPT)}
+    )
+
+
+RAW_SCRIPT = "inside raw-text element <script>"
+GUIDE = '<a href="../docs/guide.md">x</a>\n'
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        pytest.param("Set the <title> tag in the head.\n\n", id="title-in-prose"),
+        pytest.param("Load <script> early.\n\n", id="unclosed-inline-script"),
+        pytest.param("<svg><title>t</svg>\n\n", id="title-in-svg"),
+        pytest.param("<script>\n<style>\n</script>\n\n", id="style-inside-script"),
+    ],
+)
+def test_bare_raw_text_tag_does_not_hide_later_links(tree: Path, prefix: str) -> None:
+    """A raw-text range never runs to the end of the file from a bare tag."""
+    output, outcomes = _rewrite(tree, prefix + GUIDE)
+    assert_that(output).is_equal_to(prefix + f'<a href="{BLOB}/docs/guide.md">x</a>\n')
+    assert_that([item.reason for item in outcomes]).is_equal_to([None])
+
+
+def test_textarea_in_prose_keeps_dead_link_reported(tree: Path) -> None:
+    """``<textarea>`` in prose leaves a later dead link reported as missing."""
+    text = 'Use a <textarea> for input.\n\n<a href="../docs/gone.md">x</a>\n'
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(text)
+    assert_that([(item.original, str(item.reason)) for item in outcomes]).is_equal_to(
+        [("../docs/gone.md", "missing")]
+    )
+
+
+def test_unclosed_script_block_reports_the_link_inside(tree: Path) -> None:
+    """In an unclosed script block the link is script text: kept and reported."""
+    text = "<script>\nvar x = 1;\n\n" + GUIDE
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(text)
+    assert_that([(str(item.reason), item.cause) for item in outcomes]).is_equal_to(
+        [("unrewritable", RAW_SCRIPT)]
+    )
+
+
+def test_semicolon_after_a_longer_name_is_not_a_legacy_reference(tree: Path) -> None:
+    """``&section;`` is no entity; only ``sect`` is, and ``i`` follows it."""
+    output, _outcomes = _rewrite(
+        tree, '<a href="../docs/guide.md?a=1&section;b">x</a>\n'
+    )
+    assert_that(output).is_equal_to(
+        f'<a href="{BLOB}/docs/guide.md?a=1&amp;section;b">x</a>\n'
+    )
+
+
+def test_tag_commonmark_renders_as_text_is_reported(tree: Path) -> None:
+    """An unquoted value with ``=`` is text to CommonMark: reported, with a cause."""
+    text = "<a href=../docs/guide.md?a=1&section=2>x</a>\n"
+    output, outcomes = _rewrite(tree, text)
+    assert_that(output).is_equal_to(text)
+    assert_that([(str(item.reason), item.cause) for item in outcomes]).is_equal_to(
+        [("unrewritable", "tag is not HTML to CommonMark and renders as text")]
+    )

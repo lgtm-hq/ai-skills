@@ -112,17 +112,22 @@ def _decode_reference(match: re.Match[str]) -> str:
         Decoded text for the matched span.
     """
     source = match[0]
-    if source.startswith("&#") or source.endswith(";"):
+    if source.startswith("&#"):
         return html.unescape(source)
-    name = source[1:]
+    terminated = source.endswith(";")
+    name = source[1:-1] if terminated else source[1:]
+    if terminated and name + ";" in html5:
+        return html5[name + ";"]
+    # Longest legacy name (no semicolon), then the attribute-mode exception.
+    rest = name + (";" if terminated else "")
     for length in range(len(name), 0, -1):
         if name[:length] in html5:
             following = (
-                name[length : length + 1] or match.string[match.end() : match.end() + 1]
+                rest[length : length + 1] or match.string[match.end() : match.end() + 1]
             )
             if following == "=" or (following.isascii() and following.isalnum()):
                 return source
-            return html5[name[:length]] + name[length:]
+            return html5[name[:length]] + rest[length:]
     return source
 
 
@@ -309,15 +314,56 @@ def _attributes(text: str, index: int) -> tuple[list[Attribute], int] | None:
             attributes.append(Attribute(name=name, start=start, end=index, quote=""))
 
 
-def tags(text: str) -> Iterator[Tag]:
-    """Yield the start tags an HTML tokenizer would produce for ``text``.
+@dataclass(frozen=True)
+class RawText:
+    """Content of a raw-text element (script, style, textarea, title, ...).
+
+    Attributes:
+        name: Lower-case element name.
+        start: Offset just after the start tag.
+        end: Offset of the end tag, or the end of the input.
+        closed: Whether the end tag was found.
+    """
+
+    name: str
+    start: int
+    end: int
+    closed: bool
+
+
+@dataclass(frozen=True)
+class Scan:
+    """Everything one tokenizer pass reports.
+
+    Attributes:
+        tags: Start tags outside raw text, in document order.
+        raw: Raw-text element contents, in document order.
+        foreign: SVG/MathML nesting depth at the end of the input.
+    """
+
+    tags: tuple[Tag, ...]
+    raw: tuple[RawText, ...]
+    foreign: int
+
+
+_FOREIGN = frozenset({"svg", "math"})
+
+
+def scan(text: str, foreign: int = 0) -> Scan:
+    """Tokenize ``text`` into start tags and raw-text contents.
+
+    Inside SVG or MathML (foreign content) a ``<title>``, ``<style>`` or
+    ``<script>`` does not switch the tokenizer to raw text.
 
     Args:
         text: HTML (or Markdown containing HTML).
+        foreign: SVG/MathML depth already open before ``text``.
 
-    Yields:
-        Start tags in document order.
+    Returns:
+        Start tags, raw-text ranges and the depth at the end.
     """
+    found: list[Tag] = []
+    raw: list[RawText] = []
     index = 0
     while (index := text.find("<", index)) >= 0:
         if text.startswith("<!--", index):
@@ -333,7 +379,7 @@ def tags(text: str) -> Iterator[Tag]:
         if (
             name_start >= len(text)
             or not text[name_start].isascii()
-            or not (text[name_start].isalpha())
+            or not text[name_start].isalpha()
         ):
             index += 1
             continue
@@ -342,14 +388,38 @@ def tags(text: str) -> Iterator[Tag]:
             name_end += 1
         parsed = _attributes(text, name_end)
         if parsed is None:
-            return
+            break
         attributes, end = parsed
         name = ascii_lower(text[name_start:name_end])
-        if not closing:
-            yield Tag(name=name, start=index, end=end, attributes=tuple(attributes))
-        index = end
-        if not closing and name in RAW_TEXT:
-            index = raw_text_end(text, name, index)
+        tag_start, index = index, end
+        if closing:
+            if name in _FOREIGN and foreign:
+                foreign -= 1
+            continue
+        found.append(
+            Tag(name=name, start=tag_start, end=end, attributes=tuple(attributes))
+        )
+        if name in _FOREIGN and not text[tag_start:end].endswith("/>"):
+            foreign += 1
+        elif name in RAW_TEXT and not foreign:
+            close = raw_text_end(text, name, end)
+            raw.append(
+                RawText(name=name, start=end, end=close, closed=close < len(text))
+            )
+            index = close
+    return Scan(tags=tuple(found), raw=tuple(raw), foreign=foreign)
+
+
+def tags(text: str) -> Iterator[Tag]:
+    """Yield the start tags an HTML tokenizer would produce for ``text``.
+
+    Args:
+        text: HTML (or Markdown containing HTML).
+
+    Yields:
+        Start tags in document order.
+    """
+    yield from scan(text).tags
 
 
 def srcset_urls(value: str) -> Iterator[tuple[int, int]]:

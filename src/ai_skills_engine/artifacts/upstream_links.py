@@ -32,6 +32,8 @@ from ai_skills_engine.artifacts.references import (
     apply_edits,
     destinations,
     markdown_body,
+    needs_quotes,
+    skipped_html,
 )
 from ai_skills_engine.registry.safe_tree import (
     _REMOTE_LINK_SCHEMES,
@@ -192,6 +194,7 @@ class LinkOutcome:
         result: Rewritten destination, None when left unchanged.
         reason: Why the destination was left unchanged, None when rewritten.
         target_digest: Content digest of a rewritten target at the pin.
+        cause: Why an ``unrewritable`` destination was left, when known.
     """
 
     original: str
@@ -200,6 +203,7 @@ class LinkOutcome:
     result: str | None = None
     reason: DeadReason | None = None
     target_digest: str | None = None
+    cause: str | None = None
 
     @property
     def rewritten(self) -> bool:
@@ -210,8 +214,12 @@ class LinkOutcome:
         """
         return self.result is not None
 
-    def unrewritable(self) -> LinkOutcome:
-        """Report a rewrite the parser could not prove as left unchanged.
+    def unrewritable(self, cause: str | None = None) -> LinkOutcome:
+        """Report a destination that is left unchanged though it could not be
+        rewritten safely.
+
+        Args:
+            cause: Why, when known.
 
         Returns:
             The same destination and target, left with reason ``unrewritable``.
@@ -220,15 +228,21 @@ class LinkOutcome:
             original=self.original,
             target=self.target,
             reason=DeadReason.UNREWRITABLE,
+            cause=cause,
         )
 
-    def order(self) -> tuple[str, str, str]:
+    def order(self) -> tuple[str, str, str, str]:
         """Sort key that is total over outcomes of one file.
 
         Returns:
-            Original, result and reason.
+            Original, result, reason and cause.
         """
-        return (self.original, self.result or "", str(self.reason or ""))
+        return (
+            self.original,
+            self.result or "",
+            str(self.reason or ""),
+            self.cause or "",
+        )
 
 
 @dataclass(frozen=True)
@@ -270,6 +284,7 @@ class FileLinks:
                     "original": item.original,
                     "target": item.target,
                     "reason": str(item.reason),
+                    **({} if item.cause is None else {"cause": item.cause}),
                 }
                 for item in self.outcomes
                 if not item.rewritten
@@ -315,13 +330,17 @@ class FileLinks:
                 )
             )
         for item in dead:
-            _require_fields(item, {"original", "target", "reason"}, file=file)
-            target = item["target"]
+            fields = {"original", "target", "reason"}
+            if isinstance(item, Mapping) and "cause" in item:
+                fields.add("cause")
+            _require_fields(item, fields, file=file)
+            target, cause = item["target"], item.get("cause")
             outcomes.append(
                 LinkOutcome(
                     original=_text(item["original"], file=file),
                     target=None if target is None else _text(target, file=file),
                     reason=DeadReason(item["reason"]),
+                    cause=None if cause is None else _text(cause, file=file),
                 )
             )
         return cls(
@@ -527,14 +546,42 @@ def rewrite_upstream_links(
             outcome = decide(value, image=False)
             if outcome is not None:
                 left.add(outcome.unrewritable() if outcome.rewritten else outcome)
+    for value, cause in skipped_html(body):
+        if placed(value) is None:
+            outcome = decide(value, image=False)
+            if outcome is not None:
+                left.add(outcome.unrewritable(cause))
     edited, refused = apply_edits(body=body, edits=edits)
     outcomes = left | {
-        outcome.unrewritable() if edited is None or destination in refused else outcome
+        (
+            outcome.unrewritable(_refusal(destination, outcome))
+            if edited is None or destination in refused
+            else outcome
+        )
         for destination, outcome in rewrites.items()
     }
     return prefix + (body if edited is None else edited), tuple(
         sorted(outcomes, key=LinkOutcome.order)
     )
+
+
+def _refusal(destination: Destination, outcome: LinkOutcome) -> str | None:
+    """Name the cause of a refused HTML edit, when it is the quoting rule.
+
+    Args:
+        destination: Destination whose edit was refused.
+        outcome: Planned rewrite.
+
+    Returns:
+        The cause, or None when the edit failed the whole-file check.
+    """
+    if (
+        destination.html
+        and outcome.result
+        and needs_quotes(destination, outcome.result)
+    ):
+        return "unquoted HTML value would need quotes"
+    return None
 
 
 def code(text: str) -> str:
@@ -626,7 +673,9 @@ def _describe(item: Mapping[str, Any]) -> str:
     if item["state"] == "rewritten":
         # Query and fragment text come from the vendor: never render it live.
         return f"{code(item['original'])} → {code(item['result'])}"
-    return f"{code(item['original'])} ({item['reason']})"
+    cause = item.get("cause")
+    detail = item["reason"] if cause is None else f"{item['reason']}: {cause}"
+    return f"{code(item['original'])} ({detail})"
 
 
 def render_link_sections(

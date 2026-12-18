@@ -1081,7 +1081,10 @@ def test_bake_never_adds_quotes_across_blocks(tmp_path: Path, body: str) -> None
     """The cross-block breakout inputs are delivered byte for byte."""
     baked, coverage = _bake_alpha(tmp_path, body)
     assert_that(baked).ends_with(body)
-    assert_that(coverage).contains("`../../docs/guide.md?a=b` (unrewritable)")
+    assert_that(coverage).contains(
+        "`../../docs/guide.md?a=b` "
+        "(unrewritable: unquoted HTML value would need quotes)"
+    )
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
 
 
@@ -1104,6 +1107,47 @@ def test_bake_keeps_legacy_entity_names_in_a_query(tmp_path: Path, query: str) -
     )
     url = f"https://github.com/owner/example/blob/{_SHA}/docs/guide.md"
     assert_that(baked).ends_with(f'<a href="{url}?page=1&amp;{query}">x</a>\n')
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        pytest.param("Set the <title> tag in the head.\n\n", id="title-in-prose"),
+        pytest.param("Load <script> early.\n\n", id="unclosed-inline-script"),
+        pytest.param("<svg><title>t</svg>\n\n", id="title-in-svg"),
+        pytest.param("<script>\n<style>\n</script>\n\n", id="style-inside-script"),
+    ],
+)
+def test_bake_bare_raw_text_tag_does_not_hide_later_links(
+    tmp_path: Path, prefix: str
+) -> None:
+    """A bare raw-text tag no longer disables every later HTML link."""
+    baked, _coverage = _bake_alpha(
+        tmp_path, prefix + '<a href="../../docs/guide.md">x</a>\n'
+    )
+    url = f"https://github.com/owner/example/blob/{_SHA}/docs/guide.md"
+    assert_that(baked).ends_with(prefix + f'<a href="{url}">x</a>\n')
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_bake_textarea_in_prose_keeps_dead_link_reported(tmp_path: Path) -> None:
+    """The dead link after a prose ``<textarea>`` is reported as missing."""
+    body = 'Use a <textarea> for input.\n\n<a href="../../docs/gone.md">x</a>\n'
+    baked, coverage = _bake_alpha(tmp_path, body)
+    assert_that(baked).ends_with(body)
+    assert_that(coverage).contains("`../../docs/gone.md` (missing)")
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_bake_reports_link_inside_split_script(tmp_path: Path) -> None:
+    """Script text across blocks is delivered as is and reported with a cause."""
+    body = '<div><script>\n\n<a href="../../docs/guide.md">\n\n</script></div>\n'
+    baked, coverage = _bake_alpha(tmp_path, body)
+    assert_that(baked).ends_with(body)
+    assert_that(coverage).contains(
+        "`../../docs/guide.md` (unrewritable: inside raw-text element <script>)"
+    )
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
 
 
