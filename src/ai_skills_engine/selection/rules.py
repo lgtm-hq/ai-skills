@@ -26,6 +26,7 @@ def select(
     policy: Policy | None = None,
     overrides: Overrides | None = None,
     migrations: Mapping[str, str] | None = None,
+    policy_source: str = "the consumer manifest",
 ) -> SelectionResult:
     """Resolve roots, closure, vetoes, advisory edges and namespace conflicts.
 
@@ -35,6 +36,7 @@ def select(
         policy: Consumer-owned role constraints and origin denies.
         overrides: Explicit collision and migration declarations.
         migrations: Additional validated publisher-local identity migrations.
+        policy_source: Where ``policy`` was declared, named in role findings.
 
     Returns:
         Every input identity with its disposition and deterministic diagnostics.
@@ -110,16 +112,15 @@ def select(
     blocked: dict[str, tuple[State, str]] = {
         key: (State.EXCLUDED, reason) for key, reason in excluded.items()
     }
+    allowed_roles = policy.allowed_roles if policy else None
     for identity in capability_ids:
-        if (
-            policy
-            and policy.allowed_roles is not None
-            and identity.role not in policy.allowed_roles
-        ):
-            blocked[str(identity)] = (
-                State.UNSUPPORTED,
-                "role excluded by consumer policy.roles",
+        if allowed_roles is not None and identity.role not in allowed_roles:
+            allows = ", ".join(sorted(map(str, allowed_roles))) or "no roles"
+            reason = (
+                f"role {identity.role} excluded by consumer policy.roles in "
+                f"{policy_source} (allows: {allows})"
             )
+            blocked[str(identity)] = (State.UNSUPPORTED, reason)
     for key, match in denies.items():
         if len(match.chain) == 1:
             blocked[key] = (

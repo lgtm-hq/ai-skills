@@ -9,10 +9,15 @@ from typing import Any
 
 import pytest
 from assertpy import assert_that
+from inventory_helpers import snapshot
 
+from ai_skills_engine import cli
+from ai_skills_engine.manifest.edit import dump_document
 from ai_skills_engine.manifest.legacy import legacy_documents
 from ai_skills_engine.manifest.load import read_document
 from ai_skills_engine.registry.registry import load_registry
+
+pytest_plugins = ["inventory_helpers"]
 
 _ROOT = Path(__file__).resolve().parents[1]
 _AGENTS = ("cavecrew-builder", "cavecrew-investigator", "cavecrew-reviewer")
@@ -121,3 +126,75 @@ def test_legacy_writer_still_rejects_other_requires(
     assert_that(legacy_documents).raises(ValueError).when_called_with(data).contains(
         "cannot represent requires", "caveman/caveman:skill/cavecrew"
     )
+
+
+def _crew_consumer(*, root: Path, vendor: Path) -> tuple[str, ...]:
+    """Shape the inventory fixture like caveman: a skill requiring three agents.
+
+    The consumer selects only that skill and its policy allows skills alone.
+
+    Args:
+        root: Consumer repository copied from the inventory fixture.
+        vendor: Manifestless vendor snapshot copied from the fixture.
+
+    Returns:
+        The three blocked specialist IDs.
+    """
+    skill = vendor / "skills" / "crew"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text(
+        "---\nname: crew\ndescription: Delegates to the crew agents.\n---\n"
+    )
+    for name in _AGENTS:
+        (vendor / "agents" / f"{name}.md").write_text(f"# {name}\n")
+    agents = tuple(f"vendor/tools:specialist/{name}" for name in _AGENTS)
+    document = read_document(root / "ai-skills.yaml")
+    document["packages"][0]["include"] = []
+    document["vendors"][0]["include"] = ["vendor/tools:skill/crew"]
+    package = document["vendors"][0]["mapping"]["packages"][0]
+    package["agents"] = [*package["agents"], *_AGENTS]
+    package["capabilities"]["crew"] = {"requires": list(agents)}
+    document["policy"] = {"roles": ["skill"]}
+    (root / "ai-skills.yaml").write_text(dump_document(document))
+    return agents
+
+
+def test_policy_without_specialist_refuses_cavecrew_naming_agents_and_policy(
+    inventory_repo: tuple[Path, Path],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Selecting the skill fails, names each agent and the rule, writes nothing."""
+    root, vendor = inventory_repo
+    agents = _crew_consumer(root=root, vendor=vendor)
+    before = snapshot(root)
+    args = ["--repo-root", str(root)]
+    vendor_root = ["--vendor-root", f"vendor={vendor}"]
+
+    assert_that(cli.main([*args, "plan", "--json", *vendor_root])).is_equal_to(1)
+
+    output = json.loads(capsys.readouterr().out)
+    findings = {
+        item["location"]: item
+        for item in output["diagnostics"]
+        if item["code"] == "selection.required-unsupported"
+    }
+    assert_that(sorted(findings)).is_equal_to(sorted(agents))
+    for agent in agents:
+        assert_that(findings[agent]["message"]).contains(
+            "vendor/tools:skill/crew requires",
+            agent,
+            "role specialist excluded by consumer policy.roles in ai-skills.yaml",
+            "(allows: skill)",
+        )
+        assert_that(findings[agent]["chain"]).is_equal_to(
+            ["vendor/tools:skill/crew", agent]
+        )
+
+    assert_that(cli.main([*args, "lock", *vendor_root])).is_not_zero()
+
+    captured = capsys.readouterr()
+    text = captured.out + captured.err
+    assert_that(text).contains("selection.required-unsupported", *agents)
+    assert_that(text).contains("policy.roles in ai-skills.yaml (allows: skill)")
+    assert_that(snapshot(root)).is_equal_to(before)
+    assert_that((root / "ai-skills.lock").exists()).is_false()
