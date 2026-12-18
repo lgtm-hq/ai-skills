@@ -30,3 +30,4 @@ for the five-target comparison, exact evidence identities and unverified limits.
 | [0009](./0009-capabilities-and-parity.md)                   | Capabilities, dialects and parity                                 | Accepted                      |
 | [0010](./0010-adapters-and-delivery-modes.md)               | Adapters, delivery modes and recovery                             | Accepted                      |
 | [0011](./0011-manifest-provenance-locks-artifacts-trust.md) | Manifest, provenance, locks, artifacts, transports and trust      | Accepted                      |
+| [0012](./0012-vendor-content-policy.md)                     | Vendor content policy                                             | Proposed                      |
