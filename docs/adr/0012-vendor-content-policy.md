@@ -1,7 +1,7 @@
 # ADR 0012: Vendor content policy
 
 - Status: Accepted
-- Date: 2026-12-17
+- Date: 2026-12-18
 - Amends: [ADR 0006](./0006-vendor-bake-safety.md) (vendor bake safety),
   [ADR 0011](./0011-manifest-provenance-locks-artifacts-trust.md) (manifest,
   provenance, locks, artifacts, transports and trust)

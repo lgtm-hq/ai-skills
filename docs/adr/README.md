@@ -25,7 +25,7 @@ for the five-target comparison, exact evidence identities and unverified limits.
 | [0003](./0003-upstream-native-slicing.md)                   | Upstream-native slicing over physical restructure                 | Accepted                      |
 | [0004](./0004-doctor-capability-probe.md)                   | Doctor probes capability; policy chooses delivery mode and scope  | Accepted (amended 2026-11-01) |
 | [0005](./0005-collision-doctrine.md)                        | Qualified identity, persistent aliases and explicit conflicts     | Accepted (amended 2026-11-01) |
-| [0006](./0006-vendor-bake-safety.md)                        | Vendor bake safety: no execute, path rejection, coverage reports  | Accepted (amended 2026-12-17) |
+| [0006](./0006-vendor-bake-safety.md)                        | Vendor bake safety: no execute, path rejection, coverage reports  | Accepted (amended 2026-12-18) |
 | [0007](./0007-publish-time-vendor-bake.md)                  | Vendor bake output is a publish-time artifact, not repo content   | Accepted                      |
 | [0008](./0008-engine-runtime-build-and-install-planes.md)   | Engine runtime: bundled Python engine, thin TypeScript launcher   | Accepted                      |
 | [0009](./0009-capabilities-and-parity.md)                   | Capabilities, dialects and parity                                 | Accepted                      |

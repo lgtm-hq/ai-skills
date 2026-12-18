@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-11-01
 - Amended by: [ADR 0012](./0012-vendor-content-policy.md) (vendor content
-  policy, accepted)
+  policy, accepted 2026-12-18)
 
 ## Context
 

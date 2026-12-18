@@ -1,9 +1,9 @@
 # ADR 0006: Vendor bake safety: no execute, path rejection, coverage reports
 
-- Status: Accepted (amended 2026-12-17)
+- Status: Accepted (amended 2026-12-18)
 - Date: 2026-08-27
 - Amended by: [ADR 0012](./0012-vendor-content-policy.md) (vendor content
-  policy, accepted)
+  policy, accepted 2026-12-18)
 - Evidence: [plugin-engine-lab DECISIONS.md][lab-decisions]
   (coverage report; symlink/path-escape validation; caveman hooks)
 
