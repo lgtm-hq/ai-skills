@@ -76,6 +76,27 @@ with reasons for `user-explode` and `repo-materialize`. This is a static source
 assessment, never a claim of host parity. It cannot prove arbitrary script
 behavior. Portable capability roots pass the ADR 0006 link checker in isolation.
 
+Vendor Markdown follows one more rule (ADR 0012 section 3). A relative link or
+image in a vendor capability's own files whose target is outside its payload, and
+not a declared resource, is rewritten to the upstream URL at the pinned commit:
+`https://github.com/<owner>/<repo>/blob/<sha>/<path>` for a file, `tree/` for a
+folder and `https://raw.githubusercontent.com/<owner>/<repo>/<sha>/<path>` for an
+image. A leading `/` resolves from the repository root, fragments and queries are
+kept and path segments are percent-encoded. A target missing at the pin, or above
+the repository root, is left as upstream wrote it; inventory reports it as the
+warning `inventory.dead-upstream-link`. Destinations containing `${...}` are left
+unchanged and not reported. None of these outcomes fails a build. First-party
+content and declared resources keep the strict rule.
+
+Each affected capability records `links` in the index: per file, the source
+digest, every rewritten destination (`original`, repository `target`, `kind` and
+`result`) and every dead one (`original`, `target`, `reason`). `NOTICE.md` adds a
+"Modified files" line for each origin with rewritten links. Re-pin compares
+capabilities by source digest and these records, so a pin move that changes no
+source byte reports the capability as unchanged even though its URLs changed.
+`lock` prints the rewritten and dead counts, and the CI lock job adds both lists
+to its job summary.
+
 Declare scalar fields with the capability/resource extension `x-resource-paths`:
 
 ```yaml
