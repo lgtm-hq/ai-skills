@@ -6,8 +6,8 @@
   "lockVersion": 1,
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
-    "digest": "sha256:260a421b03212a7859463db1378a591e89c2b98e3691037de58c89538dc6d5ee",
-    "inputsDigest": "sha256:48a1d4050ef091600db2f04606ccfa442daa96537c5d84f7689a42951ce4ec7f"
+    "digest": "sha256:b960abb2b02dab8cb828e0772827016baf33640da54126587c8c7f2c7a0d29e7",
+    "inputsDigest": "sha256:cf7fa80bf72bbfe6a88eba3bf10e6ec61dc1f85d54540f429b3adc5276c1adec"
   },
   "packages": [
     {
@@ -953,7 +953,7 @@
       "version": "c82f95b"
     },
     {
-      "artifactDigest": "sha256:225c40b8b235f6f0c659fe204e170805788fecb4231dd6f5d58cc635e0faf1bc",
+      "artifactDigest": "sha256:be78a475ff0cd9d21757e19729a8d2b4fa9b35d5346a36011c93fad57ce910cc",
       "capabilities": [
         {
           "closure": [
@@ -981,7 +981,10 @@
             "caveman/caveman:resource/readme-skills-caveman-compress",
             "caveman/caveman:resource/readme-skills-caveman-skill-md",
             "caveman/caveman:resource/readme-src-rules-caveman-activate-md",
-            "caveman/caveman:skill/cavecrew"
+            "caveman/caveman:skill/cavecrew",
+            "caveman/caveman:specialist/cavecrew-builder",
+            "caveman/caveman:specialist/cavecrew-investigator",
+            "caveman/caveman:specialist/cavecrew-reviewer"
           ],
           "id": "caveman/caveman:skill/cavecrew",
           "lineage": [
@@ -1762,6 +1765,108 @@
               ]
             }
           ]
+        },
+        {
+          "closure": [
+            "caveman/caveman:specialist/cavecrew-builder"
+          ],
+          "id": "caveman/caveman:specialist/cavecrew-builder",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "caveman/caveman:specialist/cavecrew-builder",
+              "lineage": [
+                {
+                  "id": "caveman/caveman:specialist/cavecrew-builder",
+                  "origin": "github.com/JuliusBrussee/caveman",
+                  "path": "agents/cavecrew-builder.md",
+                  "publisher": "caveman",
+                  "renamedFrom": null,
+                  "rev": "15581d14007fd01fb3f132016741962f34936ca2",
+                  "transforms": [],
+                  "treeDigest": "sha256:b7043a5800ac23423e0d49e8d1cb6e38af61209e2cf49206b6e21ccc9a0c4495"
+                },
+                {
+                  "id": "caveman/caveman:specialist/cavecrew-builder",
+                  "origin": "github.com/lgtm-hq/ai-skills",
+                  "path": "agents/cavecrew-builder.md",
+                  "publisher": "lgtm-hq",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:b7043a5800ac23423e0d49e8d1cb6e38af61209e2cf49206b6e21ccc9a0c4495"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "closure": [
+            "caveman/caveman:specialist/cavecrew-investigator"
+          ],
+          "id": "caveman/caveman:specialist/cavecrew-investigator",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "caveman/caveman:specialist/cavecrew-investigator",
+              "lineage": [
+                {
+                  "id": "caveman/caveman:specialist/cavecrew-investigator",
+                  "origin": "github.com/JuliusBrussee/caveman",
+                  "path": "agents/cavecrew-investigator.md",
+                  "publisher": "caveman",
+                  "renamedFrom": null,
+                  "rev": "15581d14007fd01fb3f132016741962f34936ca2",
+                  "transforms": [],
+                  "treeDigest": "sha256:9c5a63e2ac9ebf83660146c8ac311d455e6dcf877c0002d2b69339c6bb91fe6e"
+                },
+                {
+                  "id": "caveman/caveman:specialist/cavecrew-investigator",
+                  "origin": "github.com/lgtm-hq/ai-skills",
+                  "path": "agents/cavecrew-investigator.md",
+                  "publisher": "lgtm-hq",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:9c5a63e2ac9ebf83660146c8ac311d455e6dcf877c0002d2b69339c6bb91fe6e"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "closure": [
+            "caveman/caveman:specialist/cavecrew-reviewer"
+          ],
+          "id": "caveman/caveman:specialist/cavecrew-reviewer",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "caveman/caveman:specialist/cavecrew-reviewer",
+              "lineage": [
+                {
+                  "id": "caveman/caveman:specialist/cavecrew-reviewer",
+                  "origin": "github.com/JuliusBrussee/caveman",
+                  "path": "agents/cavecrew-reviewer.md",
+                  "publisher": "caveman",
+                  "renamedFrom": null,
+                  "rev": "15581d14007fd01fb3f132016741962f34936ca2",
+                  "transforms": [],
+                  "treeDigest": "sha256:b2b14c8200f331252870612ddd9122c924f06c11e3022df6d1efe01888e81c6b"
+                },
+                {
+                  "id": "caveman/caveman:specialist/cavecrew-reviewer",
+                  "origin": "github.com/lgtm-hq/ai-skills",
+                  "path": "agents/cavecrew-reviewer.md",
+                  "publisher": "lgtm-hq",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:b2b14c8200f331252870612ddd9122c924f06c11e3022df6d1efe01888e81c6b"
+                }
+              ]
+            }
+          ]
         }
       ],
       "id": "caveman/caveman",
@@ -2511,7 +2616,7 @@
           ]
         }
       ],
-      "treeDigest": "sha256:f2916857183a5d61ca001da29bf7ecfcd5c7751ad519b49f70b1137b03d96f07",
+      "treeDigest": "sha256:c0ae9d895cef45a855a5f7fceb89abd6e1061d4805c0170195bb4181183ad8a0",
       "version": "15581d1"
     },
     {

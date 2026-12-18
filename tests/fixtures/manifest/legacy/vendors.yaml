@@ -101,7 +101,11 @@ vendors:
       - id: caveman
         description: Caveman compressed-communication skills.
         skillsRoot: skills
-        skills: "*"
+        skills: '*'
+        agents:
+          - cavecrew-builder
+          - cavecrew-investigator
+          - cavecrew-reviewer
   - id: davidondrej
     repo: davidondrej/skills
     sha: "7500f699084b33f9964b23e596034891bbc1db7d"
