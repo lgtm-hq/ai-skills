@@ -19,7 +19,7 @@ from ai_skills_engine.selection.entry import SelectionEntry
 from ai_skills_engine.selection.model import SelectionResult
 from ai_skills_engine.selection.namespace import check_namespace, names_and_skips
 from ai_skills_engine.selection.scope import SelectionScope
-from ai_skills_engine.selection.selectors import exact_selector, resolve_selectors
+from ai_skills_engine.selection.selectors import resolve_selectors
 from ai_skills_engine.selection.state import State
 
 
@@ -66,7 +66,7 @@ def select(
     migration_map.update(
         {item.from_: item.to for item in overrides.migrations} if overrides else {}
     )
-    roots, excluded, findings = resolve_selectors(
+    roots, excluded, findings, named = resolve_selectors(
         scopes=scopes,
         capabilities=candidate_caps,
         migrations=migration_map,
@@ -150,7 +150,7 @@ def select(
     # exact capability include keeps the hard error below.
     vetoed = set(blocked)
     for root, how in sorted(roots.items()):
-        if root in vetoed or _named_exactly(how):
+        if root in vetoed or root in named:
             continue
         reach = closure(graph=graph, roots=(root,), blocked=vetoed)
         needed = {key: role_blocked[key] for key in reach if key in role_blocked}
@@ -380,15 +380,3 @@ def select(
         dangling_related=dangling,
         namespace=namespace,
     )
-
-
-def _named_exactly(how: str) -> bool:
-    """Tell whether a root came from an include naming that exact capability.
-
-    Args:
-        how: Root reason from selector resolution.
-
-    Returns:
-        False for default includes, package selectors and globs.
-    """
-    return how.startswith("include: ") and exact_selector(how.removeprefix("include: "))

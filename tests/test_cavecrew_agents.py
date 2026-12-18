@@ -12,10 +12,15 @@ from assertpy import assert_that
 from inventory_helpers import snapshot
 
 from ai_skills_engine import cli
+from ai_skills_engine.inventory.load import load_inventory
 from ai_skills_engine.manifest.edit import dump_document
+from ai_skills_engine.manifest.identity import Role
 from ai_skills_engine.manifest.legacy import legacy_documents
 from ai_skills_engine.manifest.load import read_document
+from ai_skills_engine.manifest.policy import Policy
 from ai_skills_engine.registry.registry import load_registry
+from ai_skills_engine.selection import select
+from ai_skills_engine.selection.scope import SelectionScope
 
 pytest_plugins = ["inventory_helpers"]
 
@@ -329,3 +334,49 @@ def test_default_selection_leaves_cavecrew_out_and_plans_the_rest(
         "policy.roles in ai-skills.yaml (allows: skill)",
     )
     assert_that(snapshot(root)).is_equal_to(before)
+
+
+@pytest.mark.parametrize(
+    ("default_scope", "exact_scope"),
+    [
+        pytest.param("vendor:a", "vendor:z", id="default-sorts-first"),
+        pytest.param("vendor:z", "vendor:a", id="exact-sorts-first"),
+    ],
+)
+def test_exact_include_in_another_scope_beats_a_default_include(
+    inventory_repo: tuple[Path, Path],
+    default_scope: str,
+    exact_scope: str,
+) -> None:
+    """A vendor default include never hides an exact include elsewhere."""
+    root, vendor = inventory_repo
+    agents = _crew_consumer(root=root, vendor=vendor, include=None)
+    inventory = load_inventory(
+        root, vendor_roots={"vendor": vendor}, selection_candidates=True
+    )
+    identities = [
+        *(str(item.id) for item in inventory.capabilities),
+        *(str(item.id) for item in inventory.resources),
+    ]
+    members = tuple(sorted(key for key in identities if key.startswith("vendor/")))
+
+    result = select(
+        inventory,
+        scopes=(
+            SelectionScope(location=default_scope, members=members),
+            SelectionScope(location=exact_scope, members=members, include=(_EXACT,)),
+        ),
+        policy=Policy(roles=(Role.SKILL,)),
+        policy_source="ai-skills.yaml",
+    )
+
+    codes = {item.code: item for item in result.diagnostics}
+    assert_that(codes).does_not_contain_key("selection.default-requires-blocked-role")
+    blocked = sorted(
+        item.location
+        for item in result.diagnostics
+        if item.code == "selection.required-unsupported"
+    )
+    assert_that(blocked).is_equal_to(sorted(agents))
+    crew = next(item for item in result.capabilities if item.id == _EXACT)
+    assert_that(crew.reason).is_equal_to(f"include: {_EXACT}")
