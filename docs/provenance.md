@@ -89,6 +89,10 @@ resource ID list. Version 1 requires `version: 1`, `resources: [{id, path}]` and
 `bindings: {role/name: [resource-id, ...]}`. Directories include all their files.
 Structural references from every projected resource must resolve within the
 capability or its declared resources; incomplete closure fails publication.
+Under [ADR 0012](adr/0012-vendor-content-policy.md) section 3, this closure
+covers functional resources only, the files a capability needs in order to work.
+A vendor documentation link outside the payload is rewritten to the pinned
+upstream URL instead of being declared.
 These resources pass the same ingestion, lineage, consumer veto and shipped
 origin notice checks as ordinary resources. They are copied into the artifact's
 capability-local `_shared/` tree and structurally understood references relocate.
