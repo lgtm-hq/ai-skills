@@ -256,17 +256,21 @@ def test_parity_rejects_malformed_evidence(
     )
 
 
-def test_parity_accepts_numeric_version(tmp_path: Path) -> None:
-    """Render an unquoted numeric version instead of failing on its type."""
+def test_parity_rejects_numeric_version(tmp_path: Path) -> None:
+    """Reject unquoted numeric versions to prevent YAML float/int coercion (e.g. 1.10 -> 1.1)."""
     _write_fake_repo(repo_root=tmp_path)
     path = (
         tmp_path / "docs/parity/evidence/cursor/ide/none/skill-user-user-explode.yaml"
     )
     path.parent.mkdir(parents=True)
-    path.write_text("interface: ide\nversion: 2\nstate: partial\n", encoding="utf-8")
+    path.write_text("interface: ide\nversion: 1.10\nstate: partial\n", encoding="utf-8")
     with tmp_path.joinpath("README.md").open("a", encoding="utf-8") as stream:
         stream.write("\n<!-- parity:start -->\n<!-- parity:end -->\n")
-    assert_that(mod.render_readme(repo_root=tmp_path)).contains("IDE 2 partial")
+    with pytest.raises(mod.ParityEvidenceError, match="must be a quoted string, not a number") as exc:
+        mod.render_readme(repo_root=tmp_path)
+    assert_that(str(exc.value)).contains(
+        "docs/parity/evidence/cursor/ide/none/skill-user-user-explode.yaml",
+    )
 
 
 def test_repo_readme_plugin_suffix_matches_marketplace_name() -> None:

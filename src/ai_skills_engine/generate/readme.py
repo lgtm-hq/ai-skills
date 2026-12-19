@@ -153,12 +153,15 @@ def _evidence_cell(*, path: Path, repo_root: Path) -> dict[str, str]:
     fields: dict[str, str] = {}
     for key in ("interface", "version", "state"):
         value = cell.get(key)
-        valid = isinstance(value, (str, int, float)) and not isinstance(value, bool)
-        if not valid or (key != "version" and not isinstance(value, str)):
+        if key == "version" and isinstance(value, (int, float)) and not isinstance(value, bool):
+            raise ParityEvidenceError(
+                f"{name}: parity evidence '{key}' must be a quoted string, not a number",
+            )
+        if not isinstance(value, str) or not value.strip():
             raise ParityEvidenceError(
                 f"{name}: parity evidence needs a string {key!r}",
             )
-        fields[key] = str(value)
+        fields[key] = value.strip()
     policy = cell.get("policy", "none")
     if not isinstance(policy, str):
         raise ParityEvidenceError(
