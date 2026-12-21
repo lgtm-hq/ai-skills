@@ -125,12 +125,13 @@ def _path_targets(token: str, bases: set[str], paths: Index, depth: int) -> set[
     return targets
 
 
-def _module_targets(token: str, modules: Index) -> set[str] | None:
+def _module_targets(token: str, modules: Index, directory: str) -> set[str] | None:
     """Resolve a dotted module by qualified name or its final component.
 
     Args:
         token: Possible literal import name.
         modules: Indexed module names and script stems.
+        directory: Dotted directory of the importing script.
 
     Returns:
         Candidate script owners, if any.
@@ -138,7 +139,12 @@ def _module_targets(token: str, modules: Index) -> set[str] | None:
     if "/" in token:
         return None
     module = token.strip(".")
-    return modules.get(module) or modules.get(module.rsplit(".", 1)[-1])
+    # Prefer a sibling module or package over a vendor-wide stem match.
+    return (
+        modules.get(f"{directory}.{module}")
+        or modules.get(module)
+        or modules.get(module.rsplit(".", 1)[-1])
+    )
 
 
 def _references(
@@ -165,16 +171,17 @@ def _references(
         Candidate owners per reference. Unknown words have no candidates.
     """
     bases = {posixpath.dirname(file), *(owner for owner in owners if owner != file)}
+    directory = posixpath.dirname(file).replace("/", ".")
     # Match explicit imports in examples too, including compact python -m calls.
     for match in _MODULE.finditer(text):
-        if candidates := _module_targets(match[1], modules):
+        if candidates := _module_targets(match[1], modules, directory):
             yield candidates
     # Follow the import list through aliases, comments and line continuations.
     # An unrelated identifier such as def __init__ is never a module lookup.
     for statement in _IMPORT.finditer(text):
         position = statement.end()
         while item := _IMPORT_NAME.match(text, position):
-            if candidates := _module_targets(item[1], modules):
+            if candidates := _module_targets(item[1], modules, directory):
                 yield candidates
             if not item[2]:
                 break
@@ -295,6 +302,10 @@ def _graph(
                 module = posixpath.splitext(relative)[0]
                 paths[module].add(path)
                 modules[module.replace("/", ".")].add(path)
+                if member.name == "__init__.py":
+                    package_name = posixpath.dirname(module).replace("/", ".")
+                    modules[package_name].add(path)
+                    modules[member.parent.name].add(path)
     depth = max((path.count("/") + 1 for path in paths), default=0)
     for file, owners in sorted(files.items()):
         for owner in owners:

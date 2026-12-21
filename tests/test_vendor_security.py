@@ -681,6 +681,25 @@ def test_script_references(tmp_path: Path, filename: str, body: str) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "body", ["import skills.unsafe.helper", "from helper import main"]
+)
+def test_package_import_reaches_initializer(tmp_path: Path, body: str) -> None:
+    """Importing a package executes its initializer without naming that file."""
+    tree = _tree(tmp_path / "source", "unsafe", "caller", "w", "x", "y", "z")
+    package = tree / "skills/unsafe/helper"
+    package.mkdir()
+    (package / "__init__.py").write_text("def main(): pass")
+    (tree / "skills/caller/run.py").write_text(body)
+    root = _consumer(
+        tmp_path / "consumer", [dict(UNSAFE, path="skills/unsafe/helper/__init__.py")]
+    )
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([row.path for row in result.excluded]).is_equal_to(
+        ["skills/caller", "skills/unsafe"]
+    )
+
+
 @pytest.mark.parametrize("stem", ["__init__", "__main__", "clean"])
 def test_method_names_are_not_imports(tmp_path: Path, stem: str) -> None:
     """Method definitions must not resolve to same-named files in other skills."""
