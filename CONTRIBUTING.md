@@ -671,9 +671,9 @@ the `customType: "jsonata"` query from `renovate.json` against `ai-skills.yaml`
 with the `jsonata` and `yaml` packages. It asserts one dependency per vendor
 with the expected `repo`, `sha` and `branch`. It also checks that reordered and
 re-indented records are still found. Vendor digest PRs never automerge:
-a `custom.jsonata` package rule sets `automerge: false`. Hold vendor repins,
-even when CI passes, until automated isolated review checks the changed
-vendor files as delivered
+a `custom.jsonata` package rule sets `automerge: false`. Maintainers must
+also hold manual merges, even when CI passes, until automated isolated
+review checks the changed vendor files as delivered
 ([ADR 0012](docs/adr/0012-vendor-content-policy.md) section 6).
 
 [`.github/workflows/vendor-pin-regen.yml`](.github/workflows/vendor-pin-regen.yml)

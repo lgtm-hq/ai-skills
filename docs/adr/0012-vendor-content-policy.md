@@ -79,8 +79,9 @@ links and images, including links inside the delivered payload.
   Following moved targets is not implemented yet (#739); until it is, such a
   link is left as upstream wrote it and reported as dead.
 
-None of these fails a build. Rewritten, moved and dead links are reported in the
-repin report and the CI summary.
+Rewritten, moved and dead links appear in the repin report and CI summary.
+These outcomes do not fail a build. Unsafe destinations still fail the safety
+checks above.
 
 Skill READMEs (the README inside each delivered skill folder) are delivered in
 every plane. The legacy plane no longer drops them. A vendor repository's root
@@ -104,11 +105,13 @@ select a whole skill, but it may never remove individual files or directories
 inside a delivered skill. This keeps scripts, documentation and other files
 their callers depend on together.
 
-An item that cannot be parsed or ingested safely is skipped by rule. Each
-manifest exclusion names an exact file, directory or glob and gives a short
-reason. The whole-skill rule applies to every match. The coverage report lists
-every item omitted from a declared root and explains why. Security exclusions
-are tracked separately in [#755](https://github.com/lgtm-hq/ai-skills/issues/755).
+An item that cannot be parsed or ingested safely is skipped by rule.
+[Issue #742](https://github.com/lgtm-hq/ai-skills/issues/742) tracks the
+implementation of item-level exclusions. Each exclusion in this catalog must
+give a short reason. An exact file, directory or glob may select only whole
+items. The coverage report must list every omitted item and explain why.
+[Security exclusions](https://github.com/lgtm-hq/ai-skills/issues/755)
+are a separate proposal.
 
 ### 5. Unsafe revisions
 
@@ -130,8 +133,8 @@ manifest, lock and generated catalog, so it can miss hostile instructions in
 vendor prose. ADR 0011 limits `EXECUTABLE` to `lifecycle` and `integration`.
 The grant checks do not cover prose in `skill` and `specialist` capabilities.
 
-Once isolated review is available, CI must also regenerate the artifacts, check
-collisions, empty selectors, path drift, ingest limits and secret patterns, and
+CI must continue to regenerate the artifacts and check for collisions, empty
+selectors, path drift, ingest limit violations and secret patterns. It must
 report capability, license, notice and link changes. A failed or missing check,
 a review finding or a required manifest change holds the pin and is surfaced
 to the owner.
