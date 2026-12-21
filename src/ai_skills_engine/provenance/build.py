@@ -22,6 +22,7 @@ from ai_skills_engine.provenance.resources import recheck_resources
 def build_inventory(
     *,
     inventory: Inventory,
+    excluded_ids: frozenset[str],
     root: Path,
     roots: Mapping[str, Path],
     manifest: Manifest,
@@ -33,6 +34,7 @@ def build_inventory(
 
     Args:
         inventory: Raw direct inventory with all rejection/edge evidence.
+        excluded_ids: Local identities removed by the importing vendor policy.
         root: Current publisher snapshot.
         roots: Direct and slash-qualified nested vendor aliases.
         manifest: Current publication declarations.
@@ -312,8 +314,9 @@ def build_inventory(
         for chain in item.lineage
         for hop in chain.lineage
     }
+    accounted_for = observed | consumed | excluded_ids
     for chain in declared:
-        if chain.id not in observed | consumed:
+        if chain.id not in accounted_for:
             findings.append(
                 Diagnostic(
                     "provenance.unverifiable-lineage",

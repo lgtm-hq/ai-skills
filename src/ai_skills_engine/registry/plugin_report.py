@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from collections.abc import Mapping
+from pathlib import PurePosixPath
 from typing import Any
 
 from ai_skills_engine.artifacts.upstream_links import (
@@ -12,8 +13,10 @@ from ai_skills_engine.artifacts.upstream_links import (
     render_link_sections,
     sort_links,
 )
+from ai_skills_engine.registry.exclusions import SKILL_MARKER, exclusion_for
 from ai_skills_engine.registry.ingest_checks import safe_diagnostic
 from ai_skills_engine.registry.plugin_bake_result import PluginBakeResult
+from ai_skills_engine.registry.report_text import code_span, inline_text
 from ai_skills_engine.registry.vendor import Vendor
 
 _GENERATED_HEADING = "do not edit — regenerate via scripts/bake_vendor_plugins.py"
@@ -24,6 +27,7 @@ def render_coverage_report(
     vendors: tuple[Vendor, ...],
     skipped_by_vendor: dict[str, tuple[str, ...]],
     ingested_counts: dict[str, int],
+    unusable_by_vendor: Mapping[str, Mapping[str, str]] | None = None,
     fetched_vendors: frozenset[str],
     collisions: tuple[str, ...],
     agent_collisions: tuple[str, ...],
@@ -37,6 +41,8 @@ def render_coverage_report(
         vendors: Registry vendors in source order.
         skipped_by_vendor: Un-ingested ``SKILL.md`` paths per vendor id.
         ingested_counts: Ingested ``SKILL.md`` counts per vendor id.
+        unusable_by_vendor: Discovered ``SKILL.md`` paths skipped as unusable,
+            with the reason, per vendor id.
         fetched_vendors: Vendor ids whose trees were materialized.
         collisions: Skill explode-name collision lines.
         agent_collisions: Agent-stem collision lines.
@@ -62,6 +68,7 @@ def render_coverage_report(
                 "",
             ],
         )
+    not_delivered: list[str] = []
     for vendor in vendors:
         if not vendor.plugins:
             lines.append(
@@ -76,8 +83,22 @@ def render_coverage_report(
         lines.append(
             f"- `{vendor.id}`: {ingested} ingested, {len(skipped)} SKILL.md skipped.",
         )
-        for path in skipped:
-            lines.append(f"  - SKIPPED `{path}`")
+        not_delivered.extend(
+            _not_delivered(
+                vendor=vendor,
+                skipped=skipped,
+                unusable=(unusable_by_vendor or {}).get(vendor.id, {}),
+            )
+        )
+    lines.extend(["", "## Not delivered", ""])
+    lines.extend(
+        [
+            "Every `SKILL.md` in a fetched vendor tree that no plugin delivers,",
+            "and why (ADR 0012).",
+            "",
+            *(not_delivered or ["None."]),
+        ]
+    )
     lines.extend(["", "## Ingest checks", ""])
     lines.extend(
         [
@@ -113,6 +134,40 @@ def render_coverage_report(
         )
     lines.append("")
     return safe_diagnostic("\n".join(lines))
+
+
+def _not_delivered(
+    *, vendor: Vendor, skipped: tuple[str, ...], unusable: Mapping[str, str]
+) -> list[str]:
+    """Explain each skipped ``SKILL.md`` of one vendor.
+
+    Args:
+        vendor: Registry vendor with its path exclusions.
+        skipped: Un-ingested ``SKILL.md`` paths.
+        unusable: Discovered paths skipped for unusable frontmatter.
+
+    Returns:
+        One bullet per path: excluded with its reason, skipped as unusable,
+        or not declared by any plugin slice.
+    """
+    lines = []
+    for path in skipped:
+        directory = PurePosixPath(path).parent.as_posix()
+        match = exclusion_for(
+            path=directory, exclusions=vendor.exclude, marker=SKILL_MARKER
+        )
+        if match is not None:
+            lines.append(
+                f"- {code_span(vendor.id)}: EXCLUDED {code_span(directory)} by "
+                f"{code_span(match.path)}: {inline_text(match.reason)}"
+            )
+        else:
+            cause = unusable.get(path, "not declared")
+            lines.append(
+                f"- {code_span(vendor.id)}: SKIPPED {code_span(path)}: "
+                f"{inline_text(cause)}"
+            )
+    return lines
 
 
 def collect_skill_collisions(

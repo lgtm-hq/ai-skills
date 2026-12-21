@@ -11,10 +11,12 @@ from pathlib import Path
 from typing import Any, cast
 
 from jsonschema import Draft202012Validator, ValidationError, validators
+from jsonschema.exceptions import best_match
 
 from ai_skills_engine.manifest.diagnostic import Diagnostic
 from ai_skills_engine.manifest.identity import parse_id
 from ai_skills_engine.manifest.policy_schema import policy_registry
+from ai_skills_engine.registry.exclusions import check_exclusion
 from ai_skills_engine.registry.ingest_checks import (
     parse_allow,
     parse_limits,
@@ -83,6 +85,46 @@ _extend = cast(Callable[..., type[Draft202012Validator]], validators.extend)
 _Validator = _extend(Draft202012Validator, {"pattern": _pattern})
 
 
+def _schema_message(error: ValidationError) -> str:
+    """Explain a schema error, specifically for a vendor path exclusion.
+
+    A vendor ``exclude`` item is a selector string or a ``{path, reason}``
+    object, so jsonschema reports any bad object only as matching neither.
+
+    Args:
+        error: Structural validation error.
+
+    Returns:
+        The path exclusion's own problem, such as a missing reason, or the
+        jsonschema message for every other error.
+    """
+    # ``str()`` keeps the result a ``str`` where jsonschema is untyped (the
+    # quality image runs mypy without the project's stubs).
+    fallback = str(error.message)
+    location = list(error.absolute_path)
+    item = error.instance
+    if not (
+        error.validator == "oneOf"
+        and len(location) == 4
+        and location[0] == "vendors"
+        and location[2] == "exclude"
+        and isinstance(item, dict)
+    ):
+        return fallback
+    try:
+        check_exclusion(
+            path=item.get("path"), reason=item.get("reason"), label="path exclusion"
+        )
+    except ValueError as problem:
+        return str(problem)
+    branch = [
+        detail
+        for detail in error.context or ()
+        if detail.relative_schema_path and detail.relative_schema_path[0] == 1
+    ]
+    return f"path exclusion: {best_match(branch).message}" if branch else fallback
+
+
 def schema_path() -> resources.abc.Traversable:
     """Locate the v1 schema resource shipped with this engine.
 
@@ -122,7 +164,7 @@ def validate_document(
         Diagnostic(
             "schema",
             "/" + "/".join(str(part) for part in error.absolute_path),
-            safe_diagnostic(error.message),
+            safe_diagnostic(_schema_message(error)),
         )
         for error in _Validator(schema, registry=policy_registry()).iter_errors(data)
     ]

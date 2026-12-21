@@ -10,6 +10,8 @@ from ai_skills_engine.bake.vendor_plugins import _materialize_vendor_tree
 from ai_skills_engine.inventory.capability_id import CapabilityId
 from ai_skills_engine.inventory.collect import collect_package
 from ai_skills_engine.inventory.edges import resolve_edges
+from ai_skills_engine.inventory.excluded_item import ExcludedItem
+from ai_skills_engine.inventory.exclusions import Declarations, apply_exclusions
 from ai_skills_engine.inventory.lint import lint_inventory
 from ai_skills_engine.inventory.mapping import mapped_packages
 from ai_skills_engine.inventory.model import Inventory
@@ -178,7 +180,7 @@ def _load_inventory(
                         else IngestLimits()
                     ),
                 )
-        inventory = _collect(
+        inventory, excluded_ids = _collect(
             root=root,
             roots=roots,
             supplied=set(vendor_roots or {}),
@@ -224,6 +226,7 @@ def _load_inventory(
         )
         return build_inventory(
             inventory=inventory,
+            excluded_ids=excluded_ids,
             root=root,
             roots=roots,
             manifest=manifest,
@@ -242,7 +245,7 @@ def _collect(
     identity_migrations: Mapping[str, str],
     ignore_authority: bool,
     ingest_vendor: Vendor | None,
-) -> Inventory:
+) -> tuple[Inventory, frozenset[str]]:
     """Collect local declarations and imports inside the input lifetime.
 
     Args:
@@ -255,7 +258,7 @@ def _collect(
         ingest_vendor: Consumer ingestion policy for local imported declarations.
 
     Returns:
-        Complete inventory observations.
+        Inventory observations and identities excluded from this publication.
     """
     for snapshot_root in roots.values():
         source_path(root=snapshot_root, relative=".")
@@ -269,25 +272,41 @@ def _collect(
     resources: list[Resource] = []
     resource_paths: dict[ResourceId, Path] = {}
     rejected: list[CapabilityId | ResourceId] = []
+    excluded: list[ExcludedItem] = []
     publishers = {
         consumer.publisher.id,
         *(vendor.id for vendor in consumer.vendors),
         *(manifest.publisher.id for manifest in imports.values()),
     }
+    excluded_ids: frozenset[str] = frozenset()
+    local: Declarations = tuple((package, {}) for package in consumer.packages)
+    if ingest_vendor is not None and ingest_vendor.exclude_paths:
+        # The provenance pass reloads this publisher from its own manifest.
+        # Filter its local declarations before collecting any payloads.
+        try:
+            local, _, excluded_ids = apply_exclusions(
+                vendor=ingest_vendor,
+                declarations=local,
+                imported=True,
+                publisher=consumer.publisher.id,
+            )
+        except ValueError:
+            # The direct pass already reported the invalid exclusion.
+            local = ()
     packages: list[tuple[Path, str, str, Package, dict[str, str], Vendor | None]] = [
         (
             root,
             consumer.publisher.id,
             consumer.publisher.repo or consumer.publisher.id,
             package,
-            {},
+            aliases,
             (
                 replace(ingest_vendor, include=None, exclude=None)
                 if ingest_vendor is not None
                 else None
             ),
         )
-        for package in consumer.packages
+        for package, aliases in local
     ]
     for vendor in consumer.vendors:
         vendor_root = roots.get(vendor.id)
@@ -315,11 +334,17 @@ def _collect(
             )
         imported = imports.get(vendor.id)
         try:
-            declarations = (
-                tuple((package, {}) for package in imported.packages)
-                if imported
-                else mapped_packages(vendor=vendor, root=vendor_root)
+            declarations, vendor_excluded, _ = apply_exclusions(
+                vendor=vendor,
+                declarations=(
+                    tuple((package, {}) for package in imported.packages)
+                    if imported
+                    else mapped_packages(vendor=vendor, root=vendor_root)
+                ),
+                imported=imported is not None,
+                publisher=imported.publisher.id if imported else vendor.id,
             )
+            excluded.extend(vendor_excluded)
             for package, aliases in declarations:
                 packages.append(
                     (
@@ -401,11 +426,12 @@ def _collect(
             ),
         )
     )
-    return Inventory(
+    inventory = Inventory(
         capabilities=tuple(sorted(capabilities, key=lambda item: str(item.id))),
         resources=tuple(sorted(resources, key=lambda item: str(item.id))),
         rejected=tuple(sorted(set(rejected), key=str)),
         unresolved_edges=unresolved_edges,
+        excluded=tuple(excluded),
         diagnostics=tuple(
             sorted(
                 diagnostics,
@@ -413,3 +439,4 @@ def _collect(
             )
         ),
     )
+    return inventory, excluded_ids

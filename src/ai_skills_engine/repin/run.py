@@ -20,6 +20,7 @@ from typing import Any
 import ai_skills_engine.bake.vendor_indexes as bake_vendor_indexes
 import ai_skills_engine.vendors.manage as manage_vendors
 from ai_skills_engine.commands.mapping_scaffold import require_accepted
+from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.lockfile import LOCK_FILENAME, loads, write_lock
 from ai_skills_engine.lockmodel.locked_vendor import LockedVendor
 from ai_skills_engine.manifest import legacy
@@ -320,6 +321,7 @@ def _repin(
     _publish_manifest(path=manifest, original=working_text, data=data)
     after = CatalogSide(index={})
     lock = None
+    excluded: tuple[ExcludedItem, ...] = ()
     if not failures:
         try:
             inventory, selection = catalog.observe(root=root, roots=after_roots)
@@ -346,6 +348,9 @@ def _repin(
                 ]
                 _publish_manifest(path=manifest, original=working_text, data=data)
                 inventory, selection = catalog.observe(root=root, roots=after_roots)
+            excluded = tuple(
+                item for item in inventory.excluded if item.vendor == pin.id
+            )
             errors = catalog.selection_errors(selection)
             after = CatalogSide(index={}, diagnostics=errors)
             # A named dead selector already explains the resolver's unmatched error.
@@ -383,11 +388,38 @@ def _repin(
         ),
         action_required=failures,
         upstream_moves=upstream.is_file(),
+        excluded=excluded,
+        declared_roots=_declared_roots(plan.entry),
     )
     if lock is not None and not report.failed:
         write_lock(path=root / LOCK_FILENAME, lock=lock)
         _publish_compatibility(root)
     return report
+
+
+def _declared_roots(entry: Mapping[str, Any]) -> tuple[str, ...]:
+    """Collect the skill roots a consumer mapping declares.
+
+    Args:
+        entry: Consumer vendor declaration.
+
+    Returns:
+        ``skillRoots`` and every package ``skillsRoot``; empty for a vendor
+        with its own manifest.
+    """
+    mapping = entry.get("mapping") or {}
+    return tuple(
+        dict.fromkeys(
+            (
+                *(mapping.get("skillRoots") or ()),
+                *(
+                    item["skillsRoot"]
+                    for item in mapping.get("packages") or ()
+                    if isinstance(item.get("skillsRoot"), str)
+                ),
+            )
+        )
+    )
 
 
 def repin_vendor(
