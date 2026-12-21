@@ -43,8 +43,10 @@ _IMPORT_NAME = re.compile(
 _TOKEN = re.compile(r"[\w./-]+")
 _CALL = re.compile(
     r"(?:\b(?:uses?|calls?|invokes?|runs?|loads?|requires?|spawns?|delegates?\s+to)"
-    r"\s+(?:the\s+)?|\b(?:skill|agent)(?:\s*[:(=]\s*|\s+)"
-    r"|\bskill\s+tool\s+with\s+|(?:/|\bskill\()[\w.-]+:|`)[\[(]*$",
+    r"(?:\s+(?:the\s+)?|\s*\(\s*)"
+    r"|\b(?:(?:call|invoke|run|use|load|spawn)_?)?(?:skill|agent)"
+    r"""(?:\s*[:(=]\s*|['"]\s*[:,]\s*|\s+)"""
+    r"""|\bskill\s+tool\s+with\s+|/[\w.-]+:|`)[\[(]*['"]?(?:[\w.-]+:)?$""",
     re.IGNORECASE,
 )
 _MARKERS = ('"', "'", "**")
@@ -93,15 +95,18 @@ def _tokens(text: str, file: str) -> Iterator[str]:
     for match in _TOKEN.finditer(decoded):
         token = match[0].rstrip(".")
         if (
-            suffix in _SCRIPT_SUFFIXES
-            or "/" in token
+            "/" in token
             or "." in token
             or _CALL.search(decoded, max(0, match.start() - 64), match.start())
             or _ROLE.match(decoded, match.end())
-            or any(
-                decoded.endswith(marker, 0, match.start())
-                and decoded.startswith(marker, match.end())
-                for marker in _MARKERS
+            # A quoted data key in a script needs call context too.
+            or (
+                suffix not in _SCRIPT_SUFFIXES
+                and any(
+                    decoded.endswith(marker, 0, match.start())
+                    and decoded.startswith(marker, match.end())
+                    for marker in _MARKERS
+                )
             )
         ):
             yield token

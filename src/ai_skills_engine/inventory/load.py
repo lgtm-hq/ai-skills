@@ -33,7 +33,7 @@ from ai_skills_engine.manifest.package import Package
 from ai_skills_engine.manifest.validate import validate_document
 from ai_skills_engine.manifest.vendor import Vendor
 from ai_skills_engine.provenance.authorship import Authorship
-from ai_skills_engine.provenance.context import Context, origin_locator
+from ai_skills_engine.provenance.context import Context, ImportSecurity, origin_locator
 from ai_skills_engine.registry.ingest_checks import (
     parse_allow,
     parse_limits,
@@ -73,15 +73,24 @@ def load_inventory(
             unsafe fetched trees (including unrelated documentation symlinks).
         RuntimeError: On a failed explicitly requested pinned fetch.
     """
-    return _load_inventory(
-        root=root,
-        vendor_roots=vendor_roots or {},
-        fetch_vendors=fetch_vendors,
-        selection_candidates=selection_candidates,
-        identity_migrations=identity_migrations or {},
-        context=None,
-        ingest_vendor=None,
-    )
+    # A nested publisher can restrict a pin already seen through a sibling.
+    # Only use a pass that started with the complete set of restrictions.
+    # Each new path is recorded once, including callers of renamed copies.
+    security = ImportSecurity()
+    while True:
+        before = security.size()
+        result = _load_inventory(
+            root=root,
+            vendor_roots=vendor_roots or {},
+            fetch_vendors=fetch_vendors,
+            selection_candidates=selection_candidates,
+            identity_migrations=identity_migrations or {},
+            context=None,
+            ingest_vendor=None,
+            security=security,
+        )
+        if before == security.size():
+            return result
 
 
 def _load_inventory(
@@ -93,6 +102,7 @@ def _load_inventory(
     identity_migrations: Mapping[str, str],
     context: Context | None,
     ingest_vendor: Vendor | None,
+    security: ImportSecurity,
 ) -> Inventory:
     """Load one explicit publication within the recursive provenance boundary.
 
@@ -103,6 +113,7 @@ def _load_inventory(
         selection_candidates: Whether selection owns direct filtering.
         identity_migrations: Validated publisher identity migrations.
         context: Publication identity and final consumer policy.
+        security: Restrictions observed across all import routes.
         ingest_vendor: Consumer ingestion policy for this imported publisher.
 
     Returns:
@@ -134,7 +145,7 @@ def _load_inventory(
     structural = [item for item in validate_document(document) if item.code == "schema"]
     if structural:
         raise ValueError(format_diagnostics(structural))
-    retired = context.retired if context else retired_repos(document)
+    retired = retired_repos(document) | security.retired
     for item in document.get("vendors", []):
         check_retired(retired=retired, repo=item["repo"], alias=item["id"])
     roots = {key: value.absolute() for key, value in (vendor_roots or {}).items()}
@@ -194,12 +205,13 @@ def _load_inventory(
             identity_migrations=identity_migrations or {},
             context=context,
             ingest_vendor=ingest_vendor,
+            security=security,
         )
         publication = context or Context(
             origin=origin_locator(manifest.publisher.repo or manifest.publisher.id),
             rev=None,
             policy=manifest.policy,
-            retired=retired,
+            security=security,
             attestations=(
                 tuple(
                     Authorship(
@@ -248,6 +260,7 @@ def _collect(
     identity_migrations: Mapping[str, str],
     context: Context | None,
     ingest_vendor: Vendor | None,
+    security: ImportSecurity,
 ) -> tuple[Inventory, frozenset[str], Manifest]:
     """Collect local declarations and imports inside the input lifetime.
 
@@ -258,6 +271,7 @@ def _collect(
         selection_candidates: Defer all import filters to the selection layer.
         identity_migrations: Publisher-local identity moves for direct edges.
         context: Inherited security decisions for recursive vendor inputs.
+        security: Restrictions observed across all import routes.
         ingest_vendor: Consumer ingestion policy for local imported declarations.
 
     Returns:
@@ -274,10 +288,19 @@ def _collect(
         vendor_roots=roots,
         ignore_authority=context is not None,
     )
-    if context is not None and context.protected:
+    security.observe(consumer)
+    for imported_manifest in imports.values():
+        security.observe(imported_manifest)
+    for vendor in consumer.vendors:
+        check_retired(
+            retired=frozenset(security.retired), repo=vendor.repo, alias=vendor.id
+        )
+    if security.rules:
         consumer = replace(
             consumer,
-            vendors=tuple(context.secure_import(vendor) for vendor in consumer.vendors),
+            vendors=tuple(
+                security.secure_import(vendor) for vendor in consumer.vendors
+            ),
         )
 
     migrations = dict(identity_migrations)

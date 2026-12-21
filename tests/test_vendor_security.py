@@ -676,6 +676,44 @@ def test_plain_prose_is_not_a_dependency(tmp_path: Path, body: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "call",
+    [
+        "import state",
+        "from state import main",
+        "require('state')",
+        "source state",
+        "python ../state/state.py",
+        "run('/state')",
+        "Skill(state)",
+        'Skill(skill="state")',
+        'invoke("state")',
+        'invoke_skill("state")',
+        'runSkill("state")',
+        'Skill("fixture:state")',
+        'Skill(skill="fixture:state")',
+        'subprocess.run(["skill", "state"])',
+    ],
+)
+def test_script_identifiers_need_a_reference(tmp_path: Path, call: str) -> None:
+    """The variable and data key stay delivered alongside a real excluded call."""
+    tree = _tree(tmp_path / "source", "state", "reader", "caller", "other", "safe")
+    (tree / "skills/state/state.py").write_text("def main(): pass")
+    (tree / "skills/reader/run.py").write_text("state = {}\nstate['state'] = 1\n")
+    (tree / "skills/caller/run.py").write_text(call)
+    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/state")])
+    output = root / "offline"
+    artifact.build(root=root, vendor_roots={"vendor": tree}, destination=output)
+    with tarfile.open(output / "vendor--skills.tar") as archive:
+        assert_that(archive.getnames()).contains(
+            "packages/vendor/skills/skill/reader/SKILL.md",
+            "packages/vendor/skills/skill/reader/run.py",
+        ).does_not_contain(
+            "packages/vendor/skills/skill/state/SKILL.md",
+            "packages/vendor/skills/skill/caller/SKILL.md",
+        )
+
+
+@pytest.mark.parametrize(
     "example",
     [
         "```python\nfrom state import helper\n```",
@@ -1479,7 +1517,20 @@ def test_security_preserves_publisher_dependencies(
         )
 
 
-@pytest.mark.parametrize("route", ["xy", "yx", "include", "exclude", "different-pin"])
+@pytest.mark.parametrize(
+    "route",
+    [
+        "xy",
+        "yx",
+        "include",
+        "exclude",
+        "different-pin",
+        "yw",
+        "wy",
+        "retired-yw",
+        "retired-wy",
+    ],
+)
 def test_security_through_reexports(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1522,11 +1573,38 @@ def test_security_through_reexports(
     }
     if route == "different-pin":
         x_pin["sha"] = "c" * 40
-    nested = route in ("include", "exclude")
+    siblings = route.endswith(("yw", "wy"))
+    nested = siblings or route in ("include", "exclude")
     publish("y", vendors=[protected if nested else x_pin], exports=["x/tools"])
     roots = vendor_roots(tmp_path)
     vendors = [y_pin]
-    if nested:
+    if siblings:
+        local_names = ("inner", "wrapper", "keep")
+        _tree(tmp_path / "w", *local_names)
+        local: list[dict[str, object]] = [
+            {"id": name, "path": f"skills/{name}"} for name in local_names
+        ]
+        local[0]["requires"] = [unsafe]
+        _append(tmp_path / "w", "wrapper", "Invoke skill inner.")
+        roots["w"] = publish(
+            "w",
+            vendors=[x_pin],
+            packages=[{"id": "local", "capabilities": local}],
+            exports=["x/tools", "local"],
+        )
+        roots["w/x"] = x
+        vendors.insert(
+            0 if route.endswith("wy") else 1,
+            {
+                "id": "w",
+                "repo": "fixture/w",
+                "sha": "d" * 40,
+            },
+        )
+        if route.startswith("retired"):
+            publish("y", retiredVendors=[dict(RETIRED, repo="Fixture/X")])
+            del roots["y/x"]
+    elif nested:
         y_pin[route] = (
             [unsafe, "x/tools:skill/safe"] if route == "include" else [unsafe]
         )
@@ -1541,6 +1619,11 @@ def test_security_through_reexports(
 
     monkeypatch.setattr(vendor_plugins, "_fetch_vendor_tree", fetch)
     args = ["--repo-root", str(z)]
+    if route.startswith("retired"):
+        with pytest.raises(ValueError, match="retired fixture/x"):
+            artifact.build(root=z, vendor_roots=roots, destination=z / "offline")
+        assert_that((z / "offline/x--tools.tar").exists()).is_false()
+        return
     if route == "different-pin":
         message = "Vendor policy forbids importing fixture/x"
         with pytest.raises(ValueError, match=message):
@@ -1559,12 +1642,19 @@ def test_security_through_reexports(
         ]
     expected = ["safe"] if route == "include" else ["other", "plain", "safe"]
     assert_that(skills).is_equal_to(expected)
+    expected_ids = [f"x/tools:skill/{name}" for name in expected]
+    if siblings:
+        with tarfile.open(output / "w--local.tar") as archive:
+            assert_that(
+                [path for path in archive.getnames() if path.endswith("/SKILL.md")]
+            ).is_equal_to(["packages/w/local/skill/keep/SKILL.md"])
+        expected_ids.insert(0, "w/local:skill/keep")
 
     assert_that(cli.main([*args, "lock"])).is_zero()
     lock = read_lock(z / "ai-skills.lock")
     assert_that(
         [item.id for package in lock.packages for item in package.capabilities]
-    ).is_equal_to([f"x/tools:skill/{name}" for name in expected])
+    ).is_equal_to(expected_ids)
     assert_that(cli.main([*args, "build"])).is_zero()
 
 
@@ -1587,9 +1677,9 @@ def test_reexport_cannot_rename_a_security_exclusion(provenance_repo: Path) -> N
     )
 
 
-@pytest.mark.parametrize("direct", [False, True])
+@pytest.mark.parametrize("route", ["nested", "direct", "sibling"])
 def test_renamed_exclusion_removes_local_callers(
-    provenance_repo: Path, direct: bool
+    provenance_repo: Path, route: str
 ) -> None:
     """Y's callers cannot publish a link to a copy of X excluded by Y or Z."""
     root = provenance_repo
@@ -1608,7 +1698,7 @@ def test_renamed_exclusion_removes_local_callers(
     caps[-2]["requires"] = ["y/tools:skill/caller"]
     protected = dict(data["vendors"][0], exclude=[dict(UNSAFE, path="skills/plain")])
     roots = vendor_roots(root)
-    if direct:
+    if route != "nested":
         # Y can publish local copies without importing X again.
         del data["vendors"], roots["y/x"]
         data["exports"] = ["tools"]
@@ -1618,7 +1708,22 @@ def test_renamed_exclusion_removes_local_callers(
     path = root / "z/ai-skills.yaml"
     data = read_document(path)
     del data["packages"], data["exports"], data["policy"]
-    if direct:
+    if route == "sibling":
+        # The last sibling need not re-export X for its veto to reach Y.
+        w = root / "w"
+        w.mkdir()
+        (w / "ai-skills.yaml").write_text(
+            dump_document(
+                {
+                    "apiVersion": "ai-skills.dev/v1",
+                    "publisher": {"id": "w", "repo": "fixture/w"},
+                    "vendors": [protected],
+                }
+            )
+        )
+        data["vendors"].append({"id": "w", "repo": "fixture/w", "sha": "c" * 40})
+        roots.update({"w": w, "w/x": root / "x"})
+    elif route == "direct":
         data["vendors"].append(protected)
         roots["x"] = root / "x"
     path.write_text(dump_document(data))

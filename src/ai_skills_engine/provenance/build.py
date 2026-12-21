@@ -10,7 +10,9 @@ from ai_skills_engine.inventory.model import Inventory
 from ai_skills_engine.inventory.resource_record import Resource
 from ai_skills_engine.inventory.security import copy_closures
 from ai_skills_engine.manifest.diagnostic import Diagnostic
+from ai_skills_engine.manifest.identity import matches
 from ai_skills_engine.manifest.load import read_document
+from ai_skills_engine.manifest.migrations import migrate
 from ai_skills_engine.manifest.model import Manifest
 from ai_skills_engine.manifest.vendor import Vendor
 from ai_skills_engine.provenance.context import Context, origin_locator
@@ -28,6 +30,48 @@ _PROVISIONAL_FINDINGS = {
     "inventory.non-imported-requires",
     "inventory.undeclared-resource",
 }
+
+
+def _local_callers(
+    manifest: Manifest,
+    excluded: list[ExcludedItem],
+    migrations: dict[str, str],
+    observed: set[str],
+) -> list[ExcludedItem]:
+    """Translate blocked imports to seeds for the publisher's local graph.
+
+    Args:
+        manifest: Publisher declarations before resolving external edges.
+        excluded: Security decisions visible at this import boundary.
+        migrations: Validated identity moves.
+        observed: Live identities before lineage removal.
+
+    Returns:
+        Local callers of excluded capabilities and resources.
+    """
+    targets = [
+        (identity, row)
+        for row in excluded
+        if row.category == "security"
+        for identity in row.identities
+        if not identity.startswith(manifest.publisher.id + "/")
+    ]
+    if not targets:
+        return []
+    known = observed | {identity for identity, _ in targets}
+    callers: set[ExcludedItem] = set()
+    for package in manifest.packages:
+        for cap in package.capabilities:
+            for selector in (*cap.requires, *cap.resources):
+                target = migrate(
+                    selector=selector, migrations=migrations, identities=known
+                )
+                callers.update(
+                    replace(row, path=cap.path)
+                    for identity, row in targets
+                    if matches(selector=target, identity=identity)
+                )
+    return sorted(callers)
 
 
 def build_inventory(
@@ -131,22 +175,19 @@ def build_inventory(
     }
     excluded = list(inventory.excluded)
     security_paths = set(inventory.security_paths)
-    protected = tuple(
-        vendor
+    blocked = context.security.blocked
+    origins = {
+        vendor.id: (origin_locator(vendor.repo).casefold(), vendor.sha)
         for vendor in manifest.vendors
-        if any(rule.category for rule in vendor.exclude_paths)
-    )
-    blocked = {
-        (origin_locator(source.repo).casefold(), source.sha, row.path): row
-        for source in protected
-        for row in inventory.excluded
-        if row.vendor == source.id and row.category == "security"
     }
-    blocked.update(context.blocked)
+    for row in inventory.excluded:
+        if row.category == "security":
+            blocked.setdefault((*origins[row.vendor], row.path), row)
     rejected = set(inventory.rejected)
     unresolved = set(inventory.unresolved_edges)
     recursive_sources: set[str] = set()
     source_scoped: set[str] = set()
+    children: list[tuple[Vendor, Path, Inventory]] = []
     for vendor in manifest.vendors:
         vendor_root = roots.get(vendor.id)
         if vendor_root is None:
@@ -168,8 +209,6 @@ def build_inventory(
         }
         imported_context = replace(
             context,
-            protected=(*protected, *context.protected),
-            blocked=tuple(blocked.items()),
             origin=origin_locator(vendor.repo),
             rev=vendor.sha,
             ancestors=(*context.ancestors, (context.origin, context.rev)),
@@ -245,15 +284,20 @@ def build_inventory(
             identity_migrations={},
             context=imported_context,
             ingest_vendor=vendor,
+            security=context.security,
         )
+        children.append((vendor, vendor_root, child))
         security_paths.update(child.security_paths)
+
+    # Every sibling has now contributed its restrictions, including paths
+    # outside its exports. Only exported identities enter the selector scope.
+    for vendor, vendor_root, child in children:
         child_doc = read_document(vendor_root / "ai-skills.yaml")
         publisher = child_doc["publisher"]["id"]
         exports = {
             value if "/" in value else publisher + "/" + value
             for value in child_doc.get("exports", ())
         }
-        # Only identities in re-exported packages belong to this selector scope.
         for row in child.excluded:
             if row.category != "security":
                 continue
@@ -347,8 +391,15 @@ def build_inventory(
     # A publisher can materialize a blocked ancestor under a new path or ID.
     # Check every chain after merging so a second route cannot restore it.
     copies: list[ExcludedItem] = []
-    if blocked:
+    retired = {origin_locator(repo) for repo in context.security.retired}
+    if blocked or retired:
         for item in published_records:
+            for chain in item.lineage:
+                for hop in chain.lineage:
+                    if hop.origin.casefold() in retired:
+                        raise ValueError(
+                            f"Vendor policy forbids retired origin {hop.origin}"
+                        )
             causes = {
                 blocked[coordinate]
                 for chain in item.lineage
@@ -369,6 +420,8 @@ def build_inventory(
                 excluded.extend(
                     replace(cause, identities=(key,)) for cause in sorted(causes)
                 )
+    moves = {**migrations, **dict(context.migrations)}
+    copies.extend(_local_callers(manifest, excluded, moves, observed))
     if copies:
         removed = copy_closures(
             copies=tuple(copies),
@@ -376,7 +429,7 @@ def build_inventory(
             publisher=manifest.publisher.id,
             packages=manifest.packages,
             root=root,
-            migrations={**migrations, **dict(context.migrations)},
+            migrations=moves,
         )
         excluded.extend(removed)
         paths = {row.path for row in removed}
@@ -385,7 +438,11 @@ def build_inventory(
                 caps.pop(key, None)
                 resources.pop(key, None)
         if context.rev:
-            security_paths.update((context.origin, context.rev, path) for path in paths)
+            for row in removed:
+                blocked.setdefault(
+                    (context.origin.casefold(), context.rev, row.path), row
+                )
+                security_paths.add((context.origin, context.rev, row.path))
         for key in own & caps.keys():
             caps[key] = replace(
                 caps[key],
