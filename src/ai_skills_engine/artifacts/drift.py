@@ -13,7 +13,7 @@ from ai_skills_engine.registry.safe_tree import walk_files
 def manifest_digest(root: Path) -> str:
     """Digest the parsed manifest independently of key order and formatting.
 
-    Vendor path exclusions contribute their paths only. A reason is an
+    Vendor exclusions contribute paths, security categories and causes. A reason is an
     explanation for readers, so editing one never makes the lock stale.
 
     Args:

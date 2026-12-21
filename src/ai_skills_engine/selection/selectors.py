@@ -32,6 +32,7 @@ def resolve_selectors(
     findings: list[SelectionDiagnostic] = []
     named: set[str] = set()
     for scope in sorted(scopes, key=lambda item: item.location):
+        known = (*identities, *scope.security_ids) if scope.security_ids else identities
         if scope.include is None:
             # A default never replaces a reason another scope already gave.
             for identity in scope.members:
@@ -45,7 +46,7 @@ def resolve_selectors(
                 try:
                     parse_id(selector, selector=True)
                     target = migrate(
-                        selector=selector, migrations=migrations, identities=identities
+                        selector=selector, migrations=migrations, identities=known
                     )
                     found = [
                         identity
@@ -68,7 +69,11 @@ def resolve_selectors(
                         )
                     )
                     continue
-                if not found:
+                if not found and not any(
+                    matches(selector=target, identity=identity)
+                    and (field == "exclude" or ":resource/" not in identity)
+                    for identity in scope.security_ids
+                ):
                     findings.append(
                         SelectionDiagnostic(
                             code="selection.selector-unmatched",

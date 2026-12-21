@@ -60,7 +60,8 @@ def _not_delivered(
             kind="not delivered",
             # Markdown-escaped: the detail lands inside a report bullet.
             detail=(
-                f"excluded by {code_span(item.exclusion)}: {inline_text(item.reason)}"
+                (f"{item.cause} security " if item.category == "security" else "")
+                + f"excluded by {code_span(item.exclusion)}: {inline_text(item.reason)}"
             ),
         )
         for item in removed

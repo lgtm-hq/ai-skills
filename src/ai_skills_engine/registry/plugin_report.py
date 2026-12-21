@@ -154,8 +154,17 @@ def _not_delivered(
         or not declared by any plugin slice.
     """
     lines = []
+    rules = {rule.path: rule for rule in vendor.exclude}
+    for seed, path in vendor.security:
+        rule = rules[seed]
+        lines.append(
+            f"- {code_span(vendor.id)}: SECURITY EXCLUDED {code_span(path)} by "
+            f"{code_span(seed)} ({rule.cause}): {inline_text(rule.reason)}"
+        )
     for path in skipped:
         directory = PurePosixPath(path).parent.as_posix()
+        if directory in vendor.blocked:
+            continue
         match = exclusion_for(
             path=directory, exclusions=vendor.exclude, marker=SKILL_MARKER
         )

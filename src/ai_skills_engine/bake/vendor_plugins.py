@@ -15,6 +15,7 @@ import shutil
 import sys
 import tarfile
 from collections.abc import Mapping
+from dataclasses import replace
 from http.client import HTTPException, HTTPSConnection
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -63,6 +64,7 @@ from ai_skills_engine.registry.safe_tree import (
     validate_tree,
     walk_files,
 )
+from ai_skills_engine.registry.security import filtered_plugin
 from ai_skills_engine.registry.upstream_surfaces import (
     UpstreamSurface,
     find_upstream_surfaces,
@@ -228,13 +230,18 @@ def collect_bake(
         temporary_root = Path(temporary_directory)
         output_root = temporary_root / PLUGINS_BAKED_DIRNAME
         output_root.mkdir()
-        results, skipped_by_vendor, unusable_by_vendor, ingested_counts, fetched = (
-            _bake_into(
-                vendors=vendors,
-                trees=trees,
-                temporary_root=temporary_root,
-                output_root=output_root,
-            )
+        (
+            results,
+            skipped_by_vendor,
+            unusable_by_vendor,
+            ingested_counts,
+            fetched,
+            vendors,
+        ) = _bake_into(
+            vendors=vendors,
+            trees=trees,
+            temporary_root=temporary_root,
+            output_root=output_root,
         )
         skill_collisions = collect_skill_collisions(
             results=results,
@@ -429,6 +436,7 @@ def _bake_into(
     dict[str, dict[str, str]],
     dict[str, int],
     frozenset[str],
+    tuple[Vendor, ...],
 ]:
     """Materialize vendor trees and bake declared plugin slices.
 
@@ -447,6 +455,7 @@ def _bake_into(
     skipped_by_vendor: dict[str, tuple[str, ...]] = {}
     unusable_by_vendor: dict[str, dict[str, str]] = {}
     ingested_counts: dict[str, int] = {}
+    resolved: dict[str, Vendor] = {}
     fetched: set[str] = set()
     for vendor in vendors:
         if not vendor.plugins:
@@ -463,6 +472,7 @@ def _bake_into(
             vendor_root=vendor_root,
             output_root=output_root,
             candidates=candidates,
+            resolved=resolved,
         )
         results.extend(plugin_results)
         ingested: set[str] = set()
@@ -495,6 +505,7 @@ def _bake_into(
         unusable_by_vendor,
         ingested_counts,
         frozenset(fetched),
+        tuple(resolved.get(v.id, v) for v in vendors),
     )
 
 
@@ -1375,6 +1386,44 @@ def _check_baked_output(*, repo_root: Path) -> None:
     )
     if lock["ingestChecks"] != actual_ingest:
         raise ValueError("BAKE.json ingestChecks is stale")
+    if any(rule.category for vendor in vendors for rule in vendor.exclude):
+        manifest = repo_root / "ai-skills.yaml"
+        if manifest.is_file():
+            from ai_skills_engine.manifest.legacy import legacy_documents
+            from ai_skills_engine.manifest.load import read_document
+
+            expected = legacy_documents(read_document(manifest))["vendors.yaml"]
+            actual = read_document(repo_root / "vendors.yaml")
+            if expected != actual:
+                raise ValueError("Stale security declarations in vendors.yaml")
+        # Offline checks have no source trees. Bind the saved closure to the
+        # current declarations and rows via bake_lock_vendors below. Publication
+        # still computes the graph from the pinned trees on every fresh bake.
+        entries = lock["vendors"]
+        if not isinstance(entries, list):
+            raise ValueError("Invalid security bake lock")
+        restored = []
+        for vendor, entry in zip(vendors, entries, strict=True):
+            rows = _require_mapping(value=entry, label="vendor").get("security", [])
+            # Index-only vendors have no plugin payload or saved closure.
+            seeds = {
+                rule.path for rule in vendor.exclude if vendor.plugins and rule.category
+            }
+            if (
+                not isinstance(rows, list)
+                or not all(
+                    isinstance(row, list)
+                    and len(row) == 2
+                    and all(isinstance(part, str) for part in row)
+                    for row in rows
+                )
+                or {row[0] for row in rows} != seeds
+            ):
+                raise ValueError("Invalid security closure in bake lock")
+            restored.append(
+                replace(vendor, security=tuple((row[0], row[1]) for row in rows))
+            )
+        vendors = tuple(restored)
     if lock["vendors"] != bake_lock_vendors(vendors=vendors):
         msg = f"Generated file is stale: {bake_manifest_path}"
         raise ValueError(msg)
@@ -1464,6 +1513,7 @@ def _results_from_disk(
     results: list[PluginBakeResult] = []
     for vendor in vendors:
         for plugin in vendor.plugins:
+            plugin = filtered_plugin(vendor, plugin)
             plugin_dir = baked_root / plugin.id
             manifest = json.loads(
                 (plugin_dir / "plugin.json").read_text(encoding="utf-8"),

@@ -128,8 +128,8 @@ def _check_publication(data: dict[str, Any]) -> None:
 def legacy_documents(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Project manifest declarations to the old consumer-facing shape.
 
-    Versioned artifactResources are explicitly ignored: legacy output does not
-    deliver those dependencies. Ordinary resources/requires still fail below;
+    Legacy output carries artifactResources only for security analysis and
+    never delivers them. Ordinary resources/requires still fail below;
     extraFiles retain their original legacy copy semantics.
 
     Args:
@@ -227,7 +227,11 @@ def legacy_documents(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
         # An empty list stays out of the registry, as before path exclusions.
         if raw.pop("exclude", None):
             raw["exclude"] = [
-                {"path": item["path"], "reason": item["reason"]}
+                {
+                    key: item[key]
+                    for key in ("path", "reason", "category", "cause")
+                    if key in item
+                }
                 for item in vendor["exclude"]
             ]
         raw["skillRoots"] = mapping["skillRoots"]
@@ -237,6 +241,10 @@ def legacy_documents(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
                     key: value
                     for key, value in package.items()
                     if key in LEGACY_PACKAGE_FIELDS
+                    or (
+                        key in {"artifactResources", "capabilities"}
+                        and any(item.get("category") for item in raw.get("exclude", []))
+                    )
                 }
                 for package in mapping["packages"]
             ]

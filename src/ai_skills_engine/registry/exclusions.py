@@ -16,11 +16,10 @@ characters: ``{a,b}`` is not expanded and ``!`` does not negate. Matching is
 case-sensitive. Exclusions are a plain union evaluated once per vendor tree,
 with no negation or ordering.
 
-An exclusion never removes part of a delivered item. ai-skills wraps vendor
-items whole, and their files depend on each other (shared scripts, skills that
-call skills, commands quoted in prose), so dropping one file out of preference
-is unsafe. An exclusion also never removes an
-item the consumer's own mapping names explicitly: edit the mapping instead.
+A preference exclusion never removes part of a delivered item. ai-skills wraps
+vendor items whole. Their files often depend on shared scripts or other
+skills, so dropping one file out of preference is unsafe. Edit the mapping
+to change explicit selections. Security rules use the inventory graph instead.
 """
 
 import glob
@@ -347,11 +346,20 @@ def reject_explicit(
         )
 
 
-def check_exclusion(*, path: object, reason: object, label: str) -> PathExclusion:
+def check_exclusion(
+    *,
+    path: object,
+    reason: object,
+    label: str,
+    category: object = None,
+    cause: object = None,
+) -> PathExclusion:
     """Validate one exclusion's path and reason.
 
     Args:
         path: Raw path or glob.
+        cause: Required accidental attestation for security exclusions.
+        category: Optional security designation.
         reason: Raw reason, or None when the entry has none.
         label: Context for the diagnostic.
 
@@ -391,14 +399,25 @@ def check_exclusion(*, path: object, reason: object, label: str) -> PathExclusio
             f"{label}: exclude {path!r} reason must be one line without "
             "control characters"
         )
-    return PathExclusion(path=path, reason=reason)
+    if category is not None and category != "security":
+        raise ValueError(f"{label}: exclude category must be security when present")
+    if category == "security" and is_glob(path):
+        raise ValueError(f"{label}: security exclusions require an exact path")
+    if category == "security" and cause != "accidental":
+        raise ValueError(
+            f"{label}: security exclusions require cause: accidental. "
+            "Move malicious or compromised sources to retiredVendors immediately."
+        )
+    if cause is not None and (not isinstance(cause, str) or category is None):
+        raise ValueError(f"{label}: cause requires category: security")
+    return PathExclusion(path=path, reason=reason, category=category, cause=cause)
 
 
 def parse_exclusions(value: object, *, label: str) -> tuple[PathExclusion, ...]:
     """Strictly parse a ``vendors.yaml`` exclusion list.
 
     Args:
-        value: Raw list of ``{path, reason}`` mappings.
+        value: Path and reason mappings with optional security metadata.
         label: Context for diagnostics.
 
     Returns:
@@ -413,10 +432,26 @@ def parse_exclusions(value: object, *, label: str) -> tuple[PathExclusion, ...]:
         raise TypeError(f"{label}: exclude must be a list")
     result: list[PathExclusion] = []
     for item in value:
-        if not isinstance(item, dict) or not set(item) <= {"path", "reason"}:
-            raise ValueError(f"{label}: exclude entries need exactly path and reason")
+        if not isinstance(item, dict) or not set(item) <= {
+            "path",
+            "reason",
+            "category",
+            "cause",
+        }:
+            raise ValueError(
+                f"{label}: exclude entries require path and reason and may also "
+                "specify category and cause"
+            )
+        if "category" in item and item["category"] is None:
+            raise ValueError(f"{label}: exclude category must be security when present")
+        if "cause" in item and "category" not in item:
+            raise ValueError(f"{label}: cause requires category: security")
         exclusion = check_exclusion(
-            path=item.get("path"), reason=item.get("reason"), label=label
+            path=item.get("path"),
+            reason=item.get("reason"),
+            label=label,
+            category=item.get("category"),
+            cause=item.get("cause"),
         )
         if any(previous.path == exclusion.path for previous in result):
             raise ValueError(f"{label}: duplicate exclude path {exclusion.path!r}")

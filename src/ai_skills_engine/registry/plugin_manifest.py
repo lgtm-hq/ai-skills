@@ -13,6 +13,7 @@ from ai_skills_engine.envelopes import (
     plugin_envelopes,
     write_files,
 )
+from ai_skills_engine.manifest.codec import encode
 from ai_skills_engine.registry.vendor import Vendor
 from ai_skills_engine.registry.vendor_plugin import VendorPlugin
 
@@ -233,6 +234,23 @@ def _bake_lock_vendor(*, vendor: Vendor) -> dict[str, object]:
         "repo": vendor.repo,
         "sha": vendor.sha,
         "displayRef": vendor.display_ref,
+        **(
+            {
+                "security": [list(pair) for pair in vendor.security],
+                "securityDigest": hashlib.sha256(
+                    json.dumps(
+                        [
+                            encode(vendor.security_mapping),
+                            [(r.path, r.category, r.cause) for r in vendor.exclude],
+                            vendor.security,
+                        ],
+                        sort_keys=True,
+                    ).encode()
+                ).hexdigest(),
+            }
+            if vendor.security
+            else {}
+        ),
         "plugins": [_bake_lock_plugin(plugin=plugin) for plugin in vendor.plugins],
     }
 

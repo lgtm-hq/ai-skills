@@ -5,11 +5,16 @@ from dataclasses import replace
 from pathlib import Path
 
 from ai_skills_engine.inventory.capability import Capability
+from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.inventory.model import Inventory
 from ai_skills_engine.inventory.resource_record import Resource
+from ai_skills_engine.inventory.security import copy_closures
 from ai_skills_engine.manifest.diagnostic import Diagnostic
+from ai_skills_engine.manifest.identity import matches
 from ai_skills_engine.manifest.load import read_document
+from ai_skills_engine.manifest.migrations import migrate
 from ai_skills_engine.manifest.model import Manifest
+from ai_skills_engine.manifest.vendor import Vendor
 from ai_skills_engine.provenance.context import Context, origin_locator
 from ai_skills_engine.provenance.diagnose import diagnose
 from ai_skills_engine.provenance.edges import bind_exports
@@ -18,11 +23,62 @@ from ai_skills_engine.provenance.ingest import ingest
 from ai_skills_engine.provenance.publisher import bind_local, metadata
 from ai_skills_engine.provenance.resources import recheck_resources
 
+_PROVISIONAL_FINDINGS = {
+    "inventory.unknown-requires",
+    "inventory.unknown-related",
+    "inventory.unknown-resources",
+    "inventory.non-imported-requires",
+    "inventory.undeclared-resource",
+}
+
+
+def _local_callers(
+    manifest: Manifest,
+    excluded: list[ExcludedItem],
+    migrations: dict[str, str],
+    observed: set[str],
+) -> list[ExcludedItem]:
+    """Translate blocked imports to seeds for the publisher's local graph.
+
+    Args:
+        manifest: Publisher declarations before resolving external edges.
+        excluded: Security decisions visible at this import boundary.
+        migrations: Validated identity moves.
+        observed: Live identities before lineage removal.
+
+    Returns:
+        Local callers of excluded capabilities and resources.
+    """
+    targets = [
+        (identity, row)
+        for row in excluded
+        if row.category == "security"
+        for identity in row.identities
+        if not identity.startswith(manifest.publisher.id + "/")
+    ]
+    if not targets:
+        return []
+    known = observed | {identity for identity, _ in targets}
+    callers: set[ExcludedItem] = set()
+    for package in manifest.packages:
+        for cap in package.capabilities:
+            for selector in (*cap.requires, *cap.resources):
+                target = migrate(
+                    selector=selector, migrations=migrations, identities=known
+                )
+                callers.update(
+                    replace(row, path=cap.path)
+                    for identity, row in targets
+                    if matches(selector=target, identity=identity)
+                )
+    return sorted(callers)
+
 
 def build_inventory(
     *,
     inventory: Inventory,
     excluded_ids: frozenset[str],
+    ingest_vendor: Vendor | None,
     root: Path,
     roots: Mapping[str, Path],
     manifest: Manifest,
@@ -35,6 +91,7 @@ def build_inventory(
     Args:
         inventory: Raw direct inventory with all rejection/edge evidence.
         excluded_ids: Local identities removed by the importing vendor policy.
+        ingest_vendor: Import policy for the current publisher, if pinned.
         root: Current publisher snapshot.
         roots: Direct and slash-qualified nested vendor aliases.
         manifest: Current publication declarations.
@@ -116,10 +173,21 @@ def build_inventory(
         )
         for item in inventory.resources
     }
+    excluded = list(inventory.excluded)
+    security_paths = set(inventory.security_paths)
+    blocked = context.security.blocked
+    origins = {
+        vendor.id: (origin_locator(vendor.repo).casefold(), vendor.sha)
+        for vendor in manifest.vendors
+    }
+    for row in inventory.excluded:
+        if row.category == "security":
+            blocked.setdefault((*origins[row.vendor], row.path), row)
     rejected = set(inventory.rejected)
     unresolved = set(inventory.unresolved_edges)
     recursive_sources: set[str] = set()
     source_scoped: set[str] = set()
+    children: list[tuple[Vendor, Path, Inventory]] = []
     for vendor in manifest.vendors:
         vendor_root = roots.get(vendor.id)
         if vendor_root is None:
@@ -139,13 +207,12 @@ def build_inventory(
             for key, value in roots.items()
             if key.startswith(vendor.id + "/")
         }
-        imported_context = Context(
+        imported_context = replace(
+            context,
+            importer=manifest,
             origin=origin_locator(vendor.repo),
             rev=vendor.sha,
-            policy=context.policy,
             ancestors=(*context.ancestors, (context.origin, context.rev)),
-            attestations=context.attestations,
-            migrations=context.migrations,
         )
         if (
             imported_context.origin,
@@ -218,13 +285,35 @@ def build_inventory(
             identity_migrations={},
             context=imported_context,
             ingest_vendor=vendor,
+            security=context.security,
         )
+        children.append((vendor, vendor_root, child))
+        security_paths.update(child.security_paths)
+
+    # Every sibling has now contributed its restrictions, including paths
+    # outside its exports. Only exported identities enter the selector scope.
+    for vendor, vendor_root, child in children:
         child_doc = read_document(vendor_root / "ai-skills.yaml")
         publisher = child_doc["publisher"]["id"]
         exports = {
             value if "/" in value else publisher + "/" + value
             for value in child_doc.get("exports", ())
         }
+        for row in child.excluded:
+            if row.category != "security":
+                continue
+            exported = tuple(
+                key
+                for key in row.identities
+                if key.startswith(publisher + "/") or key.partition(":")[0] in exports
+            )
+            for key in exported:
+                # The direct pass saw local copies before their lineage was bound.
+                if key.startswith(publisher + "/"):
+                    caps.pop(key, None)
+                    resources.pop(key, None)
+            if exported:
+                excluded.append(replace(row, vendor=vendor.id, identities=exported))
         merged_sources = merge_imports(
             table=caps,
             records=child.capabilities,
@@ -253,15 +342,7 @@ def build_inventory(
             item
             for item in findings
             if not (
-                item.location in replaced_sources
-                and item.code
-                in {
-                    "inventory.unknown-requires",
-                    "inventory.unknown-related",
-                    "inventory.unknown-resources",
-                    "inventory.non-imported-requires",
-                    "inventory.undeclared-resource",
-                }
+                item.location in replaced_sources and item.code in _PROVISIONAL_FINDINGS
             )
         ]
         findings.extend(child.diagnostics)
@@ -308,6 +389,76 @@ def build_inventory(
         *caps.values(),
         *resources.values(),
     )
+    # A publisher can materialize a blocked ancestor under a new path or ID.
+    # Check every chain after merging so a second route cannot restore it.
+    copies: list[ExcludedItem] = []
+    retired = {origin_locator(repo) for repo in context.security.retired}
+    if blocked or retired:
+        for item in published_records:
+            for chain in item.lineage:
+                for hop in chain.lineage:
+                    if hop.origin.casefold() in retired:
+                        raise ValueError(
+                            f"Vendor policy forbids retired origin {hop.origin}"
+                        )
+            causes = {
+                blocked[coordinate]
+                for chain in item.lineage
+                for hop in chain.lineage
+                if hop.rev
+                and (coordinate := (hop.origin.casefold(), hop.rev, hop.path))
+                in blocked
+            }
+            if causes:
+                key = str(item.id)
+                if key in own:
+                    copies.extend(
+                        replace(cause, path=str(item.source_path)) for cause in causes
+                    )
+                    continue
+                caps.pop(key, None)
+                resources.pop(key, None)
+                excluded.extend(
+                    replace(cause, identities=(key,)) for cause in sorted(causes)
+                )
+    moves = {**migrations, **dict(context.migrations)}
+    copies.extend(_local_callers(manifest, excluded, moves, observed))
+    if copies:
+        removed = copy_closures(
+            copies=tuple(copies),
+            vendor=ingest_vendor,
+            publisher=manifest.publisher.id,
+            packages=manifest.packages,
+            root=root,
+            migrations=moves,
+        )
+        excluded.extend(removed)
+        paths = {row.path for row in removed}
+        for row in removed:
+            for key in row.identities:
+                caps.pop(key, None)
+                resources.pop(key, None)
+        if context.rev:
+            for row in removed:
+                blocked.setdefault(
+                    (context.origin.casefold(), context.rev, row.path), row
+                )
+                security_paths.add((context.origin, context.rev, row.path))
+        for key in own & caps.keys():
+            caps[key] = replace(
+                caps[key],
+                security_paths=tuple(sorted(paths.union(caps[key].security_paths))),
+            )
+    # A removed source has no outgoing edges to bind in this or a parent pass.
+    omitted = {
+        key for row in excluded if row.category == "security" for key in row.identities
+    } - caps.keys()
+    unresolved = {edge for edge in unresolved if str(edge.source) not in omitted}
+    findings = [
+        item
+        for item in findings
+        if item.location not in omitted or item.code not in _PROVISIONAL_FINDINGS
+    ]
     consumed = {
         hop.renamed_from
         for item in published_records
@@ -330,6 +481,8 @@ def build_inventory(
             inventory,
             capabilities=tuple(sorted(caps.values(), key=lambda item: str(item.id))),
             resources=tuple(sorted(resources.values(), key=lambda item: str(item.id))),
+            excluded=tuple(excluded),
+            security_paths=tuple(sorted(security_paths)),
             rejected=tuple(sorted(rejected, key=str)),
             unresolved_edges=tuple(
                 sorted(

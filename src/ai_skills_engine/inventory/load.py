@@ -22,15 +22,18 @@ from ai_skills_engine.inventory.resource_id import ResourceId
 from ai_skills_engine.inventory.resource_record import Resource
 from ai_skills_engine.manifest.diagnostic import Diagnostic
 from ai_skills_engine.manifest.load import (
+    check_retired,
     format_diagnostics,
     load_consumer,
     read_document,
+    retired_repos,
 )
+from ai_skills_engine.manifest.model import Manifest
 from ai_skills_engine.manifest.package import Package
 from ai_skills_engine.manifest.validate import validate_document
 from ai_skills_engine.manifest.vendor import Vendor
 from ai_skills_engine.provenance.authorship import Authorship
-from ai_skills_engine.provenance.context import Context, origin_locator
+from ai_skills_engine.provenance.context import Context, ImportSecurity, origin_locator
 from ai_skills_engine.registry.ingest_checks import (
     parse_allow,
     parse_limits,
@@ -70,15 +73,24 @@ def load_inventory(
             unsafe fetched trees (including unrelated documentation symlinks).
         RuntimeError: On a failed explicitly requested pinned fetch.
     """
-    return _load_inventory(
-        root=root,
-        vendor_roots=vendor_roots or {},
-        fetch_vendors=fetch_vendors,
-        selection_candidates=selection_candidates,
-        identity_migrations=identity_migrations or {},
-        context=None,
-        ingest_vendor=None,
-    )
+    # A nested publisher can restrict a pin already seen through a sibling.
+    # Only use a pass that started with the complete set of restrictions.
+    # Each new path is recorded once, including callers of renamed copies.
+    security = ImportSecurity()
+    while True:
+        before = security.size()
+        result = _load_inventory(
+            root=root,
+            vendor_roots=vendor_roots or {},
+            fetch_vendors=fetch_vendors,
+            selection_candidates=selection_candidates,
+            identity_migrations=identity_migrations or {},
+            context=None,
+            ingest_vendor=None,
+            security=security,
+        )
+        if before == security.size():
+            return result
 
 
 def _load_inventory(
@@ -90,6 +102,7 @@ def _load_inventory(
     identity_migrations: Mapping[str, str],
     context: Context | None,
     ingest_vendor: Vendor | None,
+    security: ImportSecurity,
 ) -> Inventory:
     """Load one explicit publication within the recursive provenance boundary.
 
@@ -100,6 +113,7 @@ def _load_inventory(
         selection_candidates: Whether selection owns direct filtering.
         identity_migrations: Validated publisher identity migrations.
         context: Publication identity and final consumer policy.
+        security: Restrictions observed across all import routes.
         ingest_vendor: Consumer ingestion policy for this imported publisher.
 
     Returns:
@@ -131,6 +145,9 @@ def _load_inventory(
     structural = [item for item in validate_document(document) if item.code == "schema"]
     if structural:
         raise ValueError(format_diagnostics(structural))
+    retired = retired_repos(document) | security.retired
+    for item in document.get("vendors", []):
+        check_retired(retired=retired, repo=item["repo"], alias=item["id"])
     roots = {key: value.absolute() for key, value in (vendor_roots or {}).items()}
     aliases = {item["id"] for item in document.get("vendors", [])}
     unknown = {
@@ -180,24 +197,21 @@ def _load_inventory(
                         else IngestLimits()
                     ),
                 )
-        inventory, excluded_ids = _collect(
+        inventory, excluded_ids, manifest = _collect(
             root=root,
             roots=roots,
             supplied=set(vendor_roots or {}),
             selection_candidates=selection_candidates,
             identity_migrations=identity_migrations or {},
-            ignore_authority=context is not None,
+            context=context,
             ingest_vendor=ingest_vendor,
-        )
-        manifest, _, _ = load_consumer(
-            root / "ai-skills.yaml",
-            vendor_roots=roots,
-            ignore_authority=context is not None,
+            security=security,
         )
         publication = context or Context(
             origin=origin_locator(manifest.publisher.repo or manifest.publisher.id),
             rev=None,
             policy=manifest.policy,
+            security=security,
             attestations=(
                 tuple(
                     Authorship(
@@ -227,6 +241,7 @@ def _load_inventory(
         return build_inventory(
             inventory=inventory,
             excluded_ids=excluded_ids,
+            ingest_vendor=ingest_vendor,
             root=root,
             roots=roots,
             manifest=manifest,
@@ -243,9 +258,10 @@ def _collect(
     supplied: set[str],
     selection_candidates: bool,
     identity_migrations: Mapping[str, str],
-    ignore_authority: bool,
+    context: Context | None,
     ingest_vendor: Vendor | None,
-) -> tuple[Inventory, frozenset[str]]:
+    security: ImportSecurity,
+) -> tuple[Inventory, frozenset[str], Manifest]:
     """Collect local declarations and imports inside the input lifetime.
 
     Args:
@@ -254,19 +270,45 @@ def _collect(
         supplied: Unverified caller-provided snapshot aliases.
         selection_candidates: Defer all import filters to the selection layer.
         identity_migrations: Publisher-local identity moves for direct edges.
-        ignore_authority: Strip publisher authority for recursive vendor inputs.
+        context: Inherited security decisions for recursive vendor inputs.
+        security: Restrictions observed across all import routes.
         ingest_vendor: Consumer ingestion policy for local imported declarations.
 
     Returns:
-        Inventory observations and identities excluded from this publication.
+        Inventory observations, excluded identities and effective import policy.
     """
+    from ai_skills_engine.provenance.publisher import metadata
+
     for snapshot_root in roots.values():
         source_path(root=snapshot_root, relative=".")
         if (snapshot_root / "ai-skills.yaml").exists():
             source_path(root=snapshot_root, relative="ai-skills.yaml")
     consumer, imports, findings = load_consumer(
-        root / "ai-skills.yaml", vendor_roots=roots, ignore_authority=ignore_authority
+        root / "ai-skills.yaml",
+        vendor_roots=roots,
+        ignore_authority=context is not None,
     )
+    security.observe(consumer)
+    for imported_manifest in imports.values():
+        security.observe(imported_manifest)
+    for vendor in consumer.vendors:
+        check_retired(
+            retired=frozenset(security.retired), repo=vendor.repo, alias=vendor.id
+        )
+    if security.rules:
+        consumer = replace(
+            consumer,
+            vendors=tuple(
+                security.secure_import(vendor, mapped=vendor.id not in imports)
+                for vendor in consumer.vendors
+            ),
+        )
+
+    migrations = dict(identity_migrations)
+    if consumer.overrides:
+        migrations.update(
+            {item.from_: item.to for item in consumer.overrides.migrations}
+        )
     diagnostics = list(findings)
     pending: list[PendingCapability] = []
     resources: list[Resource] = []
@@ -278,19 +320,27 @@ def _collect(
         *(vendor.id for vendor in consumer.vendors),
         *(manifest.publisher.id for manifest in imports.values()),
     }
+    blocked: dict[Path, tuple[str, ...]] = {}
+    security_paths: set[tuple[str, str, str]] = set()
     excluded_ids: frozenset[str] = frozenset()
     local: Declarations = tuple((package, {}) for package in consumer.packages)
     if ingest_vendor is not None and ingest_vendor.exclude_paths:
         # The provenance pass reloads this publisher from its own manifest.
         # Filter its local declarations before collecting any payloads.
         try:
-            local, _, excluded_ids = apply_exclusions(
+            local, hidden, excluded_ids = apply_exclusions(
+                root=root,
                 vendor=ingest_vendor,
                 declarations=local,
+                consumer=context.importer if context else None,
                 imported=True,
                 publisher=consumer.publisher.id,
+                migrations=migrations,
             )
-        except ValueError:
+            blocked[root] = tuple(
+                row.path for row in hidden if row.category == "security"
+            )
+        except (OSError, TypeError, ValueError):
             # The direct pass already reported the invalid exclusion.
             local = ()
     packages: list[tuple[Path, str, str, Package, dict[str, str], Vendor | None]] = [
@@ -334,7 +384,15 @@ def _collect(
             )
         imported = imports.get(vendor.id)
         try:
+            moves = migrations
+            if imported and any(rule.category for rule in vendor.exclude_paths):
+                owned, _ = metadata(
+                    document=read_document(vendor_root / "ai-skills.yaml"),
+                    publisher=imported.publisher.id,
+                )
+                moves = {**owned, **migrations}
             declarations, vendor_excluded, _ = apply_exclusions(
+                root=vendor_root,
                 vendor=vendor,
                 declarations=(
                     tuple((package, {}) for package in imported.packages)
@@ -342,9 +400,22 @@ def _collect(
                     else mapped_packages(vendor=vendor, root=vendor_root)
                 ),
                 imported=imported is not None,
+                consumer=consumer,
+                inherited=() if imported else security.mapped_seeds(vendor),
+                migrations=moves,
                 publisher=imported.publisher.id if imported else vendor.id,
             )
             excluded.extend(vendor_excluded)
+            blocked[vendor_root.resolve()] = tuple(
+                sorted(
+                    {row.path for row in vendor_excluded if row.category == "security"}
+                )
+            )
+            security_paths.update(
+                (origin_locator(vendor.repo), vendor.sha, row.path)
+                for row in vendor_excluded
+                if row.category == "security"
+            )
             for package, aliases in declarations:
                 packages.append(
                     (
@@ -388,7 +459,10 @@ def _collect(
         if import_vendor is not None:
             # ADR 0012: vendor payload links follow the pinned-upstream rule.
             upstream = Upstream(
-                root=source_root, origin=origin_locator(origin), sha=import_vendor.sha
+                root=source_root,
+                origin=origin_locator(origin),
+                sha=import_vendor.sha,
+                blocked=blocked.get(source_root, ()),
             )
             upstreams.update(
                 (item.capability.id, upstream) for item in pending[collected:]
@@ -398,14 +472,15 @@ def _collect(
         resource_ids=tuple(item.id for item in resources),
         publishers=publishers,
         rejected=tuple(rejected),
-        migrations={
-            **identity_migrations,
-            **(
-                {item.from_: item.to for item in consumer.overrides.migrations}
-                if consumer.overrides
-                else {}
-            ),
-        },
+        migrations=migrations,
+    )
+    capabilities = tuple(
+        (
+            replace(item, security_paths=upstreams[item.id].blocked)
+            if item.id in upstreams and upstreams[item.id].blocked
+            else item
+        )
+        for item in capabilities
     )
     diagnostics.extend(edge_findings)
     diagnostics.extend(
@@ -432,6 +507,7 @@ def _collect(
         rejected=tuple(sorted(set(rejected), key=str)),
         unresolved_edges=unresolved_edges,
         excluded=tuple(excluded),
+        security_paths=tuple(sorted(security_paths)),
         diagnostics=tuple(
             sorted(
                 diagnostics,
@@ -439,4 +515,4 @@ def _collect(
             )
         ),
     )
-    return inventory, excluded_ids
+    return inventory, excluded_ids, consumer

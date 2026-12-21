@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regenerate the generated parts of README.md from repository sources.
 
-Three things in README.md are derived, not hand-written:
+Four things in README.md are derived, not hand-written:
 
 1. The plugin table between the ``<!-- plugins:start -->`` and
    ``<!-- plugins:end -->`` markers — built from ``bundles.yaml`` group
@@ -11,6 +11,7 @@ Three things in README.md are derived, not hand-written:
    prose npm↔tag pair (`` `@X.Y.Z` ↔ `vX.Y.Z` ``) — synced to the
    ``version`` in ``pyproject.toml``.
 3. The managed skill table from host directories and parity evidence.
+4. Vendor retirements in both the README and documentation index.
 
 Usage:
     uv run python scripts/generate_readme.py          # rewrite README.md
@@ -32,7 +33,9 @@ from ai_skills_engine.generate.marketplace import (
     load_validated_bundles,
 )
 from ai_skills_engine.install.gateway import DIRECTORIES
+from ai_skills_engine.manifest.load import load_manifest
 from ai_skills_engine.paths import resolve_repo_root
+from ai_skills_engine.registry.report_text import inline_text
 
 PARITY_START = "<!-- parity:start -->"
 PARITY_END = "<!-- parity:end -->"
@@ -238,6 +241,45 @@ def _sync_version_pins(*, text: str, version: str) -> str:
     )
 
 
+def _retirements(text: str, root: Path) -> str:
+    """Render the public retirement list in both documentation surfaces.
+
+    Args:
+        text: Document containing the generated section.
+        root: Repository root.
+
+    Returns:
+        Updated Markdown, unchanged for downstream plugin-only catalogs.
+
+    Raises:
+        ValueError: If a managed section is missing or malformed.
+    """
+    start, end = "<!-- retirements:start -->", "<!-- retirements:end -->"
+    manifest = root / "ai-skills.yaml"
+    if not manifest.exists():
+        return text
+    records = load_manifest(manifest).retired_vendors
+    if not records and start not in text and end not in text:
+        return text
+    if (
+        text.count(start) != 1
+        or text.count(end) != 1
+        or text.index(start) > text.index(end)
+    ):
+        raise ValueError(f"Missing or invalid {start} and {end} markers")
+    lines = [
+        f"- `{item.id}` (`{item.repo}`, {item.date}) at `{item.sha}` "
+        f"— {item.cause}: {inline_text(item.reason)}"
+        for item in sorted(records, key=lambda row: row.id)
+    ]
+    content = "\n".join(lines) or "No vendors have been retired."
+    return (
+        text[: text.index(start)]
+        + f"{start}\n\n## Vendors not shipped\n\n{content}\n\n"
+        + text[text.index(end) :]
+    )
+
+
 def render_readme(*, repo_root: Path) -> str:
     """Return README.md content with generated parts brought up to date.
 
@@ -280,7 +322,7 @@ def render_readme(*, repo_root: Path) -> str:
             + text[text.index(PARITY_END) + len(PARITY_END) :]
         )
     return _sync_version_pins(
-        text=text,
+        text=_retirements(text, repo_root),
         version=_current_version(repo_root=repo_root),
     )
 
@@ -310,19 +352,20 @@ def main(argv: list[str] | None = None) -> int:
 
     repo_root = resolve_repo_root(override=args.repo_root, parser=parser)
     readme_path = repo_root / "README.md"
-    rendered = render_readme(repo_root=repo_root)
-
-    if args.check:
-        if readme_path.read_text(encoding="utf-8") != rendered:
+    outputs = {readme_path: render_readme(repo_root=repo_root)}
+    docs = repo_root / "docs/README.md"
+    if docs.is_file() and (repo_root / "ai-skills.yaml").exists():
+        outputs[docs] = _retirements(docs.read_text(encoding="utf-8"), repo_root)
+    for path, rendered in outputs.items():
+        if not args.check:
+            path.write_text(rendered, encoding="utf-8")
+        elif path.read_text(encoding="utf-8") != rendered:
             print(
-                "README.md is out of date; "
+                f"{path.relative_to(repo_root)} is out of date; "
                 "run uv run python scripts/generate_readme.py",
                 file=sys.stderr,
             )
             sys.exit(1)
-        return 0
-
-    readme_path.write_text(rendered, encoding="utf-8")
 
     return 0
 

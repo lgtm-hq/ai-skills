@@ -473,7 +473,7 @@ exclude:
   are one union per vendor.
 - `reason` is required: one line of 1 to 200 characters, not blank, with no
   line breaks or other control characters. Reports escape it as Markdown text.
-- An exclusion removes whole items: a skill directory, an agent or other
+- A preference exclusion removes whole items: a skill directory, an agent or other
   capability file, or a resource. The exact path of a skill's `SKILL.md` also
   removes the skill, but a glob never matches through `SKILL.md`: `**/*.md`
   fails instead of removing every skill. Write `skills/*` to name skill
@@ -482,12 +482,9 @@ exclude:
   each other (shared scripts, skills that call skills, commands quoted in
   prose), so dropping one file out of preference is unsafe. A path inside a
   delivered skill fails with "exclude the whole skill or drop the
-  exclusion". The same rule applies to directory resources. Security exclusions,
-  which drop an unsafe item together with everything that depends on it, are
-  tracked in
-  [#755](https://github.com/lgtm-hq/ai-skills/issues/755).
-- Exclusions apply to skills discovered by `skills: '*'` or by `skillRoots`, and
-  to every item a vendor's own manifest declares. An exclusion covering an item
+  exclusion". The same rule applies to directory resources.
+- Preferences apply to skills discovered by `skills: '*'` or by `skillRoots`,
+  and to every item a vendor's own manifest declares. An exclusion covering an item
   the consumer mapping lists by name (`skills`, `extraSkills`, `extraFiles`,
   `agents`) fails: edit the mapping instead. So does one covering a file that
   `artifactResources` declares, or a capability that `artifactResources.bindings`
@@ -509,10 +506,55 @@ exclude:
 - This catalog writes every exclusion as a path with a reason. The compatibility
   output (`vendors.yaml`) carries path exclusions; a plain-string exclusion fails
   compatibility publication, naming the vendor.
-- Exclusions do not rewrite links. An excluded file stays in the extracted
+- Preference exclusions do not rewrite links. An excluded file stays in the extracted
   vendor tree that link checks read; how links that leave the delivered payload
   are rewritten to the pinned upstream URL is ADR 0012 section 3, implemented
   separately ([#738](https://github.com/lgtm-hq/ai-skills/issues/738)).
+
+### Security exclusions and vendor retirement
+
+Hold the last good pin. For an accidental hazard, add a rule to the active
+vendor's `exclude` list. Use an exact source path, including a file within a
+skill if needed. The containing item and all transitive dependents are removed
+before delivery, even for explicitly mapped paths.
+
+```yaml
+exclude:
+  - category: security
+    cause: accidental
+    path: scripts/convert.py
+    reason: The converter can overwrite unrelated files.
+```
+
+The graph follows declared requirements, resources and artifact bindings,
+local imports, script invocations, links and explicit references to indexed
+names and aliases. For example, `/state` and “use the state skill” count as
+calls. “Inspect current state” does not. Declare computed dependencies
+explicitly. Binary assets have no outgoing edges. An unreadable script, broken
+selector or ambiguous reference to an excluded item blocks the build.
+Inspect the inventory and coverage before accepting the pin. Links to omitted
+files or their parent directories stay as written and are reported as
+`security-excluded`.
+
+Retire a compromised or malicious vendor immediately. For accidental hazards,
+retire when the combined closures exceed half the distinct items or half the
+distinct files delivered after `include` and preference exclusions.
+Remove the import and its exports and add a top-level entry. Use
+`cause: threshold` for the percentage rule and `malicious` or `compromised`
+for immediate retirement.
+
+```yaml
+retiredVendors:
+  - id: example
+    repo: example/tools
+    sha: "0123456789abcdef0123456789abcdef01234567"
+    date: "2026-12-21"
+    cause: compromised
+    reason: The publisher reported a compromise.
+```
+
+Run `uv run python scripts/generate_readme.py` to update both public lists.
+[ADR 0012](docs/adr/0012-vendor-content-policy.md) defines the counting rules.
 
 ### Vendor plugin slices
 

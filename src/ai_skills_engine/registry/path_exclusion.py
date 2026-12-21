@@ -12,9 +12,13 @@ class PathExclusion(Record):
     Attributes:
         path: Exact file, directory (its whole tree) or glob, relative to the
             vendor repository root.
+        cause: Explicit accidental hazard attestation for security rules.
+        category: Security for unsafe items, absent for preferences.
         reason: Why the items are not delivered; shown in coverage reports and
             never part of a digest.
     """
 
     path: str
     reason: str
+    category: str | None = None
+    cause: str | None = None

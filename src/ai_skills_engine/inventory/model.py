@@ -48,7 +48,9 @@ def _encode(value: Any) -> Any:
         return json.loads(value.to_json())
     if is_dataclass(value) and not isinstance(value, type):
         return {
-            field.name: _encode(getattr(value, field.name)) for field in fields(value)
+            field.name: _encode(getattr(value, field.name))
+            for field in fields(value)
+            if field.name != "security_paths"
         }
     if isinstance(value, tuple):
         return [_encode(item) for item in value]
@@ -68,6 +70,8 @@ class Inventory:
     unresolved_edges: tuple[UnresolvedEdge, ...] = ()
     # Vendor items a path exclusion left undelivered, with their reasons.
     excluded: tuple[ExcludedItem, ...] = ()
+    # Internal decisions keyed by origin and revision survive recursive exports.
+    security_paths: tuple[tuple[str, str, str], ...] = ()
 
     def to_json(self) -> str:
         """Render deterministic JSON without absolute checkout paths.

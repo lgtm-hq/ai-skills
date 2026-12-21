@@ -1,11 +1,18 @@
 """Apply a vendor's path exclusions to its package declarations (ADR 0012)."""
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
+from pathlib import Path
 
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
+from ai_skills_engine.inventory.security import (
+    Declarations,
+    secure_package,
+    security_closures,
+)
 from ai_skills_engine.manifest.capability import Capability
 from ai_skills_engine.manifest.identity import Role, matches
+from ai_skills_engine.manifest.model import Manifest
 from ai_skills_engine.manifest.package import Package
 from ai_skills_engine.manifest.resource_record import Resource
 from ai_skills_engine.manifest.vendor import Vendor
@@ -20,7 +27,7 @@ from ai_skills_engine.registry.exclusions import (
 )
 from ai_skills_engine.registry.path_exclusion import PathExclusion
 
-type Declarations = tuple[tuple[Package, dict[str, str]], ...]
+__all__ = ["Declarations", "apply_exclusions"]
 
 
 def _items(declarations: Declarations) -> Iterator[Capability | Resource]:
@@ -193,6 +200,10 @@ def apply_exclusions(
     declarations: Sequence[tuple[Package, dict[str, str]]],
     imported: bool,
     publisher: str | None = None,
+    root: Path | None = None,
+    migrations: Mapping[str, str] | None = None,
+    consumer: Manifest | None = None,
+    inherited: tuple[ExcludedItem, ...] = (),
 ) -> tuple[Declarations, tuple[ExcludedItem, ...], frozenset[str]]:
     """Drop every capability and resource that a path exclusion covers.
 
@@ -201,6 +212,10 @@ def apply_exclusions(
         declarations: Mapped or imported packages with their aliases.
         imported: The packages come from the vendor's own manifest, so every
             item is excludable. Otherwise only discovered skills are.
+        root: Pinned tree required for security analysis.
+        migrations: Validated identity moves used when resolving dependencies.
+        consumer: Importer whose local roots can require vendor items.
+        inherited: Pin-wide exclusions from other mappings.
         publisher: Publisher id of the packages' identities; defaults to the
             vendor alias, as for a mapped vendor.
 
@@ -215,16 +230,25 @@ def apply_exclusions(
     """
     found = tuple(declarations)
     exclusions = tuple(
-        check_exclusion(path=item.path, reason=item.reason, label=f"vendor {vendor.id}")
+        check_exclusion(
+            path=item.path,
+            reason=item.reason,
+            category=item.category,
+            cause=item.cause,
+            label=f"vendor {vendor.id}",
+        )
         for item in vendor.exclude_paths
     )
-    if not exclusions:
+    if not exclusions and not inherited:
         return found, (), frozenset()
     paths = [item.path for item in exclusions]
     if duplicates := sorted({path for path in paths if paths.count(path) > 1}):
         raise ValueError(
             f"vendor {vendor.id}: duplicate exclude path {duplicates[0]!r}"
         )
+    security: tuple[ExcludedItem, ...] = ()
+    has_security = any(item.category for item in exclusions)
+    exclusions = tuple(item for item in exclusions if not item.category)
     if not imported:
         explicit, non_skills = _explicit_paths(vendor=vendor, declarations=found)
         for path in sorted(explicit):
@@ -296,4 +320,24 @@ def apply_exclusions(
         filtered=filtered,
         excluded=excluded,
     )
-    return filtered, removed, removed_ids
+    if has_security or inherited:
+        if root is None:
+            raise ValueError("Security exclusions require the pinned tree")
+        security = security_closures(
+            vendor=vendor,
+            publisher=publisher or vendor.id,
+            declarations=filtered,
+            root=root,
+            imported=imported,
+            migrations=migrations or {},
+            consumer=consumer,
+            inherited=inherited,
+        )
+        unsafe = {row.path for row in security}
+        removed_ids |= frozenset(
+            identity for row in security for identity in row.identities
+        )
+        filtered = tuple(
+            (secure_package(package, unsafe), aliases) for package, aliases in filtered
+        )
+    return filtered, tuple(sorted((*removed, *security))), removed_ids

@@ -51,7 +51,14 @@ def recheck_resources(
     upstream = (
         None
         if context.rev is None
-        else Upstream(root=root, origin=context.origin, sha=context.rev)
+        else Upstream(
+            root=root,
+            origin=context.origin,
+            sha=context.rev,
+            blocked=tuple(
+                sorted({path for item in capabilities for path in item.security_paths})
+            ),
+        )
     )
     findings = lint_inventory(
         capabilities=capabilities,

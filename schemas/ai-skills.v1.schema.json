@@ -22,6 +22,22 @@
         "$ref": "#/$defs/vendor"
       }
     },
+    "retiredVendors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "$ref": "#/$defs/vendor/properties/id" },
+          "repo": { "$ref": "#/$defs/vendor/properties/repo" },
+          "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          "cause": { "enum": ["compromised", "malicious", "threshold"] },
+          "reason": { "$ref": "#/$defs/pathExclusion/properties/reason" }
+        },
+        "required": ["id", "repo", "sha", "date", "cause", "reason"],
+        "additionalProperties": false
+      }
+    },
     "exports": {
       "type": "array",
       "items": {
@@ -632,8 +648,10 @@
     "pathExclusion": {
       "type": "object",
       "properties": {
+        "category": { "const": "security" },
+        "cause": { "const": "accidental" },
         "path": {
-          "description": "Exact file, directory or glob relative to the vendor repository root. It names whole items: never a file inside a delivered skill.",
+          "description": "A preference selects whole items. Security requires an exact unsafe item or payload file and removes its dependents.",
           "type": "string",
           "minLength": 1,
           "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)(?:\\.{1,2})?(?:/|$))[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+$"
@@ -647,6 +665,7 @@
         }
       },
       "required": ["path", "reason"],
+      "dependentRequired": { "category": ["cause"], "cause": ["category"] },
       "patternProperties": {
         "^x-": {}
       },

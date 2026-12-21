@@ -49,6 +49,7 @@ from ai_skills_engine.registry.safe_tree import (
     validate_tree,
     walk_files,
 )
+from ai_skills_engine.registry.security import filtered_plugin, resolve_security
 from ai_skills_engine.registry.vendor import Vendor
 from ai_skills_engine.registry.vendor_plugin import VendorPlugin
 from ai_skills_engine.trust.frontmatter import document_surface
@@ -90,6 +91,7 @@ def bake_vendor_plugins(
     vendor_root: Path,
     output_root: Path,
     candidates: list[str] | None = None,
+    resolved: dict[str, Vendor] | None = None,
 ) -> tuple[PluginBakeResult, ...]:
     """Bake every plugin slice declared for ``vendor``.
 
@@ -97,6 +99,7 @@ def bake_vendor_plugins(
         vendor: Registry record.
         vendor_root: Unpacked pinned vendor tree.
         output_root: ``plugins-baked`` directory receiving plugin trees.
+        resolved: Optional collector for computed security exclusions.
         candidates: Optional accumulator of wildcard-discovered skill paths,
             excluded or not, relative to the vendor tree.
 
@@ -112,6 +115,9 @@ def bake_vendor_plugins(
     discovered = [] if candidates is None else candidates
     contained_path(path=vendor_root, root=vendor_root)
     validate_input_tree(root=vendor_root, vendor=vendor.id, limits=vendor.ingest_limits)
+    vendor = resolve_security(vendor, vendor_root)
+    if resolved is not None:
+        resolved[vendor.id] = vendor
     # Public callers receive no partial plugin on any ingestion rejection.
     for plugin in vendor.plugins:
         if (output_root / plugin.id).exists(follow_symlinks=False):
@@ -137,7 +143,7 @@ def bake_vendor_plugins(
         }
         require_matched(
             vendor=vendor.id,
-            exclusions=vendor.exclude,
+            exclusions=vendor.preferences,
             items=((path, SKILL_MARKER) for path in discovered),
             delivered=(
                 *((path, SKILL_MARKER) for path in kept),
@@ -150,7 +156,7 @@ def bake_vendor_plugins(
         )
         for path in discovered:
             match = exclusion_for(
-                path=path, exclusions=vendor.exclude, marker=SKILL_MARKER
+                path=path, exclusions=vendor.preferences, marker=SKILL_MARKER
             )
             if match is not None:
                 reject_nested(
@@ -256,12 +262,15 @@ def _offered(
     Returns:
         False when an exclusion leaves a discovered skill undelivered.
     """
+    if path in vendor.blocked:
+        return False
     if not wildcard:
-        reject_explicit(vendor=vendor.id, exclusions=vendor.exclude, path=path)
+        reject_explicit(vendor=vendor.id, exclusions=vendor.preferences, path=path)
         return True
     candidates.append(path)
     return (
-        exclusion_for(path=path, exclusions=vendor.exclude, marker=SKILL_MARKER) is None
+        exclusion_for(path=path, exclusions=vendor.preferences, marker=SKILL_MARKER)
+        is None
     )
 
 
@@ -289,6 +298,12 @@ def _bake_plugin(
         ValueError: On missing content, dest collisions, or unsafe paths.
         FileExistsError: If the plugin output directory already exists.
     """
+    original = plugin
+    plugin = filtered_plugin(vendor, original)
+    offered = {
+        *original.extra_skills,
+        *(f"agents/{stem}.md" for stem in original.agents),
+    }
     budget = IngestBudget(vendor=vendor.id, limits=vendor.ingest_limits)
     destination = output_root / plugin.id
     if destination.exists(follow_symlinks=False) or destination.is_symlink():
@@ -313,13 +328,15 @@ def _bake_plugin(
     for skills_root in skills_roots:
         selectors = (
             discover_skill_relpaths(skills_root=skills_root)
-            if plugin.skills == "*"
-            else plugin.skills
+            if original.skills == "*"
+            else original.skills
         )
         for selector in selectors:
+            path = (skills_root / selector).relative_to(vendor_root).as_posix()
+            offered.add(path)
             if not _offered(
                 vendor=vendor,
-                path=(skills_root / selector).relative_to(vendor_root).as_posix(),
+                path=path,
                 wildcard=plugin.skills == "*",
                 candidates=candidates,
             ):
@@ -343,7 +360,10 @@ def _bake_plugin(
         *((f"{_AGENTS_DIRECTORY}/{stem}.md", None) for stem in plugin.agents),
     ):
         reject_explicit(
-            vendor=vendor.id, exclusions=vendor.exclude, path=explicit, marker=marker
+            vendor=vendor.id,
+            exclusions=vendor.preferences,
+            path=explicit,
+            marker=marker,
         )
     for extra in plugin.extra_skills:
         _ingest_skill(
@@ -381,7 +401,8 @@ def _bake_plugin(
         budget=budget,
         sources=sources,
     )
-    if not ingested and not agent_stems:
+    emptied = bool(offered) and offered.issubset(vendor.blocked)
+    if not ingested and not agent_stems and not emptied:
         msg = f"plugin {plugin.id} ingested no skills or agents"
         raise ValueError(msg)
     version = plugin_version(sha=vendor.sha, display_ref=vendor.display_ref)
@@ -408,7 +429,10 @@ def _bake_plugin(
         destination=destination,
         sources=sources,
         upstream=Upstream(
-            root=vendor_root, origin=origin_locator(vendor.repo), sha=vendor.sha
+            root=vendor_root,
+            origin=origin_locator(vendor.repo),
+            sha=vendor.sha,
+            blocked=vendor.blocked,
         ),
     )
     validate_internal_references(

@@ -11,3 +11,5 @@ class SelectionScope:
     members: tuple[str, ...]
     include: tuple[str, ...] | None = None
     exclude: tuple[str, ...] | None = None
+    # Known at this pin, but never candidates, roots or payloads.
+    security_ids: frozenset[str] = frozenset()

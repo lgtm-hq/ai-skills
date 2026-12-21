@@ -32,4 +32,5 @@ class Capability:
     host_attributes: tuple[HostAttribute, ...] = ()
     destination_names: tuple[str, ...] = ()
     lineage: tuple[Lineage, ...] = ()
+    security_paths: tuple[str, ...] = ()
     resource_paths: tuple[tuple[str, str], ...] = ()

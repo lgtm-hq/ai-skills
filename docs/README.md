@@ -15,6 +15,14 @@ they are, so edit them here.
 - [lgtm-ci adoption audit](lgtm-ci-adoption.md): which shared CI workflows this
   repository uses.
 
+<!-- retirements:start -->
+
+## Vendors not shipped
+
+No vendors have been retired.
+
+<!-- retirements:end -->
+
 ## Host parity
 
 - [Host load-path evidence](parity/README.md): what each host loads, per role,
