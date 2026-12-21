@@ -63,15 +63,18 @@ _SCRIPT_CALL = (
     r"""|\w+\s*\(\s*\[\s*['"](?:skill|agent)['"]\s*,\s*)"""
 )
 _SHELL_CALL = (
-    r"(?:^|[;&|(`])[ \t]*(?:(?:if|elif|then|else|while|until|do|!)[ \t]+)*"
+    r"(?:^|(?<=[;&|(`]))[ \t]*(?:(?:if|elif|then|else|while|until|do|!)[ \t]+)*"
     r"(?:skill|agent|invoke)[ \t]+"
 )
 _SCRIPT = re.compile(rf"#.*|{_STRING}|{_SCRIPT_CALL}{_ARGUMENT}", re.IGNORECASE)
 _JS = re.compile(
     rf"//.*|/\*(?s:.*?)\*/|{_STRING}|{_SCRIPT_CALL}{_ARGUMENT}", re.IGNORECASE
 )
+_SHELL_QUOTES = {"'": re.compile("'"), '"': re.compile(r'\\.|"|\$\(|`')}
 _SHELL = re.compile(
-    rf"#.*|{_STRING}|(?:{_SCRIPT_CALL}|{_SHELL_CALL}){_ARGUMENT}",
+    r"""#.*|\\.|["'()`]"""
+    rf"|(?:{_SCRIPT_CALL}|{_SHELL_CALL}){_ARGUMENT}"
+    rf"|{_SHELL_CALL}(?P<bare>[\w-]+)(?=[\s;&|)`]|$)",
     re.IGNORECASE | re.MULTILINE,
 )
 _MARKERS = ('"', "'", "**")
@@ -97,6 +100,31 @@ _SCRIPT_SUFFIXES = {
 _DOCUMENT_SUFFIXES = {".md", ".markdown", ".mdc"}
 
 
+def _shell_names(text: str) -> Iterator[str]:
+    """Scan commands inside substitutions while skipping literal shell text."""
+    closing: list[str] = []
+    position = 0
+    while position < len(text):
+        syntax = _SHELL_QUOTES.get(closing[-1], _SHELL) if closing else _SHELL
+        match = syntax.search(text, position)
+        if not match:
+            break
+        position = match.end()
+        delimiter = match[0]
+        if match.lastgroup:
+            yield match[match.lastgroup]
+        elif closing and delimiter == closing[-1]:
+            closing.pop()
+        elif delimiter in ('"', "'", "`"):
+            closing.append(delimiter)
+        elif delimiter in ("$(", "("):
+            closing.append(")")
+    # A stray quote in heredoc text must not hide later commands.
+    if "\n" in text and not _SHELL_QUOTES.keys().isdisjoint(closing):
+        for line in text.splitlines():
+            yield from _shell_names(line)
+
+
 def _tokens(text: str, file: str) -> Iterator[str]:
     """Keep local Markdown destinations, including escaped paths and HTML.
 
@@ -118,12 +146,12 @@ def _tokens(text: str, file: str) -> Iterator[str]:
     # Shell variables can stand for either the plugin or the skill directory.
     decoded = re.sub(r"\$\w+(?=/)", "", unquote(text))
     script = suffix in _SCRIPT_SUFFIXES
-    if script:
+    if suffix in {".sh", ".bash", ".zsh", ".fish", ".ps1"}:
+        yield from _shell_names(decoded)
+    elif script:
         syntax = _SCRIPT
         if suffix in {".js", ".mjs", ".cjs", ".ts"}:
             syntax = _JS
-        elif suffix in {".sh", ".bash", ".zsh", ".fish", ".ps1"}:
-            syntax = _SHELL
         for match in syntax.finditer(decoded):
             if match["name"]:
                 yield match["name"]
