@@ -23,6 +23,9 @@ const mcpSequence = await Bun.file(
 const mcpCollision = await Bun.file(
   join(import.meta.dir, "../../../tests/fixtures/trust/frontmatter-mcp-collision.json"),
 ).json();
+const mixedHooks = await Bun.file(
+  join(import.meta.dir, "../../../tests/fixtures/trust/frontmatter-mixed-hooks.json"),
+).json();
 const record = base.packages[0].capabilities[0];
 const origin = record.lineage[0].lineage[0].origin;
 const digest = record.treeDigest;
@@ -295,8 +298,10 @@ test.each([
   ["named server", mcpSequence],
   // Python keeps `{"#1": {command: npx}}` beside a direct `{command: node}` definition.
   ["named server beside a direct one", mcpCollision],
+  // Python keeps a `npx floating` command hook beside prompt, agent and http hooks.
+  ["command hook beside other hook types", mixedHooks],
 ])(
-  "an agent's inline server list obeys launcher pins despite an exact grant (%s)",
+  "an agent's inline servers and hooks obey launcher pins despite an exact grant (%s)",
   (_name, execSurface) => {
     const agent = "fixture/tools:specialist/reviewer";
     const index = catalog({

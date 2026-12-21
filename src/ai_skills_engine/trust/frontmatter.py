@@ -12,7 +12,11 @@ from typing import Any
 
 from ai_skills_engine.frontmatter import split_frontmatter
 from ai_skills_engine.registry.registry import load_unique_yaml_text
-from ai_skills_engine.trust.surface import extract_surface, launchers
+from ai_skills_engine.trust.surface import (
+    extract_surface,
+    launchers,
+    secret_references,
+)
 
 FRONTMATTER = "frontmatter"
 # Normalized spellings: case, whitespace, ``-`` and ``_`` are ignored.
@@ -38,6 +42,13 @@ _READ_ONLY = frozenset(
 _TOOL_NAME = re.compile(r"[A-Za-z0-9_*.:-]+")
 # Keys that mark a mapping as one server definition rather than named servers.
 _SERVER_KEYS = frozenset({"command", "url", "type"})
+# Hook types and the one field that names what each runs or calls.
+_HOOK_FIELDS = {
+    "command": "command",
+    "http": "url",
+    "prompt": "prompt",
+    "agent": "prompt",
+}
 
 
 def _normalize(key: str) -> str:
@@ -231,6 +242,101 @@ def _servers(value: object) -> list[Any]:
     return servers
 
 
+def _require(*, ok: bool, message: str) -> None:
+    """Fail closed with ``ValueError``, which every frontmatter caller handles.
+
+    Args:
+        ok: Whether the checked shape is valid.
+        message: Error message for an invalid shape.
+
+    Raises:
+        ValueError: When ``ok`` is false.
+    """
+    if not ok:
+        raise ValueError(message)
+
+
+def _hook(hook: Any) -> tuple[str, str]:
+    """Validate one hook definition and return its type and target.
+
+    Args:
+        hook: One entry of a matcher group's ``hooks`` list.
+
+    Returns:
+        The hook type and its command, URL or prompt.
+
+    Raises:
+        ValueError: For a non-mapping, an unknown or missing type, a missing
+            or empty target, or a ``command``/``url`` field on a hook type
+            that does not use it, so no decoy can hide a launcher.
+    """
+    _require(ok=isinstance(hook, dict), message="hook definitions must be mappings")
+    kind = hook.get("type")
+    if not isinstance(kind, str) or kind not in _HOOK_FIELDS:
+        raise ValueError(f"unsupported hook type: {kind!r}")
+    field = _HOOK_FIELDS[kind]
+    target = hook.get(field)
+    if not isinstance(target, str) or not target.strip():
+        raise ValueError(f"{kind} hooks require a nonempty string {field!r}")
+    if any(key in hook for key in ("command", "url") if key != field):
+        raise ValueError(f"{kind} hooks must not set another hook type's target")
+    return kind, target
+
+
+def _hooks(value: Any) -> dict[str, Any]:
+    """Return the surface of a frontmatter ``hooks`` block, validating every entry.
+
+    Each event maps to a list of matcher groups, and each group holds a
+    ``hooks`` list of command, http, prompt or agent hooks. Every command
+    hook contributes argv, every http hook an endpoint, and every event is
+    recorded even when it runs no command.
+
+    Args:
+        value: ``hooks`` value.
+
+    Returns:
+        Surface fields as produced by ``extract_surface``.
+
+    Raises:
+        ValueError: For any shape outside that schema, including a
+            non-mapping ``hooks`` value, or a literal secret.
+    """
+    _require(ok=isinstance(value, dict), message="hooks must be a mapping of events")
+    normalized: dict[str, list[dict[str, Any]]] = {}
+    endpoints: set[str] = set()
+    for event, groups in value.items():
+        _require(
+            ok=isinstance(event, str) and bool(event.strip()),
+            message="hook events must be nonempty strings",
+        )
+        _require(
+            ok=isinstance(groups, list),
+            message=f"hook event {event!r} must list matcher groups",
+        )
+        commands: list[dict[str, Any]] = []
+        for group in groups:
+            _require(
+                ok=isinstance(group, dict) and isinstance(group.get("hooks"), list),
+                message="hook matcher groups must hold a hooks list",
+            )
+            _require(
+                ok=isinstance(group.get("matcher", ""), str),
+                message="hook matchers must be strings",
+            )
+            for hook in group["hooks"]:
+                kind, target = _hook(hook)
+                if kind == "command":
+                    commands.append(hook)
+                elif kind == "http":
+                    endpoints.add(target)
+        normalized[event] = [{"hooks": commands}]
+    found = extract_surface(role="lifecycle", data={"hooks": normalized})
+    found["endpoints"] = sorted(endpoints)
+    # Prompt, agent and http hooks may reference secrets too.
+    found["secrets"] = secret_references(value)
+    return found
+
+
 def frontmatter_surface(metadata: dict[str, Any]) -> dict[str, Any] | None:
     """Return the execution surface a definition's frontmatter declares.
 
@@ -240,12 +346,12 @@ def frontmatter_surface(metadata: dict[str, Any]) -> dict[str, Any] | None:
     Returns:
         ``None`` for instruction-only frontmatter. Otherwise an
         ``execSurface`` whose ``frontmatter`` entries record each gated key
-        with its canonical JSON value; hook and MCP server commands are also
-        extracted when they use the standalone configuration shape.
+        with its canonical JSON value, plus every hook and MCP server
+        command, endpoint, event and secret reference.
 
     Raises:
-        ValueError: For malformed tool grants, non-JSON values or literal
-            secrets in extracted hooks or servers.
+        ValueError: For malformed tool grants, hooks or servers, non-JSON
+            values or literal secrets in hooks or servers.
     """
     entries: list[str] = []
     commands: set[tuple[str, ...]] = set()
@@ -263,11 +369,9 @@ def frontmatter_surface(metadata: dict[str, Any]) -> dict[str, Any] | None:
             # Malformed servers fail closed so a launcher cannot escape its pin check.
             servers = dict(enumerate(_servers(value)))
             found = extract_surface(role="integration", data={"mcpServers": servers})
-        elif name == "hooks" and isinstance(value, dict):
-            try:
-                found = extract_surface(role="lifecycle", data={"hooks": value})
-            except (AttributeError, KeyError, TypeError):
-                continue  # Nonstandard shapes stay gated by their entry alone.
+        elif name == "hooks":
+            # Malformed hooks fail closed so a decoy cannot drop a sibling launcher.
+            found = _hooks(value)
         else:
             continue
         commands.update(tuple(argv) for argv in found["commands"])

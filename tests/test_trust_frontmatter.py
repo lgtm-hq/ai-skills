@@ -112,6 +112,41 @@ COLLIDING = {
 }
 # A server named like a definition field stays a named server (#764).
 TYPE_NAMED = "mcpServers: [{type: {command: npx, args: [floating]}}]\n"
+# Command hooks beside prompt, agent and http hooks keep their argv (#764).
+FLOATING_HOOK = "        - {type: command, command: npx floating}\n"
+MIXED_HOOKS = (
+    "hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n"
+    "        - {type: prompt, prompt: Check the call.}\n"
+    + FLOATING_HOOK
+    + "  Stop:\n    - hooks:\n        - {type: agent, prompt: Verify.}\n"
+    "        - {type: http, url: 'https://hooks.example/stop'}\n"
+)
+# A decoy entry next to a floating launcher must never drop the launcher.
+DECOY_HOOKS = {
+    "hooks-list": "hooks:\n  - {type: command, command: npx floating}\n",
+    "hooks-scalar": "hooks: npx floating\n",
+    "event-mapping": "hooks:\n  PreToolUse: {hooks: [{type: command, command: npx}]}\n",
+    "registration-scalar": "hooks:\n  PreToolUse:\n    - npx floating\n",
+    "registration-no-hooks": "hooks:\n  PreToolUse:\n    - {matcher: Bash}\n",
+    "matcher-mapping": "hooks:\n  PreToolUse:\n    - matcher: {}\n      hooks:\n"
+    + FLOATING_HOOK,
+    "hook-scalar": "hooks:\n  PreToolUse:\n    - hooks:\n        - decoy\n"
+    + FLOATING_HOOK,
+    "hook-no-type": "hooks:\n  PreToolUse:\n    - hooks:\n        - {prompt: x}\n"
+    + FLOATING_HOOK,
+    "hook-unknown-type": "hooks:\n  PreToolUse:\n    - hooks:\n"
+    "        - {type: decoy}\n" + FLOATING_HOOK,
+    "command-missing": "hooks:\n  PreToolUse:\n    - hooks:\n"
+    "        - {type: command}\n" + FLOATING_HOOK,
+    "command-list": "hooks:\n  PreToolUse:\n    - hooks:\n"
+    "        - {type: command, command: [npx, floating]}\n",
+    "prompt-with-command": "hooks:\n  PreToolUse:\n    - hooks:\n"
+    "        - {type: prompt, prompt: x, command: npx floating}\n",
+    "http-no-url": "hooks:\n  PreToolUse:\n    - hooks:\n"
+    "        - {type: http}\n" + FLOATING_HOOK,
+    "http-literal-header": "hooks:\n  PreToolUse:\n    - hooks:\n"
+    "        - {type: http, url: 'https://x', headers: {A: secret}}\n" + FLOATING_HOOK,
+}
 
 
 def _surface(text: str) -> dict[str, Any]:
@@ -200,6 +235,22 @@ def test_direct_servers_keep_mapping_fields() -> None:
     assert_that(_surface(_document(extra))["commands"]).is_equal_to([["uvx", "tool"]])
 
 
+def test_mixed_hook_types_keep_command_launchers() -> None:
+    """Prompt, agent and http hooks never suppress a sibling command hook."""
+    # The TypeScript evaluator test reads the same surface.
+    shared = Path(__file__).parent / "fixtures/trust/frontmatter-mixed-hooks.json"
+    assert_that(_surface(_document(MIXED_HOOKS))).is_equal_to(
+        json.loads(shared.read_text())
+    )
+
+
+@pytest.mark.parametrize("extra", DECOY_HOOKS.values(), ids=DECOY_HOOKS.keys())
+def test_malformed_hooks_fail_closed(extra: str) -> None:
+    """A decoy or nonstandard hook entry refuses the document outright."""
+    with pytest.raises(ValueError):
+        document_surface(text=_document(extra))
+
+
 @pytest.mark.parametrize("newline", ["\r\n", "\r"])
 def test_line_endings_cannot_hide_keys(newline: str) -> None:
     """CRLF and CR documents classify like LF ones."""
@@ -268,8 +319,8 @@ def _grant(
 
 @pytest.mark.parametrize(
     "extra",
-    [MIXED, TYPE_NAMED, *COLLIDING.values()],
-    ids=["mixed", "type-named", *COLLIDING.keys()],
+    [MIXED, TYPE_NAMED, *COLLIDING.values(), MIXED_HOOKS],
+    ids=["mixed", "type-named", *COLLIDING.keys(), "mixed-hooks"],
 )
 def test_inline_server_sequence_obeys_launcher_pins(
     artifact_repo: Path,
