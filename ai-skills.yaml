@@ -234,6 +234,16 @@ vendors:
           description: Caveman compressed-communication skills.
           skillsRoot: skills
           skills: '*'
+          agents:
+            - cavecrew-builder
+            - cavecrew-investigator
+            - cavecrew-reviewer
+          capabilities:
+            cavecrew:
+              requires:
+                - caveman/caveman:specialist/cavecrew-builder
+                - caveman/caveman:specialist/cavecrew-investigator
+                - caveman/caveman:specialist/cavecrew-reviewer
           artifactResources:
             version: 1
             resources:

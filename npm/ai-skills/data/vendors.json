@@ -134,7 +134,12 @@
           "id": "caveman",
           "description": "Caveman compressed-communication skills.",
           "skillsRoot": "skills",
-          "skills": "*"
+          "skills": "*",
+          "agents": [
+            "cavecrew-builder",
+            "cavecrew-investigator",
+            "cavecrew-reviewer"
+          ]
         }
       ]
     },

@@ -15,11 +15,11 @@ from ai_skills_engine.trust.frontmatter import document_surface
 
 
 def _check_frontmatter(*, key: str, data: bytes, record: dict[str, Any]) -> None:
-    """Refuse a skill whose delivered frontmatter differs from its trust record.
+    """Refuse a document whose delivered frontmatter differs from its trust record.
 
     Args:
         key: Capability ID.
-        data: Delivered ``SKILL.md`` bytes.
+        data: Delivered ``SKILL.md`` or agent document bytes.
         record: Index record the filter evaluated.
 
     Raises:
@@ -60,10 +60,77 @@ def checked_path(name: str) -> str:
     return name
 
 
+def _archive(directory: Path, package: VerifiedPackage) -> tarfile.TarFile:
+    """Open a package archive after re-checking its verified digest.
+
+    Args:
+        directory: Local catalog directory.
+        package: Verified root and embedded index.
+
+    Returns:
+        Open archive over the verified bytes.
+
+    Raises:
+        InstallError: For bytes changed after verification.
+    """
+    data = (directory / artifact_name(package.id)).read_bytes()
+    if "sha256:" + hashlib.sha256(data).hexdigest() != package.digest:
+        raise InstallError(f"{package.id}: artifact changed after verification")
+    return tarfile.open(fileobj=io.BytesIO(data), mode="r:")
+
+
+def role_documents(
+    directory: Path, package: VerifiedPackage, kept: frozenset[str], *, role: str
+) -> Iterator[tuple[str, dict[str, Any], str]]:
+    """Read each kept single-document capability of one role.
+
+    Args:
+        directory: Local catalog directory.
+        package: Verified root and embedded index.
+        kept: Filtered capability IDs.
+        role: Role to read, such as ``specialist``.
+
+    Yields:
+        Capability ID, its index record and its document text.
+
+    Raises:
+        InstallError: For changed bytes, unsafe or missing documents, or a
+            frontmatter surface that differs from the trust record.
+    """
+    with _archive(directory, package) as archive:
+        members = archive.getmembers()
+        for record in package.index["packages"]:
+            for item in record["capabilities"]:
+                key = item["id"]
+                if key not in kept or item["role"] != role:
+                    continue
+                # The builder keeps the source basename, which may differ from
+                # the ID: take the one Markdown entry directly under the root.
+                prefix = checked_path(item["path"]) + "/"
+                found = [
+                    member
+                    for member in members
+                    if member.name.startswith(prefix)
+                    and member.name.endswith(".md")
+                    and "/" not in member.name[len(prefix) :]
+                ]
+                if len(found) != 1 or not found[0].isfile():
+                    raise InstallError(f"missing or ambiguous document for {key}")
+                name = prefix + checked_path(found[0].name[len(prefix) :])
+                stream = archive.extractfile(found[0])
+                if stream is None:
+                    raise InstallError(f"unreadable payload: {name}")
+                data = stream.read()
+                _check_frontmatter(key=key, data=data, record=item)
+                yield key, item, data.decode("utf-8")
+
+
 def skills(
     directory: Path, package: VerifiedPackage, kept: frozenset[str]
 ) -> Iterator[tuple[str, str, bytes, int]]:
     """Project complete kept skill trees including their embedded resources.
+
+    Other roles are projected by :mod:`ai_skills_engine.install.projection`.
 
     Args:
         directory: Local catalog directory.
@@ -74,19 +141,16 @@ def skills(
         Capability ID, relative path, exact bytes and canonical file mode.
 
     Raises:
-        InstallError: For changed bytes, unsupported roles or unsafe trees.
+        InstallError: For changed bytes, executable skills or unsafe trees.
     """
-    data = (directory / artifact_name(package.id)).read_bytes()
-    if "sha256:" + hashlib.sha256(data).hexdigest() != package.digest:
-        raise InstallError(f"{package.id}: artifact changed after verification")
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
+    with _archive(directory, package) as archive:
         members = archive.getmembers()
         for record in package.index["packages"]:
             for item in record["capabilities"]:
                 key = item["id"]
-                if key not in kept:
+                if key not in kept or item["role"] != "skill":
                     continue
-                if item["role"] != "skill" or item["executionSurface"]:
+                if item["executionSurface"]:
                     raise InstallError(f"unsupported projection: {key}")
                 prefix = checked_path(item["path"]) + "/"
                 name = checked_path(key.rsplit("/", 1)[1])

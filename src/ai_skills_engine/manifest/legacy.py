@@ -29,18 +29,28 @@ LEGACY_PACKAGE_FIELDS = frozenset(
 )
 
 
-def _check_dependencies(*, declaration: dict[str, Any], location: str) -> None:
+def _check_dependencies(
+    *,
+    declaration: dict[str, Any],
+    location: str,
+    bundled: frozenset[str] = frozenset(),
+) -> None:
     """Reject payload requirements that legacy publication cannot honor.
 
     Args:
         declaration: Validated package or capability declaration.
         location: Qualified identity for an actionable diagnostic.
+        bundled: Exact identities the same legacy plugin always ships. A
+            requirement on one of them is honored by installing the plugin.
 
     Raises:
         ValueError: If dependencies or resources would be silently discarded.
     """
     for field in ("requires", "resources"):
-        if declaration.get(field):
+        values = declaration.get(field) or ()
+        if field == "requires":
+            values = [value for value in values if value not in bundled]
+        if values:
             raise ValueError(
                 f"Legacy publication cannot represent {field} in {location}; "
                 "use manifest-aware publication for dependencies and resources"
@@ -184,10 +194,16 @@ def legacy_documents(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 f"Legacy registry cannot represent manifest vendor: {vendor['id']}"
             )
         for package in mapping.get("packages", []):
+            qualified = f"{vendor['id']}/{package['id']}"
+            # The legacy plugin carries every declared agent of its package.
+            agents = frozenset(
+                f"{qualified}:specialist/{agent}" for agent in package.get("agents", ())
+            )
             for name, capability in package.get("capabilities", {}).items():
                 _check_dependencies(
                     declaration=capability,
-                    location=f"{vendor['id']}/{package['id']}:skill/{name}",
+                    location=f"{qualified}:skill/{name}",
+                    bundled=agents,
                 )
         raw = {
             key: value
