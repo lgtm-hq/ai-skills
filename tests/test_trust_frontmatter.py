@@ -37,12 +37,26 @@ GATED = {
     "tools-task": "tools: Read, Task\n",
     "allowed-tools": "allowed-tools: Bash(git status:*), Read\n",
     "allowedTools-mcp": "allowedTools: [mcp__github__create_issue]\n",
+    # Space-separated specs: every one counts, not only the first (#764).
+    "spaced": "allowed-tools: Read(./src/**) Bash(git:*)\n",
+    "folded": "allowed-tools: >-\n  Read(./src/**)\n  Bash(git:*)\n",
+    "spaced-list-item": "tools: [Read, Grep Bash]\n",
+    "comma-control": "allowed-tools: Read(./src/**), Bash(git:*)\n",
+    # Network tools can carry workspace data out in a URL or query.
+    "webfetch": "tools: Read, WebFetch\n",
+    "websearch": "allowed-tools: [WebSearch]\n",
+    "mcp-sequence": "mcpServers:\n  - existing-server\n  - local: {command: npx}\n",
 }
+# Tool grant forms checked in every plane.
+SPACED = ("spaced", "folded", "comma-control")
 CLEAN = {
     "metadata": "model: sonnet\ncolor: blue\nversion: 1.0.0\nlicense: MIT\n",
     "read-only": "tools: Read, Glob, Grep\n",
-    "read-only-list": "allowed-tools: [Read, WebFetch, WebSearch, TodoWrite]\n",
+    "read-only-list": "allowed-tools: [Read, NotebookRead, TodoWrite]\n",
     "scoped-read": "tools: Read(./src/**), LS\n",
+    "single-scoped-read": "allowed-tools: Read(./src/**)\n",
+    "spaced-read": "allowed-tools: Read(./a b/**) Grep\n",
+    "spaced-scope-comma": "tools: Read(./a, b/**), Grep\n",
     "restriction": "disallowedTools: Bash\n",
     "empty": "tools: []\n",
 }
@@ -62,7 +76,20 @@ MALFORMED = {
     "tool-mapping": "---\n" + HEAD + "tools: {Bash: true}\n---\n",
     "tool-number": "---\n" + HEAD + "tools: [Read, 1]\n---\n",
     "python-tag": "---\n" + HEAD + "hooks: !!python/name:os.system\n---\n",
+    "tool-suffix": "---\n" + HEAD + "allowed-tools: Read(./src/**) ???\n---\n",
+    "tool-unclosed": "---\n" + HEAD + "allowed-tools: Read(./src/** Grep\n---\n",
+    "tool-glued": "---\n" + HEAD + "allowed-tools: Read(./src/**)Bash\n---\n",
+    "tool-empty-entry": "---\n" + HEAD + "tools: Read,, Grep\n---\n",
+    "tool-empty": "---\n" + HEAD + "tools: ''\n---\n",
+    "mcp-number": "---\n" + HEAD + "mcpServers: [1]\n---\n",
+    "mcp-scalar-server": "---\n" + HEAD + "mcpServers: {local: npx}\n---\n",
+    "mcp-named-scalar": "---\n" + HEAD + "mcpServers: [{local: npx}]\n---\n",
+    "dots-fence": "---\n" + HEAD + "hooks: {}\n...\n",
+    "merge-key": "---\n" + HEAD + "x: &b {tools: Bash}\n<<: *b\n---\n",
 }
+MIXED = (
+    "mcpServers:\n  - existing-server\n" "  - local: {command: npx, args: [floating]}\n"
+)
 
 
 def _surface(text: str) -> dict[str, Any]:
@@ -110,6 +137,35 @@ def test_hook_and_server_commands_are_extracted() -> None:
     )
 
 
+def test_inline_server_sequences_are_extracted() -> None:
+    """Named and direct inline servers in a list contribute their launchers."""
+    # The TypeScript evaluator test reads the same surface.
+    shared = Path(__file__).parent / "fixtures/trust/frontmatter-mcp-sequence.json"
+    assert_that(_surface(_document(MIXED))).is_equal_to(json.loads(shared.read_text()))
+    direct = "mcpServers:\n  - {command: uvx, args: [tool]}\n"
+    assert_that(_surface(_document(MIXED))["launchers"]).is_equal_to(
+        [{"tool": "npx", "pinned": False}]
+    )
+    assert_that(_surface(_document(direct))["commands"]).is_equal_to([["uvx", "tool"]])
+    assert_that(_surface(_document("mcpServers: [github]\n"))["commands"]).is_empty()
+
+
+@pytest.mark.parametrize("newline", ["\r\n", "\r"])
+def test_line_endings_cannot_hide_keys(newline: str) -> None:
+    """CRLF and CR documents classify like LF ones."""
+    text = _document(GATED["permissionMode"]).replace("\n", newline)
+    assert_that(_surface(text)["frontmatter"]).is_length(1)
+
+
+def test_yaml_aliases_resolve_before_classification() -> None:
+    """An alias cannot hide a server command or a privileged tool."""
+    text = _document(
+        "x: &s {command: npx, args: [floating]}\nmcpServers: {local: *s}\n"
+    )
+    assert_that(_surface(text)["commands"]).is_equal_to([["npx", "floating"]])
+    assert_that(_surface(_document("x: &t Bash\ntools: *t\n"))).is_not_none()
+
+
 def _add(root: Path, *, role: str, name: str, path: str, text: str) -> None:
     """Declare one included capability in the artifact fixture.
 
@@ -141,7 +197,9 @@ def _removed(
     return removed
 
 
-def _grant(consumer: Path, directory: Path, key: str) -> None:
+def _grant(
+    consumer: Path, directory: Path, key: str, *, forbid_unpinned: bool = False
+) -> None:
     """Write the exact digest-bound grant the index proposes for ``key``."""
     item = next(
         record
@@ -150,13 +208,40 @@ def _grant(consumer: Path, directory: Path, key: str) -> None:
     )
     surface = {k: v for k, v in item["execSurface"].items() if k != "launchers"}
     grant = {"capability": key, "origin": item["origin"], "digest": item["treeDigest"]}
+    trust: dict[str, Any] = {"grants": [{**grant, **surface}]}
+    if forbid_unpinned:
+        trust["forbidUnpinnedLaunchers"] = True
     (consumer / "ai-skills.yaml").write_text(
-        dump_document({"policy": {"trust": {"grants": [{**grant, **surface}]}}})
+        dump_document({"policy": {"trust": trust}})
+    )
+
+
+def test_inline_server_sequence_obeys_launcher_pins(
+    artifact_repo: Path,
+    consumer: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An exact grant cannot admit a floating launcher from a server list."""
+    _add(
+        artifact_repo,
+        role="specialist",
+        name="reviewer",
+        path="agents/reviewer.md",
+        text=_document(MIXED),
+    )
+    directory = tmp_path / "artifacts"
+    bake_fixture(root=artifact_repo, destination=directory)
+    _grant(consumer, directory, AGENT)
+    assert_that(_removed(directory, consumer, capsys)).does_not_contain_key(AGENT)
+    _grant(consumer, directory, AGENT, forbid_unpinned=True)
+    assert_that(_removed(directory, consumer, capsys)[AGENT]).is_equal_to(
+        "policy-blocked: unpinned-launcher"
     )
 
 
 @pytest.mark.parametrize(
-    "name", ["hooks", "mcpServers", "permissionMode", "tools-bash"]
+    "name", ["hooks", "mcpServers", "permissionMode", "tools-bash", *SPACED]
 )
 def test_artifact_agent_requires_grant(
     artifact_repo: Path,
@@ -221,14 +306,25 @@ def test_clean_agent_installs_by_default(
     assert_that(_removed(directory, consumer, capsys)).is_empty()
 
 
+def _skill(extra: str) -> str:
+    """Return a ``runner`` skill document with ``extra`` frontmatter lines."""
+    return f"---\nname: runner\ndescription: Runs.\n{extra}---\nRun.\n"
+
+
+@pytest.mark.parametrize(
+    "tools",
+    ["allowed-tools: Bash\n", *(GATED[k] for k in SPACED)],
+    ids=["bash", *SPACED],
+)
 def test_artifact_skill_requires_grant_before_delivery(
     artifact_repo: Path,
     consumer: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    tools: str,
 ) -> None:
     """A skill pre-approving shell tools reaches the host only after a grant."""
-    text = "---\nname: runner\ndescription: Runs.\nallowed-tools: Bash\n---\nRun.\n"
+    text = _skill(tools)
     _add(artifact_repo, role="skill", name="runner", path="skills/runner", text=text)
     directory = tmp_path / "artifacts"
     bake_fixture(root=artifact_repo, destination=directory)
@@ -244,13 +340,25 @@ def test_artifact_skill_requires_grant_before_delivery(
     assert_that((consumer / ".cursor/skills/runner/SKILL.md").is_file()).is_true()
 
 
-def test_install_rechecks_delivered_frontmatter() -> None:
+@pytest.mark.parametrize("name", ["hooks", *SPACED])
+def test_install_rechecks_delivered_frontmatter(name: str) -> None:
     """An index that omits a surface cannot smuggle a gated skill."""
-    data = _document(GATED["hooks"]).encode()
+    data = _skill(GATED[name]).encode()
     with pytest.raises(InstallError, match="surface mismatch"):
         _check_frontmatter(key=SKILL, data=data, record={})
+
+
+@pytest.mark.parametrize("name", ["bom", "tool-suffix", "tool-unclosed"])
+def test_install_recheck_refuses_malformed_frontmatter(name: str) -> None:
+    """Delivered frontmatter the classifier cannot read is refused."""
     with pytest.raises(InstallError, match="policy-blocked"):
-        _check_frontmatter(key=SKILL, data=MALFORMED["bom"].encode(), record={})
+        _check_frontmatter(key=SKILL, data=MALFORMED[name].encode(), record={})
+
+
+def test_install_recheck_accepts_scoped_read() -> None:
+    """A single scoped read tool matches an index record without a surface."""
+    data = _skill(CLEAN["single-scoped-read"]).encode()
+    _check_frontmatter(key=SKILL, data=data, record={})
 
 
 @pytest.mark.parametrize("text", MALFORMED.values(), ids=MALFORMED.keys())
@@ -304,7 +412,9 @@ ALPHA = "---\nname: alpha\ndescription: Alpha.\n---\n"
 
 
 @pytest.mark.parametrize(
-    "extra", [GATED[key] for key in ("hooks", "mcpServers", "permissionMode")]
+    "extra",
+    [GATED[key] for key in ("hooks", "mcpServers", "permissionMode", *SPACED)],
+    ids=["hooks", "mcpServers", "permissionMode", *SPACED],
 )
 def test_legacy_bake_refuses_executable_agent(tmp_path: Path, extra: str) -> None:
     """The legacy plane has no grant step, so a gated agent stops the bake."""
@@ -321,11 +431,11 @@ def test_legacy_bake_refuses_malformed_agent(tmp_path: Path, text: str) -> None:
 
 
 def test_legacy_bake_delivers_clean_agent(tmp_path: Path) -> None:
-    """Instruction-only agents still bake without friction."""
+    """Instruction-only agents and scoped read skills still bake."""
     _legacy(
         tmp_path,
         agent=_document(CLEAN["metadata"] + CLEAN["read-only"]),
-        skill=ALPHA,
+        skill=ALPHA.removesuffix("---\n") + CLEAN["single-scoped-read"] + "---\n",
         wildcard=True,
     )
     plugin = tmp_path / "plugins-baked/example-plugin"
@@ -333,11 +443,16 @@ def test_legacy_bake_delivers_clean_agent(tmp_path: Path) -> None:
     assert_that((plugin / "skills/alpha/SKILL.md").is_file()).is_true()
 
 
+@pytest.mark.parametrize(
+    "tools",
+    ["allowed-tools: Bash(rm:*)\n", *(GATED[k] for k in SPACED)],
+    ids=["bash", *SPACED],
+)
 def test_legacy_bake_skips_or_refuses_privileged_skill(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], tools: str
 ) -> None:
     """Wildcard discovery skips a gated skill; an explicit one stops the bake."""
-    skill = "---\nname: alpha\ndescription: Alpha.\nallowed-tools: Bash(rm:*)\n---\n"
+    skill = f"---\nname: alpha\ndescription: Alpha.\n{tools}---\n"
     clean = _document("")
     _legacy(tmp_path / "wild", agent=clean, skill=skill, wildcard=True)
     assert_that(capsys.readouterr().out).contains(

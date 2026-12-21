@@ -17,6 +17,9 @@ const base = await Bun.file(
 const golden = await Bun.file(
   join(import.meta.dir, "../../../tests/fixtures/trust/golden.json"),
 ).json();
+const mcpSequence = await Bun.file(
+  join(import.meta.dir, "../../../tests/fixtures/trust/frontmatter-mcp-sequence.json"),
+).json();
 const record = base.packages[0].capabilities[0];
 const origin = record.lineage[0].lineage[0].origin;
 const digest = record.treeDigest;
@@ -282,4 +285,22 @@ test("agents with executable frontmatter need a grant and clean agents are not e
   delete (clean as { origin?: string }).origin;
   const index = { ...base, packages: [{ ...base.packages[0], capabilities: [clean] }] };
   expect(decide([], {}, index)).toBeUndefined();
+});
+
+test("an agent's inline server list obeys launcher pins despite an exact grant", () => {
+  // Python classifies `mcpServers: [existing-server, {local: {command: npx, args: [floating]}}]`.
+  const agent = "fixture/tools:specialist/reviewer";
+  const index = catalog({
+    id: agent,
+    role: "specialist",
+    dialect: "claude-code-agent",
+    execSurface: mcpSequence,
+  });
+  const { launchers: _launchers, ...surface } = mcpSequence;
+  const approval: Grant = { capability: agent, origin, digest, ...surface };
+  expect(decide([approval], {}, index)).toEqual({ id: agent, state: "granted" });
+  expect(decide([approval], { trust: { forbidUnpinnedLaunchers: true } }, index)).toMatchObject({
+    state: "policy-blocked",
+    reason: "unpinned-launcher",
+  });
 });

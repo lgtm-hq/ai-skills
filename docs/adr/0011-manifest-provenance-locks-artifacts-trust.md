@@ -249,11 +249,22 @@ usage is in [CONTRIBUTING](../../CONTRIBUTING.md#vendor-re-pin).
 Owner decision, 2026-12-21 ([#762](https://github.com/lgtm-hq/ai-skills/issues/762)).
 A skill, specialist, workflow or instruction whose YAML frontmatter declares
 `hooks`, `mcpServers`, `permissionMode`, or a `tools`/`allowed-tools` grant
-naming anything beyond read-only tools (`Read`, `Glob`, `Grep`, `LS`,
-`NotebookRead`, `WebSearch`, `WebFetch`, `TodoRead`, `TodoWrite`,
-`AskUserQuestion`) is a trust-gated executable surface. Key matching ignores
-case, whitespace, `-` and `_`. Shell, file writes, subagents, MCP tools,
-wildcards and unknown tool names count as privileged.
+naming anything beyond local read-only tools (`Read`, `Glob`, `Grep`, `LS`,
+`NotebookRead`, `TodoRead`, `TodoWrite`, `AskUserQuestion`) is a trust-gated
+executable surface. Key matching ignores case, whitespace, `-` and `_`. Shell,
+file writes, subagents, MCP tools, wildcards and unknown tool names count as
+privileged. So do `WebFetch` and `WebSearch`: under prompt injection a URL or
+query can carry workspace data out.
+
+A tool grant is a YAML list or a string of specs separated by commas,
+whitespace or both, as in `Read(./src/**) Bash(git:*)`. Each spec is a name
+with an optional balanced parenthesized scope. Every character must belong to
+a spec or a separator, and every spec name counts.
+
+An `mcpServers` value is a mapping of named servers or a list mixing server
+name references, named inline servers (`{name: {command: ...}}`) and direct
+definitions. Commands from every inline server join the surface, so
+`forbidUnpinnedLaunchers` applies to them.
 
 Its index record carries `origin` and an `execSurface` with a `frontmatter`
 list of each gated key and its canonical JSON value, plus the commands,
@@ -266,8 +277,11 @@ carry no surface and install without a grant.
 
 Frontmatter parsing fails closed: a byte order mark, an unclosed or indented
 fence, invalid YAML, unsafe YAML tags, duplicate keys (also after normalization),
-non-string keys, a non-mapping root and tool grants that are not strings fail
-the build. The legacy plane has no grant step, so its bake refuses an agent
+non-string keys, a non-mapping root, YAML merge keys, tool grants that are not
+strings, tool grant strings with empty entries, unbalanced scopes or text the
+tokenizer cannot consume, and `mcpServers` entries of any other shape fail the
+build. Line endings are normalized first. A `...` closing fence counts as
+unclosed. The legacy plane has no grant step, so its bake refuses an agent
 with gated or malformed frontmatter and skips (wildcard) or refuses (explicit)
 such a skill.
 

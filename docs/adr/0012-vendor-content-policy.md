@@ -141,8 +141,9 @@ Vendor content is absent from the committed tree
 manifest, lock and generated catalog, so it can miss hostile instructions in
 vendor prose. The grant checks do not cover prose in `skill` and `specialist`
 definitions. Executable frontmatter in either kind (`hooks:`, `mcpServers:`,
-`permissionMode:` and privileged `tools:` or `allowed-tools:` grants) is
-trust-gated under the ADR 0011 amendment of 2026-12-21 (#762).
+`permissionMode:` and privileged `tools:` or `allowed-tools:` grants,
+including `WebFetch` and `WebSearch`) is trust-gated under the ADR 0011
+amendment of 2026-12-21 (#762).
 
 CI must continue to regenerate the artifacts and check for collisions, empty
 selectors, path drift, ingest limit violations and secret patterns. It must

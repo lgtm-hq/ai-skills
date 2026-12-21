@@ -475,7 +475,8 @@ detector. Use system policy for enforced restrictions.
 
 Lifecycle hooks and integration servers require explicit consumer approval.
 So do skills and agents whose frontmatter declares `hooks`, `mcpServers`,
-`permissionMode` or a privileged `tools`/`allowed-tools` grant; their grant
+`permissionMode` or a privileged `tools`/`allowed-tools` grant (anything
+beyond local read-only tools, so `WebFetch` and `WebSearch` count); their grant
 lists the gated keys under `frontmatter`
 ([ADR 0011](adr/0011-manifest-provenance-locks-artifacts-trust.md#amendment-executable-skill-and-agent-frontmatter-2026-12-21)).
 Instruction-only skills and agents need no approval.
