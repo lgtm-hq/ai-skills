@@ -40,11 +40,38 @@ class ImportSecurity:
                     pin = (vendor.repo.casefold(), vendor.sha)
                     self.rules.setdefault(pin, {}).setdefault(rule.path, rule)
 
-    def secure_import(self, vendor: Vendor) -> Vendor:
+    def mapped_seeds(self, vendor: Vendor) -> tuple["ExcludedItem", ...]:
+        """Offer pin-wide hazards and known callers to a partial mapping.
+
+        Args:
+            vendor: Import whose mapping may omit some affected paths.
+
+        Returns:
+            Inherited seeds to intersect with this mapping's actual payload.
+        """
+        from ai_skills_engine.inventory.excluded_item import ExcludedItem
+
+        pin = (vendor.repo.casefold(), vendor.sha)
+        own = {rule.path for rule in vendor.exclude_paths if rule.category}
+        rows = {
+            ExcludedItem(vendor.id, path, path, rule.reason, "security", rule.cause)
+            for path, rule in self.rules.get(pin, {}).items()
+            if path not in own
+        }
+        origin = origin_locator(pin[0])
+        rows.update(
+            replace(row, vendor=vendor.id, identities=())
+            for (source, rev, _), row in self.blocked.items()
+            if source == origin and rev == vendor.sha and row.path not in own
+        )
+        return tuple(sorted(rows))
+
+    def secure_import(self, vendor: Vendor, *, mapped: bool) -> Vendor:
         """Apply shared security rules to the same pin on every import route.
 
         Args:
             vendor: Nested import with its own mapping and selectors.
+            mapped: Intersect inherited seeds with a partial mapping separately.
 
         Returns:
             The nested import with inherited security exclusions.
@@ -59,7 +86,7 @@ class ImportSecurity:
                     f"Vendor policy forbids importing {vendor.repo} as {vendor.id}"
                 )
         rules = self.rules.get((repo, vendor.sha))
-        if not rules:
+        if mapped or not rules:
             return vendor
         local = [rule.path for rule in vendor.exclude_paths]
         if len(set(local)) != len(local):
@@ -96,6 +123,7 @@ class Context:
     attestations: tuple[Authorship, ...] = ()
     migrations: tuple[tuple[str, str], ...] = ()
     security: ImportSecurity = field(default_factory=ImportSecurity)
+    importer: Manifest | None = None
 
 
 def origin_locator(value: str) -> str:

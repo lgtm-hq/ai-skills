@@ -299,7 +299,8 @@ def _collect(
         consumer = replace(
             consumer,
             vendors=tuple(
-                security.secure_import(vendor) for vendor in consumer.vendors
+                security.secure_import(vendor, mapped=vendor.id not in imports)
+                for vendor in consumer.vendors
             ),
         )
 
@@ -331,6 +332,7 @@ def _collect(
                 root=root,
                 vendor=ingest_vendor,
                 declarations=local,
+                consumer=context.importer if context else None,
                 imported=True,
                 publisher=consumer.publisher.id,
                 migrations=migrations,
@@ -398,6 +400,8 @@ def _collect(
                     else mapped_packages(vendor=vendor, root=vendor_root)
                 ),
                 imported=imported is not None,
+                consumer=consumer,
+                inherited=() if imported else security.mapped_seeds(vendor),
                 migrations=moves,
                 publisher=imported.publisher.id if imported else vendor.id,
             )

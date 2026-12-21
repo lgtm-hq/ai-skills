@@ -12,6 +12,7 @@ from ai_skills_engine.inventory.security import (
 )
 from ai_skills_engine.manifest.capability import Capability
 from ai_skills_engine.manifest.identity import Role, matches
+from ai_skills_engine.manifest.model import Manifest
 from ai_skills_engine.manifest.package import Package
 from ai_skills_engine.manifest.resource_record import Resource
 from ai_skills_engine.manifest.vendor import Vendor
@@ -201,6 +202,8 @@ def apply_exclusions(
     publisher: str | None = None,
     root: Path | None = None,
     migrations: Mapping[str, str] | None = None,
+    consumer: Manifest | None = None,
+    inherited: tuple[ExcludedItem, ...] = (),
 ) -> tuple[Declarations, tuple[ExcludedItem, ...], frozenset[str]]:
     """Drop every capability and resource that a path exclusion covers.
 
@@ -211,6 +214,8 @@ def apply_exclusions(
             item is excludable. Otherwise only discovered skills are.
         root: Pinned tree required for security analysis.
         migrations: Validated identity moves used when resolving dependencies.
+        consumer: Importer whose local roots can require vendor items.
+        inherited: Pin-wide exclusions from other mappings.
         publisher: Publisher id of the packages' identities; defaults to the
             vendor alias, as for a mapped vendor.
 
@@ -234,7 +239,7 @@ def apply_exclusions(
         )
         for item in vendor.exclude_paths
     )
-    if not exclusions:
+    if not exclusions and not inherited:
         return found, (), frozenset()
     paths = [item.path for item in exclusions]
     if duplicates := sorted({path for path in paths if paths.count(path) > 1}):
@@ -315,7 +320,7 @@ def apply_exclusions(
         filtered=filtered,
         excluded=excluded,
     )
-    if has_security:
+    if has_security or inherited:
         if root is None:
             raise ValueError("Security exclusions require the pinned tree")
         security = security_closures(
@@ -325,6 +330,8 @@ def apply_exclusions(
             root=root,
             imported=imported,
             migrations=migrations or {},
+            consumer=consumer,
+            inherited=inherited,
         )
         unsafe = {row.path for row in security}
         removed_ids |= frozenset(

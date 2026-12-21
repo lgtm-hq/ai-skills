@@ -1742,3 +1742,89 @@ def test_renamed_exclusion_removes_local_callers(
         assert_that(
             [path for path in archive.getnames() if path.endswith("/SKILL.md")]
         ).is_equal_to(["packages/y/tools/skill/keep/SKILL.md"])
+
+
+@pytest.mark.parametrize("selected", [True, False])
+def test_first_party_requirements_in_retirement_baseline(
+    tmp_path: Path, selected: bool
+) -> None:
+    """Only a selected first-party caller contributes its required vendor file."""
+    tree = _tree(tmp_path / "source", "unsafe", "unused")
+    root = _consumer(
+        tmp_path / "consumer",
+        [dict(UNSAFE, path="skills/unsafe")],
+        extraFiles=["scripts/s.py"],
+    )
+    _skill(root / "skills/local", "local")
+    path = root / "ai-skills.yaml"
+    data = read_document(path)
+    data["vendors"][0]["include"] = ["vendor/skills:skill/unsafe"]
+    data["packages"] = [
+        {
+            "id": "local",
+            "include": ["consumer/local:skill/local"] if selected else [],
+            "capabilities": [
+                {
+                    "id": "local",
+                    "path": "skills/local",
+                    "resources": ["vendor/skills:resource/s"],
+                }
+            ],
+        }
+    ]
+    data["exports"] = ["local"]
+    path.write_text(dump_document(data))
+    if not selected:
+        assert_that(_errors(root, tree)).contains("1/1 items", "1/1 files")
+        return
+    assert_that(
+        cli.main(["--repo-root", str(root), "lock", "--vendor-root", f"vendor={tree}"])
+    ).is_zero()
+    lock = read_lock(root / "ai-skills.lock")
+    assert_that(
+        [item.id for package in lock.packages for item in package.resources]
+    ).is_equal_to(["vendor/skills:resource/s"])
+
+
+@pytest.mark.parametrize("order", ["yw", "wy"])
+@pytest.mark.parametrize("partial", [["safe"], ["safe", "caller"]])
+def test_narrow_sibling_mapping(tmp_path: Path, order: str, partial: list[str]) -> None:
+    """Narrow mappings inherit only the affected paths they actually expose."""
+    tree = _tree(tmp_path / "source", "unsafe", "caller", "safe", "other")
+    _append(tree, "caller", "Run /unsafe.")
+    roots: dict[str, Path] = {}
+    vendors = []
+    for name in order:
+        publisher = _consumer(
+            tmp_path / name,
+            [dict(UNSAFE, path="skills/unsafe")] if name == "y" else [],
+            skills="*" if name == "y" else partial,
+        )
+        path = publisher / "ai-skills.yaml"
+        data = read_document(path)
+        data["publisher"] = {"id": name, "repo": f"fixture/{name}"}
+        path.write_text(dump_document(data))
+        roots[name] = publisher
+        roots[f"{name}/vendor"] = tree
+        vendors.append({"id": name, "repo": f"fixture/{name}", "sha": PIN})
+    z = tmp_path / "z"
+    z.mkdir()
+    (z / "ai-skills.yaml").write_text(
+        dump_document(
+            {
+                "apiVersion": "ai-skills.dev/v1",
+                "publisher": {"id": "z"},
+                "vendors": vendors,
+            }
+        )
+    )
+    output = z / "offline"
+    artifact.build(root=z, vendor_roots=roots, destination=output)
+    with tarfile.open(output / "vendor--skills.tar") as archive:
+        assert_that(
+            [
+                Path(path).parent.name
+                for path in archive.getnames()
+                if path.endswith("/SKILL.md")
+            ]
+        ).is_equal_to(["other", "safe"])

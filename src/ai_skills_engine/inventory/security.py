@@ -16,8 +16,10 @@ from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.inventory.package_id import PackageId
 from ai_skills_engine.inventory.payload import source_path
 from ai_skills_engine.inventory.projection import project_package
+from ai_skills_engine.manifest.capability import Capability
 from ai_skills_engine.manifest.identity import matches
 from ai_skills_engine.manifest.migrations import migrate
+from ai_skills_engine.manifest.model import Manifest
 from ai_skills_engine.manifest.package import Package
 from ai_skills_engine.manifest.vendor import Vendor
 from ai_skills_engine.registry.ingest_checks import read_bounded
@@ -492,6 +494,62 @@ def copy_closures(
     return _expand(copies, reverse, files, mentions, identities)
 
 
+def _consumer_scopes(
+    consumer: Manifest,
+    known: set[str],
+    dependencies: Index,
+    migrations: Mapping[str, str],
+) -> tuple[SelectionScope, ...]:
+    """Extend the baseline graph with local roots and their declared edges.
+
+    Args:
+        consumer: Importing publisher.
+        known: Vendor identities, extended with local declarations.
+        dependencies: Vendor dependencies, extended with local edges.
+        migrations: Identity moves used by selection.
+
+    Returns:
+        Local scopes for the same selector and closure pass as the vendor.
+    """
+    scopes = []
+    edges: dict[str, Capability] = {}
+    for package in consumer.packages:
+        key = f"{consumer.publisher.id}/{package.id}"
+        members = []
+        for cap in package.capabilities:
+            identity = f"{key}:{cap.role}/{cap.id}"
+            members.append(identity)
+            edges[identity] = cap
+        scopes.append(
+            SelectionScope(
+                location=key,
+                members=tuple(members),
+                include=package.include,
+                exclude=package.exclude,
+            )
+        )
+    known.update(edges)
+    capabilities = dependencies.keys() | edges.keys()
+    resources = known - capabilities
+    for identity, cap in edges.items():
+        required: set[str] = set()
+        for selectors, candidates in (
+            (cap.requires, capabilities),
+            (cap.resources, resources),
+        ):
+            for selector in selectors:
+                target = migrate(
+                    selector=selector, migrations=migrations, identities=known
+                )
+                required.update(
+                    item
+                    for item in candidates
+                    if matches(selector=target, identity=item)
+                )
+        dependencies[identity] = required
+    return tuple(scopes)
+
+
 def security_closures(
     *,
     vendor: Vendor,
@@ -500,6 +558,8 @@ def security_closures(
     root: Path,
     imported: bool,
     migrations: Mapping[str, str],
+    consumer: Manifest | None = None,
+    inherited: tuple[ExcludedItem, ...] = (),
 ) -> tuple[ExcludedItem, ...]:
     """Compute each closure independently and enforce the union threshold.
 
@@ -510,6 +570,8 @@ def security_closures(
         root: Pinned source tree.
         imported: Whether nested imports are resolved by the publisher.
         migrations: Identity moves used by normal inventory resolution.
+        consumer: Publisher selecting vendor items from first-party roots.
+        inherited: Other mappings' hazards and previously resolved callers.
 
     Returns:
         One report row per cause and affected item.
@@ -527,7 +589,20 @@ def security_closures(
         for rule in vendor.exclude_paths
         if rule.category == "security"
     )
-    rows = _expand(seeds, reverse, files, mentions, identities)
+    # Local declarations must match. A sibling may expose only a subset
+    # of this pin, including a caller without the original unsafe item.
+    shared = {row for row in inherited if row.path in files}
+    shared.update(
+        replace(row, path=path)
+        for row in inherited
+        for path in reverse
+        if path == row.path
+        or path.startswith(row.path + "/")
+        or row.path.startswith(path + "/")
+    )
+    rows = _expand((*seeds, *shared), reverse, files, mentions, identities)
+    if not rows:
+        return ()
     removed = {row.path for row in rows}
     # Resolve before removal so an existing identity still wins over a migration.
     known = {identity for ids in identities.values() for identity in ids}
@@ -538,8 +613,11 @@ def security_closures(
         include=vendor.include,
         exclude=vendor.exclude_selectors,
     )
+    local = (
+        _consumer_scopes(consumer, known, dependencies, migrations) if consumer else ()
+    )
     roots, excluded, findings, _ = resolve_selectors(
-        scopes=(scope,),
+        scopes=(scope, *local),
         capabilities=set(dependencies),
         migrations=migrations,
         identities=known,

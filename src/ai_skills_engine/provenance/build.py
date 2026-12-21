@@ -209,6 +209,7 @@ def build_inventory(
         }
         imported_context = replace(
             context,
+            importer=manifest,
             origin=origin_locator(vendor.repo),
             rev=vendor.sha,
             ancestors=(*context.ancestors, (context.origin, context.rev)),
