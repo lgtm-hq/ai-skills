@@ -118,7 +118,7 @@ def materialize_sources(
     manifest, _, _ = load_consumer(root / "ai-skills.yaml")
     retired = frozenset(row.repo.casefold() for row in manifest.retired_vendors)
     protected = {
-        row.repo.casefold(): row.id
+        row.repo.casefold(): row.sha
         for row in manifest.vendors
         if any(rule.category for rule in row.exclude_paths)
     }
@@ -131,7 +131,7 @@ def materialize_sources(
             alias = prefix + entry["id"]
             repo = str(entry["repo"]).casefold()
             check_retired(retired=retired, repo=repo, alias=alias)
-            if protected.get(repo, alias) != alias:
+            if protected.get(repo, entry["sha"]) != entry["sha"]:
                 raise ValueError(f"Vendor policy forbids importing {repo} as {alias}")
             excludes = tuple(entry.get("exclude", ()))
             filters = Filters(

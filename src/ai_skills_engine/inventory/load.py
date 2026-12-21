@@ -28,6 +28,7 @@ from ai_skills_engine.manifest.load import (
     read_document,
     retired_repos,
 )
+from ai_skills_engine.manifest.model import Manifest
 from ai_skills_engine.manifest.package import Package
 from ai_skills_engine.manifest.validate import validate_document
 from ai_skills_engine.manifest.vendor import Vendor
@@ -185,19 +186,14 @@ def _load_inventory(
                         else IngestLimits()
                     ),
                 )
-        inventory, excluded_ids = _collect(
+        inventory, excluded_ids, manifest = _collect(
             root=root,
             roots=roots,
             supplied=set(vendor_roots or {}),
             selection_candidates=selection_candidates,
             identity_migrations=identity_migrations or {},
-            ignore_authority=context is not None,
+            context=context,
             ingest_vendor=ingest_vendor,
-        )
-        manifest, _, _ = load_consumer(
-            root / "ai-skills.yaml",
-            vendor_roots=roots,
-            ignore_authority=context is not None,
         )
         publication = context or Context(
             origin=origin_locator(manifest.publisher.repo or manifest.publisher.id),
@@ -249,9 +245,9 @@ def _collect(
     supplied: set[str],
     selection_candidates: bool,
     identity_migrations: Mapping[str, str],
-    ignore_authority: bool,
+    context: Context | None,
     ingest_vendor: Vendor | None,
-) -> tuple[Inventory, frozenset[str]]:
+) -> tuple[Inventory, frozenset[str], Manifest]:
     """Collect local declarations and imports inside the input lifetime.
 
     Args:
@@ -260,11 +256,11 @@ def _collect(
         supplied: Unverified caller-provided snapshot aliases.
         selection_candidates: Defer all import filters to the selection layer.
         identity_migrations: Publisher-local identity moves for direct edges.
-        ignore_authority: Strip publisher authority for recursive vendor inputs.
+        context: Inherited security decisions for recursive vendor inputs.
         ingest_vendor: Consumer ingestion policy for local imported declarations.
 
     Returns:
-        Inventory observations and identities excluded from this publication.
+        Inventory observations, excluded identities and effective import policy.
     """
     from ai_skills_engine.provenance.publisher import metadata
 
@@ -273,8 +269,15 @@ def _collect(
         if (snapshot_root / "ai-skills.yaml").exists():
             source_path(root=snapshot_root, relative="ai-skills.yaml")
     consumer, imports, findings = load_consumer(
-        root / "ai-skills.yaml", vendor_roots=roots, ignore_authority=ignore_authority
+        root / "ai-skills.yaml",
+        vendor_roots=roots,
+        ignore_authority=context is not None,
     )
+    if context is not None and context.protected:
+        consumer = replace(
+            consumer,
+            vendors=tuple(context.secure_import(vendor) for vendor in consumer.vendors),
+        )
 
     migrations = dict(identity_migrations)
     if consumer.overrides:
@@ -484,4 +487,4 @@ def _collect(
             )
         ),
     )
-    return inventory, excluded_ids
+    return inventory, excluded_ids, consumer

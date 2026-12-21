@@ -116,7 +116,19 @@ def build_inventory(
         )
         for item in inventory.resources
     }
+    excluded = list(inventory.excluded)
     security_paths = set(inventory.security_paths)
+    protected = tuple(
+        vendor
+        for vendor in manifest.vendors
+        if any(rule.category for rule in vendor.exclude_paths)
+    )
+    blocked = {
+        (origin_locator(source.repo).casefold(), source.sha, row.path): row
+        for source in protected
+        for row in inventory.excluded
+        if row.vendor == source.id and row.category == "security"
+    }
     rejected = set(inventory.rejected)
     unresolved = set(inventory.unresolved_edges)
     recursive_sources: set[str] = set()
@@ -142,6 +154,7 @@ def build_inventory(
         }
         imported_context = replace(
             context,
+            protected=(*protected, *context.protected),
             origin=origin_locator(vendor.repo),
             rev=vendor.sha,
             ancestors=(*context.ancestors, (context.origin, context.rev)),
@@ -225,6 +238,22 @@ def build_inventory(
             value if "/" in value else publisher + "/" + value
             for value in child_doc.get("exports", ())
         }
+        # Only identities in re-exported packages belong to this selector scope.
+        for row in child.excluded:
+            if row.category != "security":
+                continue
+            exported = tuple(
+                key
+                for key in row.identities
+                if key.startswith(publisher + "/") or key.partition(":")[0] in exports
+            )
+            for key in exported:
+                # The direct pass saw local copies before their lineage was bound.
+                if key.startswith(publisher + "/"):
+                    caps.pop(key, None)
+                    resources.pop(key, None)
+            if exported:
+                excluded.append(replace(row, vendor=vendor.id, identities=exported))
         merged_sources = merge_imports(
             table=caps,
             records=child.capabilities,
@@ -308,6 +337,25 @@ def build_inventory(
         *caps.values(),
         *resources.values(),
     )
+    # A publisher can materialize a blocked ancestor under a new path or ID.
+    # Check every chain after merging so a second route cannot restore it.
+    if blocked:
+        for item in published_records:
+            causes = {
+                blocked[coordinate]
+                for chain in item.lineage
+                for hop in chain.lineage
+                if hop.rev
+                and (coordinate := (hop.origin.casefold(), hop.rev, hop.path))
+                in blocked
+            }
+            if causes:
+                key = str(item.id)
+                caps.pop(key, None)
+                resources.pop(key, None)
+                excluded.extend(
+                    replace(cause, identities=(key,)) for cause in sorted(causes)
+                )
     consumed = {
         hop.renamed_from
         for item in published_records
@@ -330,6 +378,7 @@ def build_inventory(
             inventory,
             capabilities=tuple(sorted(caps.values(), key=lambda item: str(item.id))),
             resources=tuple(sorted(resources.values(), key=lambda item: str(item.id))),
+            excluded=tuple(excluded),
             security_paths=tuple(sorted(security_paths)),
             rejected=tuple(sorted(rejected, key=str)),
             unresolved_edges=tuple(

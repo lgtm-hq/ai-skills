@@ -1,6 +1,8 @@
 """Security exclusions across inventory, lock, repin and compatibility copies."""
 
 import json
+import shutil
+import tarfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,7 +14,7 @@ from test_bake_vendor_plugins import _write_registry
 from test_generate_readme import _write_fake_repo
 from test_vendor_exclusions import PIN, REPIN, _consumer, _errors, _skill
 
-from ai_skills_engine import cli
+from ai_skills_engine import artifact, cli
 from ai_skills_engine.artifacts.drift import manifest_digest
 from ai_skills_engine.artifacts.legal import legal_files
 from ai_skills_engine.artifacts.snapshot import publications
@@ -20,6 +22,7 @@ from ai_skills_engine.artifacts.upstream_links import Upstream, rewrite_upstream
 from ai_skills_engine.bake import vendor_plugins
 from ai_skills_engine.generate import readme
 from ai_skills_engine.inventory import load_inventory
+from ai_skills_engine.lockfile import read_lock
 from ai_skills_engine.manifest.edit import dump_document
 from ai_skills_engine.manifest.legacy import legacy_documents
 from ai_skills_engine.manifest.load import load_manifest, read_document
@@ -1451,3 +1454,97 @@ def test_security_preserves_publisher_dependencies(
         assert_that([str(item) for item in kept.requires]).contains(
             "y/tools:skill/renamed"
         )
+
+
+@pytest.mark.parametrize("route", ["xy", "yx", "include", "exclude"])
+def test_security_through_reexports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    """A second route cannot restore X's closure or invalidate exact selectors."""
+
+    def publish(name: str, **fields: object) -> Path:
+        """Write one publication in the X to Y to Z fixture."""
+        root = tmp_path / name
+        root.mkdir(exist_ok=True)
+        (root / "ai-skills.yaml").write_text(
+            dump_document(
+                {
+                    "apiVersion": "ai-skills.dev/v1",
+                    "publisher": {"id": name, "repo": f"fixture/{name}"},
+                    **fields,
+                }
+            )
+        )
+        return root
+
+    names = ("unsafe", "caller", "outer", "safe", "plain", "other")
+    x = _tree(tmp_path / "x", *names)
+    capabilities: list[dict[str, object]] = [
+        {"id": name, "path": f"skills/{name}"} for name in names
+    ]
+    unsafe = "x/tools:skill/unsafe"
+    capabilities[1]["requires"] = [unsafe]
+    capabilities[2]["requires"] = ["x/tools:skill/caller"]
+    publish(
+        "x", packages=[{"id": "tools", "capabilities": capabilities}], exports=["tools"]
+    )
+    x_pin = {"id": "x", "repo": "fixture/x", "sha": "a" * 40}
+    y_pin: dict[str, object] = {"id": "y", "repo": "fixture/y", "sha": "b" * 40}
+    protected: dict[str, object] = {
+        **x_pin,
+        "exclude": [dict(UNSAFE, path="skills/unsafe")],
+    }
+    nested = route in ("include", "exclude")
+    publish("y", vendors=[protected if nested else x_pin], exports=["x/tools"])
+    roots = vendor_roots(tmp_path)
+    vendors = [y_pin]
+    if nested:
+        y_pin[route] = (
+            [unsafe, "x/tools:skill/safe"] if route == "include" else [unsafe]
+        )
+    else:
+        roots["x"] = x
+        vendors.insert(0 if route == "xy" else 1, protected)
+    z = publish("z", vendors=vendors)
+    output = z / "offline"
+    artifact.build(root=z, vendor_roots=roots, destination=output)
+    with tarfile.open(output / "x--tools.tar") as archive:
+        skills = [
+            Path(path).parent.name
+            for path in archive.getnames()
+            if path.endswith("/SKILL.md")
+        ]
+    expected = ["safe"] if route == "include" else ["other", "plain", "safe"]
+    assert_that(skills).is_equal_to(expected)
+
+    def fetch(*, vendor: Vendor, dest: Path) -> None:
+        """Serve the same pins through the online lock path."""
+        shutil.copytree(roots[vendor.id], dest)
+
+    monkeypatch.setattr(vendor_plugins, "_fetch_vendor_tree", fetch)
+    args = ["--repo-root", str(z)]
+    assert_that(cli.main([*args, "lock"])).is_zero()
+    lock = read_lock(z / "ai-skills.lock")
+    assert_that(
+        [item.id for package in lock.packages for item in package.capabilities]
+    ).is_equal_to([f"x/tools:skill/{name}" for name in expected])
+    assert_that(cli.main([*args, "build"])).is_zero()
+
+
+def test_reexport_cannot_rename_a_security_exclusion(provenance_repo: Path) -> None:
+    """Y's renamed and transformed copies still originate at X's excluded path."""
+    root = provenance_repo
+    path = root / "x/ai-skills.yaml"
+    data = read_document(path)
+    _skill(root / "x/skills/safe", "safe")
+    data["packages"][0]["capabilities"].append({"id": "safe", "path": "skills/safe"})
+    path.write_text(dump_document(data))
+    path = root / "y/ai-skills.yaml"
+    data = read_document(path)
+    data["vendors"][0]["exclude"] = [dict(UNSAFE, path="skills/plain")]
+    path.write_text(dump_document(data))
+    inventory = load_inventory(root / "z", vendor_roots=vendor_roots(root))
+    ids = [str(item.id) for item in inventory.capabilities]
+    assert_that(ids).contains("x/tools:skill/safe").does_not_contain(
+        "y/tools:skill/renamed", "y/tools:skill/transformed"
+    )
