@@ -73,11 +73,12 @@ def filtered_plugin(vendor: Vendor, plugin: VendorPlugin) -> VendorPlugin:
     if not vendor.security:
         return plugin
     blocked = set(vendor.blocked)
-    # A rename belongs to this slice's selectors, never to a same-named
-    # skill in an unrelated root.
-    excluded_skills = blocked.intersection(plugin.extra_skills)
+    # Match the concrete pin paths against this slice's root pattern.
+    # This also works offline, where only the saved closure is available.
+    removed = blocked.intersection(plugin.extra_skills)
+    selectors: str | tuple[str, ...] = plugin.skills
     if plugin.skills == "*":
-        excluded_skills.update(
+        removed.update(
             path
             for path in blocked
             if any(
@@ -86,21 +87,20 @@ def filtered_plugin(vendor: Vendor, plugin: VendorPlugin) -> VendorPlugin:
             )
         )
     else:
-        excluded_skills.update(
-            f"{plugin.skills_root}/{selector}"
+        omitted = {
+            selector
             for selector in plugin.skills
-            if f"{plugin.skills_root}/{selector}" in blocked
-        )
-    names = {PurePosixPath(path).name for path in excluded_skills}
+            if any(
+                PurePosixPath(path).full_match(f"{plugin.skills_root}/{selector}")
+                for path in blocked
+            )
+        }
+        removed.update(omitted)
+        selectors = tuple(s for s in plugin.skills if s not in omitted)
+    names = {PurePosixPath(path).name for path in removed}
     return replace(
         plugin,
-        skills=(
-            "*"
-            if plugin.skills == "*"
-            else tuple(
-                s for s in plugin.skills if f"{plugin.skills_root}/{s}" not in blocked
-            )
-        ),
+        skills=selectors,
         agents=tuple(s for s in plugin.agents if f"agents/{s}.md" not in blocked),
         extra_skills=tuple(s for s in plugin.extra_skills if s not in blocked),
         extra_files=tuple(s for s in plugin.extra_files if s not in blocked),

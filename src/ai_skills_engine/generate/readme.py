@@ -258,13 +258,15 @@ def _retirements(text: str, root: Path) -> str:
     manifest = root / "ai-skills.yaml"
     if not manifest.exists():
         return text
+    records = load_manifest(manifest).retired_vendors
+    if not records and start not in text and end not in text:
+        return text
     if (
         text.count(start) != 1
         or text.count(end) != 1
         or text.index(start) > text.index(end)
     ):
         raise ValueError(f"Missing or invalid {start} and {end} markers")
-    records = load_manifest(manifest).retired_vendors
     lines = [
         f"- `{item.id}` (`{item.repo}`, {item.date}) at `{item.sha}` "
         f"— {item.cause}: {inline_text(item.reason)}"
@@ -352,7 +354,7 @@ def main(argv: list[str] | None = None) -> int:
     readme_path = repo_root / "README.md"
     outputs = {readme_path: render_readme(repo_root=repo_root)}
     docs = repo_root / "docs/README.md"
-    if (repo_root / "ai-skills.yaml").exists():
+    if docs.is_file() and (repo_root / "ai-skills.yaml").exists():
         outputs[docs] = _retirements(docs.read_text(encoding="utf-8"), repo_root)
     for path, rendered in outputs.items():
         if not args.check:

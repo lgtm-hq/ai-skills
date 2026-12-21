@@ -323,22 +323,9 @@ def apply_exclusions(
             root=root,
         )
         unsafe = {row.path for row in security}
-        prefix = publisher or vendor.id
-        for package, _ in found:
-            projected = package.artifact_resources
-            removed_ids |= frozenset(
-                f"{prefix}/{package.id}:{cap.role}/{cap.id}"
-                for cap in package.capabilities
-                if cap.path in unsafe
-            )
-            removed_ids |= frozenset(
-                f"{prefix}/{package.id}:resource/{res.id}"
-                for res in (
-                    *package.resources,
-                    *(projected.resources if projected else ()),
-                )
-                if res.path in unsafe
-            )
+        removed_ids |= frozenset(
+            identity for row in security for identity in row.identities
+        )
         filtered = tuple(
             (secure_package(package, unsafe), aliases) for package, aliases in filtered
         )

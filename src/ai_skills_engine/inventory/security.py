@@ -107,7 +107,7 @@ def _references(
 
 def _graph(
     vendor: Vendor, publisher: str, declarations: Declarations, root: Path
-) -> tuple[Index, Index, Index, set[str]]:
+) -> tuple[Index, Index, Index, Index]:
     """Index all item paths and file owners at the original pin.
 
     Args:
@@ -117,8 +117,8 @@ def _graph(
         root: Pinned tree.
 
     Returns:
-        Reverse edges, file owners, mentions by source file and the set of
-        item paths still delivered after selector exclusions.
+        Reverse edges, file owners, mentions by source file and the qualified
+        identities of each distinct item path.
 
     Raises:
         ValueError: For a broken dependency or unreadable payload.
@@ -153,14 +153,14 @@ def _graph(
             names[f"resource/{resource.id}"].add(resource.path)
     for package in packages:
         for cap in package.capabilities:
-            for selectors, identities in (
+            for selectors, targets_by_id in (
                 (cap.requires, capabilities),
                 (cap.resources, resources),
             ):
                 for selector in selectors:
                     targets = {
                         path
-                        for identity, path in identities.items()
+                        for identity, path in targets_by_id.items()
                         if matches(selector=selector, identity=identity)
                     }
                     if not targets:
@@ -216,18 +216,11 @@ def _graph(
             mentions[file].update(targets)
             if len(targets) == 1:
                 reverse[next(iter(targets))].update(owners)
-    # String selectors are enforced later by selection. Keep the edges
-    # here, but count a source path only if some identity still ships it.
-    delivered = {
-        path
-        for items in (capabilities, resources)
-        for identity, path in items.items()
-        if not any(
-            matches(selector=selector, identity=identity)
-            for selector in vendor.exclude_selectors or ()
-        )
-    }
-    return reverse, files, mentions, delivered
+    identities: Index = defaultdict(set)
+    for items in (capabilities, resources):
+        for identity, path in items.items():
+            identities[path].add(identity)
+    return reverse, files, mentions, identities
 
 
 def security_closures(
@@ -247,7 +240,7 @@ def security_closures(
     Raises:
         ValueError: For unresolved items or mandatory retirement.
     """
-    reverse, files, mentions, delivered = _graph(vendor, publisher, declarations, root)
+    reverse, files, mentions, identities = _graph(vendor, publisher, declarations, root)
     removed: set[str] = set()
     rows: list[ExcludedItem] = []
     for rule in vendor.exclude_paths:
@@ -264,7 +257,13 @@ def security_closures(
         removed.update(closure)
         rows.extend(
             ExcludedItem(
-                vendor.id, path, rule.path, rule.reason, "security", rule.cause
+                vendor.id,
+                path,
+                rule.path,
+                rule.reason,
+                "security",
+                rule.cause,
+                tuple(sorted(identities[path])),
             )
             for path in closure
         )
@@ -273,6 +272,19 @@ def security_closures(
     for file, targets in mentions.items():
         if not files[file] <= removed and not targets.isdisjoint(removed):
             raise ValueError(f"Cannot resolve security dependencies in {file!r}")
+    # Selection applies string vetoes later. A path counts once if any
+    # identity for it survives the preference filters.
+    vetoes = vendor.exclude_selectors or ()
+    delivered = {
+        path
+        for path, ids in identities.items()
+        if any(
+            not any(
+                matches(selector=selector, identity=identity) for selector in vetoes
+            )
+            for identity in ids
+        )
+    }
     affected = removed & delivered
     total_files = sum(not owners.isdisjoint(delivered) for owners in files.values())
     count = sum(not owners.isdisjoint(affected) for owners in files.values())

@@ -859,3 +859,69 @@ def test_plugin_emptied_by_its_own_exclusion_is_allowed(tmp_path: Path) -> None:
     )
     results = bake_slices(vendor=vendor, vendor_root=tree, output_root=tmp_path / "out")
     assert_that(results[1].ingested_skill_md).is_empty()
+
+
+def test_downstream_manifest_without_retirements_or_site(tmp_path: Path) -> None:
+    """A plugin catalog need not adopt the site layout to use a manifest."""
+    _write_fake_repo(repo_root=tmp_path)
+    (tmp_path / "ai-skills.yaml").write_text(
+        dump_document({"apiVersion": "ai-skills.dev/v1", "publisher": {"id": "demo"}})
+    )
+    args = ["--repo-root", str(tmp_path)]
+    assert_that(readme.main(args)).is_zero()
+    assert_that(readme.main([*args, "--check"])).is_zero()
+    assert_that((tmp_path / "docs/README.md").exists()).is_false()
+    with (tmp_path / "README.md").open("a") as stream:
+        stream.write("\n<!-- retirements:start -->\n")
+    with pytest.raises(ValueError, match="markers"):
+        readme.main(args)
+
+
+@pytest.mark.parametrize("field", ["include", "exclude"])
+def test_removed_selector_is_known_but_never_selected(
+    tmp_path: Path, field: str
+) -> None:
+    """An exact selector for a removed ID stays valid without selecting its bytes."""
+    tree = _tree(tmp_path / "source", "a", "b", "c")
+    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/a")])
+    path = root / "ai-skills.yaml"
+    data = read_document(path)
+    vendor = data["vendors"][0]
+    vendor.setdefault(field, []).append("vendor/skills:skill/a")
+    if field == "include":
+        vendor[field].append("vendor/skills:skill/b")
+    path.write_text(dump_document(data))
+    args = ["--repo-root", str(root), "lock", "--vendor-root", f"vendor={tree}"]
+    assert_that(cli.main(args)).is_zero()
+    lock = (root / "ai-skills.lock").read_text()
+    assert_that(lock).contains("skills/b").does_not_contain('"path": "skills/a"')
+    vendor[field].append("vendor/skills:skill/not-real")
+    path.write_text(dump_document(data))
+    assert_that(cli.main(args)).is_not_zero()
+
+
+def test_explicit_security_selector_under_glob_root(tmp_path: Path) -> None:
+    """Offline checks must filter the same concrete paths as wildcard expansion."""
+    tree = tmp_path / "source"
+    _tree(tree / "plugins/tools", "a", "b", "c")
+    root = _consumer(
+        tmp_path / "consumer",
+        [dict(UNSAFE, path="plugins/tools/skills/a")],
+        skillsRoot="plugins/*/skills",
+        skills=["a", "b", "c"],
+        description="Tools",
+        renameSkills={"a": "unsafe-renamed", "b": "safe-renamed"},
+    )
+    manifest = root / "ai-skills.yaml"
+    data = read_document(manifest)
+    data["vendors"][0]["homepage"] = "https://github.com/upstream/skills"
+    data["vendors"][0]["mapping"]["skillRoots"] = ["plugins/*/skills"]
+    manifest.write_text(dump_document(data))
+    for name, document in legacy_documents(data).items():
+        (root / name).write_text(dump_document(document))
+    vendor_plugins.bake(repo_root=root, vendor_trees={"vendor": tree})
+    assert_that(vendor_plugins.check(repo_root=root)).is_zero()
+    skills = root / "plugins-baked/skills/skills"
+    assert_that(sorted(item.name for item in skills.iterdir())).is_equal_to(
+        ["c", "safe-renamed"]
+    )

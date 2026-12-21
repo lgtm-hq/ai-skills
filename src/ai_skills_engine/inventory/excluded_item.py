@@ -12,6 +12,7 @@ class ExcludedItem:
         path: Item path relative to the vendor repository root.
         exclusion: The matching exclusion's path or glob.
         cause: Explicit accidental hazard attestation for security rules.
+        identities: Security-removed IDs retained only for selector validation.
         category: Security for unsafe items and their dependents.
         reason: The exclusion's reason.
     """
@@ -22,3 +23,4 @@ class ExcludedItem:
     reason: str
     category: str = "preference"
     cause: str | None = None
+    identities: tuple[str, ...] = ()

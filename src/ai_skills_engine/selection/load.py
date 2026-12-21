@@ -116,6 +116,12 @@ def load_inputs(
                 members=members,
                 include=vendor.include,
                 exclude=vendor.exclude_selectors,
+                security_ids=frozenset(
+                    identity
+                    for row in inventory.excluded
+                    if row.vendor == vendor.id and row.category == "security"
+                    for identity in row.identities
+                ),
             )
         )
     result = select(
