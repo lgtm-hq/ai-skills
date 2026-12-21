@@ -14,7 +14,7 @@ def resolve_selectors(
     capabilities: set[str],
     migrations: Mapping[str, str],
     identities: Collection[str],
-) -> tuple[dict[str, str], dict[str, str], list[SelectionDiagnostic]]:
+) -> tuple[dict[str, str], dict[str, str], list[SelectionDiagnostic], set[str]]:
     """Resolve roots and vetoes within their declaration's pinned inventory.
 
     Args:
@@ -24,21 +24,20 @@ def resolve_selectors(
         identities: Complete observed IDs, including resources and rejected IDs.
 
     Returns:
-        Root reasons, exclude reasons and actionable selector errors.
+        Root reasons, exclude reasons, actionable selector errors, and the
+        roots some include names by their exact ID, in any scope or order.
     """
     roots: dict[str, str] = {}
     excluded: dict[str, str] = {}
     findings: list[SelectionDiagnostic] = []
+    named: set[str] = set()
     for scope in sorted(scopes, key=lambda item: item.location):
         known = (*identities, *scope.security_ids) if scope.security_ids else identities
         if scope.include is None:
-            roots.update(
-                {
-                    identity: "default include " + scope.location
-                    for identity in scope.members
-                    if identity in capabilities
-                }
-            )
+            # A default never replaces a reason another scope already gave.
+            for identity in scope.members:
+                if identity in capabilities:
+                    roots.setdefault(identity, "default include " + scope.location)
         for field, selectors in (
             ("include", scope.include),
             ("exclude", scope.exclude),
@@ -80,8 +79,7 @@ def resolve_selectors(
                             code="selection.selector-unmatched",
                             location=scope.location,
                             message=(
-                                f"{field}: {selector} matches no "
-                                "pinned inventory item"
+                                f"{field}: {selector} matches no pinned inventory item"
                             ),
                             chain=(),
                             fix=(
@@ -91,6 +89,24 @@ def resolve_selectors(
                         )
                     )
                 destination = roots if field == "include" else excluded
+                exact = field == "include" and exact_selector(selector)
                 for identity in found:
-                    destination.setdefault(identity, f"{field}: {selector}")
-    return roots, excluded, findings
+                    # The first exact include also becomes the shown reason,
+                    # over a default or broader one, whatever the order.
+                    if identity not in destination or (exact and identity not in named):
+                        destination[identity] = f"{field}: {selector}"
+                    if exact:
+                        named.add(identity)
+    return roots, excluded, findings, named
+
+
+def exact_selector(selector: str) -> bool:
+    """Tell whether a selector names one capability rather than a group.
+
+    Args:
+        selector: Qualified selector as written.
+
+    Returns:
+        False for package and publisher selectors and globs.
+    """
+    return ":" in selector and not any(char in selector for char in "*?[")

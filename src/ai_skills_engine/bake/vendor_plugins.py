@@ -65,6 +65,13 @@ from ai_skills_engine.registry.safe_tree import (
     walk_files,
 )
 from ai_skills_engine.registry.security import filtered_plugin
+from ai_skills_engine.registry.upstream_surfaces import (
+    UpstreamSurface,
+    find_upstream_surfaces,
+    render_upstream_surfaces,
+    surfaces_from_json,
+    surfaces_to_json,
+)
 from ai_skills_engine.registry.vendor import Vendor
 from ai_skills_engine.registry.vendor_links import symlink_is_content_bearing
 from ai_skills_engine.registry.vendor_plugin import (
@@ -102,6 +109,7 @@ _COVERAGE_INPUT_KEYS = (
     "unusableByVendor",
     "ingestedCounts",
     "fetchedVendors",
+    "upstreamSurfaces",
     "collisions",
     "agentCollisions",
     "explodeNameCount",
@@ -240,6 +248,19 @@ def collect_bake(
             first_party_names=first_party_skill_names(repo_root=repo_root),
         )
         agent_collisions = collect_agent_collisions(results=results)
+        upstream_surfaces = {
+            vendor.id: surfaces
+            for vendor in vendors
+            if vendor.id in fetched
+            and (
+                surfaces := find_upstream_surfaces(
+                    vendor=vendor,
+                    vendor_root=_vendor_tree_path(
+                        vendor_id=vendor.id, trees=trees, temporary_root=temporary_root
+                    ),
+                )
+            )
+        }
         explode_name_count = len(
             {name for result in results for name in result.explode_names},
         )
@@ -256,6 +277,9 @@ def collect_bake(
             ingested_counts=ingested_counts,
             fetched_vendors=fetched,
             collisions=skill_collisions,
+            upstream_section=tuple(
+                render_upstream_surfaces(surfaces=upstream_surfaces)
+            ),
             agent_collisions=agent_collisions,
             explode_name_count=explode_name_count,
             ingest_checks=ingest_checks,
@@ -279,6 +303,7 @@ def collect_bake(
                     unusable_by_vendor=unusable_by_vendor,
                     ingested_counts=ingested_counts,
                     fetched=fetched,
+                    upstream_surfaces=upstream_surfaces,
                     collisions=skill_collisions,
                     agent_collisions=agent_collisions,
                     explode_name_count=explode_name_count,
@@ -562,9 +587,10 @@ def _materialize_vendor_tree(
         RuntimeError: If GitHub cannot return the pinned tarball or a cache
             entry is corrupted.
     """
-    dest = trees.get(vendor.id)
-    if dest is None:
-        dest = temporary_root / f"vendor-{vendor.id}"
+    dest = _vendor_tree_path(
+        vendor_id=vendor.id, trees=trees, temporary_root=temporary_root
+    )
+    if vendor.id not in trees:
         materialize(
             cache=SourceCache.default(),
             vendor=vendor,
@@ -577,6 +603,22 @@ def _materialize_vendor_tree(
         _drop_content_free_symlinks(vendor=vendor, root=dest)
     validate_tree(root=dest)
     return dest
+
+
+def _vendor_tree_path(
+    *, vendor_id: str, trees: Mapping[str, Path], temporary_root: Path
+) -> Path:
+    """Return where a vendor tree is, or will be, materialized for this bake.
+
+    Args:
+        vendor_id: Registry vendor id.
+        trees: Optional local trees keyed by vendor id.
+        temporary_root: Scratch directory for fetched trees.
+
+    Returns:
+        The provided local tree, or the scratch extraction directory.
+    """
+    return trees.get(vendor_id, temporary_root / f"vendor-{vendor_id}")
 
 
 def _drop_content_free_symlinks(*, vendor: Vendor, root: Path) -> None:
@@ -879,6 +921,7 @@ def _coverage_inputs(
     unusable_by_vendor: dict[str, dict[str, str]],
     ingested_counts: dict[str, int],
     fetched: frozenset[str],
+    upstream_surfaces: Mapping[str, tuple[UpstreamSurface, ...]],
     collisions: tuple[str, ...],
     agent_collisions: tuple[str, ...],
     explode_name_count: int,
@@ -891,6 +934,7 @@ def _coverage_inputs(
         unusable_by_vendor: Skipped discovered ``SKILL.md`` paths to reasons.
         ingested_counts: Ingested ``SKILL.md`` counts per vendor id.
         fetched: Vendor ids whose trees were materialized.
+        upstream_surfaces: Undelivered hooks and MCP servers per vendor id.
         collisions: Skill explode-name collision lines.
         agent_collisions: Agent-stem collision lines.
         explode_name_count: Unique baked skill names when clean.
@@ -913,6 +957,7 @@ def _coverage_inputs(
         },
         "ingestedCounts": dict(ingested_counts),
         "fetchedVendors": sorted(fetched),
+        "upstreamSurfaces": surfaces_to_json(surfaces=upstream_surfaces),
         "collisions": list(collisions),
         "agentCollisions": list(agent_collisions),
         "explodeNameCount": explode_name_count,
@@ -1087,6 +1132,14 @@ def _assert_coverage_matches_tree(
         ingested_counts=ingested_counts,
         fetched_vendors=frozenset(fetched_vendors),
         collisions=tuple(collisions),
+        upstream_section=tuple(
+            render_upstream_surfaces(
+                surfaces=surfaces_from_json(
+                    value=inputs.get("upstreamSurfaces"),
+                    fetched_vendors=frozenset(fetched_vendors),
+                )
+            )
+        ),
         agent_collisions=tuple(agent_collision_lines),
         explode_name_count=explode_name_count,
         ingest_checks=ingest_record(vendors=vendors, baked_root=baked_root),

@@ -130,6 +130,7 @@ def load_inputs(
         policy=consumer.policy,
         overrides=consumer.overrides,
         migrations=migrations,
+        policy_source="ai-skills.yaml",
     )
     missing = tuple(
         SelectionDiagnostic(

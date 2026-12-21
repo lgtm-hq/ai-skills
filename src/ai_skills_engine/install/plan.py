@@ -7,7 +7,7 @@ checked here, before the caller writes anything.
 
 import os
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum, auto
 from pathlib import Path
 from typing import Any
@@ -82,12 +82,16 @@ class Plan:
         result: Kept and removed sets.
         profile: Profile after this command.
         changed: Whether ``profile`` differs from the loaded profile.
+        omitted: Host to kept capabilities managed delivery leaves out there
+            (no projection for the role, or a requirement on one), with
+            reasons. Empty until delivery plans destinations.
     """
 
     packages: tuple[VerifiedPackage, ...]
     result: FilterResult
     profile: Profile
     changed: bool
+    omitted: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
 
 
 def _packages(request: Request, profile: Profile, catalog: Sequence[str]) -> list[str]:

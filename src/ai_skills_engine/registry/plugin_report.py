@@ -30,6 +30,7 @@ def render_coverage_report(
     unusable_by_vendor: Mapping[str, Mapping[str, str]] | None = None,
     fetched_vendors: frozenset[str],
     collisions: tuple[str, ...],
+    upstream_section: tuple[str, ...] = (),
     agent_collisions: tuple[str, ...],
     explode_name_count: int,
     ingest_checks: dict[str, object] | None = None,
@@ -45,6 +46,7 @@ def render_coverage_report(
             with the reason, per vendor id.
         fetched_vendors: Vendor ids whose trees were materialized.
         collisions: Skill explode-name collision lines.
+        upstream_section: Rendered "Not yet deliverable" lines (hooks, MCP).
         agent_collisions: Agent-stem collision lines.
         explode_name_count: Unique baked skill names when clean.
         ingest_checks: Fresh content scan and effective consumer policy.
@@ -132,6 +134,7 @@ def render_coverage_report(
         lines.append(
             f"Global namespace clean ({explode_name_count} unique skill names).",
         )
+    lines.extend(upstream_section)
     lines.append("")
     return safe_diagnostic("\n".join(lines))
 

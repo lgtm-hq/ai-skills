@@ -172,6 +172,7 @@ def _report(
             "resources": list(result.result.resources),
         },
         "removed": dict(result.result.removed),
+        "omitted": {host: dict(items) for host, items in result.omitted.items()},
         "profile": {"path": str(path), "written": written, "changed": result.changed},
     }
 
@@ -213,6 +214,9 @@ def _print_text(
         print(f"keep\t{key}")
     for key, reason in result.result.removed.items():
         print(f"remove\t{key}\t{reason}")
+    for host, items in result.omitted.items():
+        for key, reason in items.items():
+            print(f"omit\t{host}\t{key}\t{reason}")
     state = _profile_state(changed=result.changed, written=written, frozen=frozen)
     print(f"{command}: profile {state}: {path}")
 
