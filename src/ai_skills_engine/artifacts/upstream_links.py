@@ -5,10 +5,10 @@ relative link or image destination in vendor Markdown, including ``<a href>``
 and ``<img src>`` in HTML, whose target is outside the delivered payload is
 rewritten to the upstream URL at the pinned commit when the target exists
 there. A missing target, one above the repository root, a destination using
-another non-dangerous scheme (``tel:``, ``ftp:``) and a rewrite the parser
+an allowed extra scheme (``tel:``, ``ftp:``) and a rewrite the parser
 cannot prove are left exactly as upstream wrote them and reported.
-Destinations with host variables (``${...}``) are left unchanged and not
-reported. Nothing here fails a build; unsafe schemes still do.
+Safe destinations with host variables (``${...}``) are left unchanged and not
+reported. Unapproved schemes, backslashes and NUL bytes fail the build.
 
 The outcome is a pure function of the Markdown bytes, the pinned tree and the
 pin. :func:`classify` is the single place that decides a target; a resolver
@@ -36,13 +36,12 @@ from ai_skills_engine.artifacts.references import (
     skipped_html,
 )
 from ai_skills_engine.registry.safe_tree import (
-    _REMOTE_LINK_SCHEMES,
     _local_markdown_path,
+    check_vendor_link,
 )
 
 _GITHUB = "github.com/"
 _HOST_VARIABLE = "${"
-_DANGEROUS_SCHEMES = frozenset({"javascript", "vbscript", "file"})
 # Report lists show at most this many entries per section, like file deltas.
 LINK_CAP = 50
 
@@ -85,6 +84,20 @@ class Upstream:
     cache: dict[tuple[str, str], Any] = field(
         default_factory=dict, compare=False, repr=False
     )
+
+    def root_target(self, local: str) -> Path | None:
+        """Locate a root-relative link without probing outside the pinned tree.
+
+        Args:
+            local: Decoded path beginning with a slash.
+
+        Returns:
+            Source path, or None for a link above the repository root.
+        """
+        target = posixpath.normpath(local.lstrip("/"))
+        if target == ".." or target.startswith("../"):
+            return None
+        return self.root / target
 
     def url(self, *, path: str, kind: LinkKind) -> str | None:
         """Build the permalink of a repository path at the pinned commit.
@@ -399,29 +412,6 @@ def host_variable(raw: str) -> bool:
     return _HOST_VARIABLE in unquote(raw)
 
 
-def other_scheme(raw: str) -> bool:
-    """Detect a non-local destination that is neither remote nor dangerous.
-
-    ``tel:``, ``ftp:`` or ``vscode:`` are left as written and reported.
-    ``javascript:``, ``vbscript:``, ``file:``, one-letter (drive) schemes,
-    backslashes and NUL bytes stay strict and fail where they always did.
-
-    Args:
-        raw: Parsed destination.
-
-    Returns:
-        Whether the destination uses such a scheme.
-    """
-    scheme = urlsplit(raw).scheme.lower()
-    return (
-        len(scheme) > 1
-        and scheme not in _REMOTE_LINK_SCHEMES
-        and scheme not in _DANGEROUS_SCHEMES
-        and "\\" not in raw
-        and "\0" not in raw
-    )
-
-
 def classify(
     raw: str, *, source_file: Path, upstream: Upstream, image: bool
 ) -> LinkOutcome | None:
@@ -440,9 +430,10 @@ def classify(
     Raises:
         ValueError: For an unsafe scheme, backslash or NUL byte.
     """
+    report_scheme = check_vendor_link(raw)
     if host_variable(raw):
         return None
-    if other_scheme(raw):
+    if report_scheme:
         return LinkOutcome(original=raw, target=None, reason=DeadReason.OTHER_SCHEME)
     local = _local_markdown_path(raw_target=raw)
     if local is None:
@@ -522,7 +513,7 @@ def rewrite_upstream_links(
         return decided[value, image]
 
     def placed(value: str) -> str | None:
-        return None if other_scheme(value) else inside(value)
+        return None if check_vendor_link(value) else inside(value)
 
     edits: list[tuple[Destination, str]] = []
     left: set[LinkOutcome] = set()

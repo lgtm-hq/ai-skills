@@ -54,15 +54,21 @@ on the network at build time, or on a model.
 
 ### 3. Links and READMEs
 
-One rule for every vendor and every delivery plane. For a relative link or image
-destination in vendor Markdown:
+Both delivery planes check every vendor Markdown and HTML destination before
+applying any exemption. Backslashes, NUL bytes and unapproved schemes fail the
+build, even in a destination containing a host variable. The engine allows
+`http:`, `https:`, `mailto:` and `data:` as remote links. It leaves safe host
+variables (`${...}`) unchanged and unreported. The only other allowed schemes
+are `tel:` and `ftp:`, which it leaves unchanged and reports as `other-scheme`.
+
+A leading `/` starts at the pinned repository root. The same rules apply to
+links and images, including links inside the delivered payload.
 
 - Target inside the delivered payload or a declared resource: unchanged or
-  relocated, as today.
+  relocated to its delivered path.
 - Target outside it and present at the pinned commit: the destination is
   rewritten to the upstream URL at that commit (`blob/` for files, `tree/` for
-  folders, the raw URL for images). A leading `/` is resolved from the
-  repository root. Fragments and query strings are kept.
+  folders, the raw URL for images). Fragments and query strings are kept.
 - Target absent at the pinned commit: the engine looks for where it moved, using
   only the history of the pinned commit and a fixed rule. It starts from the
   newest commit on the first-parent chain that still had the target, and follows
@@ -72,7 +78,6 @@ destination in vendor Markdown:
   link is rewritten to it. Otherwise the bytes are left as upstream wrote them.
   Following moved targets is not implemented yet (#739); until it is, such a
   link is left as upstream wrote it and reported as dead.
-- Destinations containing host variables are left unchanged and are not checked.
 
 None of these fails a build. Rewritten, moved and dead links are reported in the
 repin report and the CI summary.
@@ -94,11 +99,16 @@ records all of them.
 
 ### 4. Exclusions and skips
 
-An item that cannot be parsed or ingested safely is skipped by rule. A vendor
-entry may exclude paths. Each exclusion names an exact file, a directory or a
-glob, and carries a short reason. Exclusions are a plain list with no other rule
-language. The coverage report lists every item found under a declared root that
-is not delivered, and why. Nothing is left out silently.
+A skill is delivered whole or excluded whole. A preference exclusion may
+select a whole skill, but it may never remove individual files or directories
+inside a delivered skill. This keeps scripts, documentation and other files
+their callers depend on together.
+
+An item that cannot be parsed or ingested safely is skipped by rule. Each
+manifest exclusion names an exact file, directory or glob and gives a short
+reason. The whole-skill rule applies to every match. The coverage report lists
+every item omitted from a declared root and explains why. Security exclusions
+are tracked separately in [#755](https://github.com/lgtm-hq/ai-skills/issues/755).
 
 ### 5. Unsafe revisions
 
@@ -108,31 +118,23 @@ vendor are never stripped.
 
 ### 6. Review of vendor updates
 
-No person reviews each vendor pin update. This supersedes the human-review
-requirement in the ADR 0011 amendment of 2026-12-11.
+Hold vendor repins at the last good revision until
+[automated isolated content review](https://github.com/lgtm-hq/ai-skills/issues/745)
+checks the changed files as delivered. Keep Renovate `automerge` off for vendor
+pins. A green pull request alone cannot release the hold. This replaces the
+per-update human review requirement in the ADR 0011 amendment of 2026-12-11.
 
-A pin update is checked by CI: the deterministic repin checks (regeneration
-succeeds; collisions, selectors that match nothing and path drift fail; added
-and removed capabilities, license and notice files and link changes are
-reported; ingest limits and secret-shape checks apply) and the AI review of the
-pull request. An update that fails a check, needs a manifest change, or is
-flagged by the review is an exception. Exceptions are surfaced to the owner and
-the pin does not move until they are resolved.
+Vendor content is absent from the committed tree
+([ADR 0007](./0007-publish-time-vendor-bake.md)). Pull request review sees the
+manifest, lock and generated catalog, so it can miss hostile instructions in
+vendor prose. ADR 0011 limits `EXECUTABLE` to `lifecycle` and `integration`.
+The grant checks do not cover prose in `skill` and `specialist` capabilities.
 
-Known limit. Vendor content is not committed
-([ADR 0007](./0007-publish-time-vendor-bake.md)), so these checks read the
-manifest, the lock and the generated catalog. No person and no model reads the
-vendor's prose or scripts until an automated content review of the delivered
-files exists. That review is backlog work
-([#745](https://github.com/lgtm-hq/ai-skills/issues/745)) and is not part of
-this decision. Meanwhile, three things protect consumers
-from a hostile revision: executable surfaces are denied by default and grants
-bind the delivered digest (ADR 0011); merging does not publish; a pin can be
-held or a vendor retired under section 5.
-
-Vendor pin updates keep Renovate `automerge` off until the content review
-exists. Whoever operates the repository, a person or the orchestrating agent,
-merges a green update as routine work, without a per-update human review.
+Once isolated review is available, CI must also regenerate the artifacts, check
+collisions, empty selectors, path drift, ingest limits and secret patterns, and
+report capability, license, notice and link changes. A failed or missing check,
+a review finding or a required manifest change holds the pin and is surfaced
+to the owner.
 
 ### 7. Licenses
 
@@ -141,7 +143,7 @@ plane.
 
 ## Consequences
 
-- Vendor updates no longer wait for a person to review them.
+- Vendor pins stay fixed until isolated review covers the delivered content.
 - A vendor reorganising its documentation no longer blocks its update.
 - Links that work on the vendor's own repository work in delivered content, in
   both planes. Links whose target moved are followed when the move is

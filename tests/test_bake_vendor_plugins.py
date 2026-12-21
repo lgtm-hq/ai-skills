@@ -1001,6 +1001,16 @@ def test_bake_keeps_links_to_delivered_folders(tmp_path: Path) -> None:
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
 
 
+def test_bake_relocates_root_relative_payload_link(tmp_path: Path) -> None:
+    """A delivered file linked from the vendor root stays local (#761)."""
+    baked, coverage = _bake_alpha(
+        tmp_path, "[notes](/skills/alpha/references/notes.md#usage)\n"
+    )
+    assert_that(baked).ends_with("[notes](<references/notes.md#usage>)\n")
+    assert_that(coverage).contains("## Rewritten links\n\nCount: 0\n")
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
 def test_bake_rewrites_html_links(tmp_path: Path) -> None:
     """``<a href>`` in vendor Markdown follows the same rule as Markdown links."""
     baked, _coverage = _bake_alpha(

@@ -160,6 +160,31 @@ def test_vendor_destination_forms(linked: Path, source: str, delivered: str) -> 
     assert_that(text).contains(delivered)
 
 
+def test_root_relative_payload_link_stays_local(
+    linked: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inventory and relocation must never resolve a vendor link on the host (#761)."""
+    skill = linked / "vendor/skills/linker/SKILL.md"
+    target = "/skills/linker/notes.md"
+    skill.write_text(
+        skill.read_text(encoding="utf-8") + f"\n[local]({target}?view=1#notes)\n",
+        encoding="utf-8",
+    )
+    resolve = Path.resolve
+
+    def guarded(path: Path, strict: bool = False) -> Path:
+        """Fail before any host-root lookup of the fixture destination."""
+        if path == Path(target):
+            pytest.fail(f"Host-root lookup: {path}")
+        return resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", guarded)
+    text, record, _notice = _delivered(_build(linked))
+    assert_that(text).contains("[local](<notes.md?view=1#notes>)")
+    assert_that(record["portability"]).is_empty()
+    assert_that(json.dumps(record["links"])).does_not_contain(target)
+
+
 def test_code_spans_and_fences_are_untouched(linked: Path) -> None:
     """Destination-like text in code is not a destination and keeps its bytes."""
     text, _record, _notice = _delivered(_build(linked))
@@ -168,7 +193,7 @@ def test_code_spans_and_fences_are_untouched(linked: Path) -> None:
 
 
 def test_host_variable_is_untouched_and_unreported(linked: Path) -> None:
-    """``${...}`` destinations are host-expanded, never checked or reported."""
+    """Safe host variables are left for expansion and stay out of reports."""
     text, record, _notice = _delivered(_build(linked))
     inventory = load_inventory(
         linked / "consumer", vendor_roots={"example": linked / "vendor"}
@@ -334,12 +359,15 @@ def test_unsupported_origin_reports_no_permalink(tmp_path: Path) -> None:
     )
 
 
-def test_unsafe_scheme_still_raises(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "raw", ["javascript:alert(1)", "javascript:alert(1)//${a}", "file:///x${a}"]
+)
+def test_unsafe_scheme_still_raises(tmp_path: Path, raw: str) -> None:
     """Unsafe schemes are rejected before any rewrite decision."""
     upstream = Upstream(root=tmp_path, origin="github.com/owner/example", sha=SHA)
     with pytest.raises(ValueError, match="path escape rejected"):
         classify(
-            "javascript:alert(1)",
+            raw,
             source_file=tmp_path / "SKILL.md",
             upstream=upstream,
             image=False,

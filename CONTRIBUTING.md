@@ -548,7 +548,8 @@ is the review point.
   Markdown or HTML link whose target is not a file or folder inside the
   plugin is rewritten to the pinned upstream URL when the target exists in
   the vendor tree, or left as upstream wrote it and recorded as dead (also
-  other schemes such as `tel:` and rewrites the parser cannot prove).
+  `tel:`, `ftp:` and rewrites the parser cannot prove). Unapproved schemes,
+  backslashes and NUL bytes fail the bake even in host-variable links.
   `COVERAGE.md` lists both under "Rewritten links" and "Dead upstream links",
   and `BAKE.json` keeps the records so `--check` accepts exactly those dead
   links.
@@ -670,9 +671,9 @@ the `customType: "jsonata"` query from `renovate.json` against `ai-skills.yaml`
 with the `jsonata` and `yaml` packages. It asserts one dependency per vendor
 with the expected `repo`, `sha` and `branch`. It also checks that reordered and
 re-indented records are still found. Vendor digest PRs never automerge:
-a `custom.jsonata` package rule sets `automerge: false` until an automated
-content review of vendor updates exists. No person reviews each pin update;
-whoever operates the repository merges a green update as routine work
+a `custom.jsonata` package rule sets `automerge: false`. Hold vendor repins,
+even when CI passes, until automated isolated review checks the changed
+vendor files as delivered
 ([ADR 0012](docs/adr/0012-vendor-content-policy.md) section 6).
 
 [`.github/workflows/vendor-pin-regen.yml`](.github/workflows/vendor-pin-regen.yml)
