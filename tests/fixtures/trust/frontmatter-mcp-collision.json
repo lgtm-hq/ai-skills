@@ -1,0 +1,28 @@
+{
+  "commands": [
+    [
+      "node",
+      "server.js"
+    ],
+    [
+      "npx",
+      "floating"
+    ]
+  ],
+  "endpoints": [],
+  "events": [],
+  "secrets": [],
+  "launchers": [
+    {
+      "tool": "node",
+      "pinned": true
+    },
+    {
+      "tool": "npx",
+      "pinned": false
+    }
+  ],
+  "frontmatter": [
+    "mcpServers=[{\"#1\":{\"args\":[\"floating\"],\"command\":\"npx\"}},{\"args\":[\"server.js\"],\"command\":\"node\"}]"
+  ]
+}

@@ -108,11 +108,12 @@ def _check_publication(data: dict[str, Any]) -> None:
                 )
                 for qualified in packages
             )
-        ) or vendor.get("exclude"):
+        ) or any(isinstance(item, str) for item in vendor.get("exclude", ())):
             raise ValueError(
                 f"Legacy publication cannot represent include/exclude for vendor "
                 f"{vendor['id']}: compatibility output requires every mapped package "
-                "included and no exclusions; use manifest-aware publication "
+                "included and no selector exclusions; write each exclusion as a "
+                "path with a reason, or use manifest-aware publication "
                 "for narrowing"
             )
     if missing := required - exports:
@@ -218,10 +219,17 @@ def legacy_documents(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 "homepage",
                 "movedFrom",
                 "retired",
+                "exclude",
                 "ingestAllow",
                 "ingestLimits",
             }
         }
+        # An empty list stays out of the registry, as before path exclusions.
+        if raw.pop("exclude", None):
+            raw["exclude"] = [
+                {"path": item["path"], "reason": item["reason"]}
+                for item in vendor["exclude"]
+            ]
         raw["skillRoots"] = mapping["skillRoots"]
         if "packages" in mapping:
             raw["plugins"] = [

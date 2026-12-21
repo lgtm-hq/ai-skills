@@ -68,11 +68,10 @@ removed.
   later rule re-enables automerge, and that every `scalars.json` case marked
   ambiguous really reads differently under a YAML 1.2 parser.
 - **Review:** vendor pin updates (`custom.jsonata` on `ai-skills.yaml`) never
-  automerge, because vendor skills are third-party agent instructions that need
-  human review. [ADR 0012](./0012-vendor-content-policy.md) section 6 supersedes
-  the human-review requirement: no person reviews each pin update, and whoever
-  operates the repository merges a green update. The `automerge: false` rule
-  for vendor pins stays.
+  automerge. [ADR 0012](./0012-vendor-content-policy.md) section 6 supersedes
+  the human-review requirement. Hold vendor pins until all three
+  safeguards land. They are isolated review of changed files as delivered (#745),
+  executable frontmatter trust classification (#762) and security exclusions (#755).
 - **Branch:** every vendor in this catalog's own `ai-skills.yaml` must declare
   `branch`, so Renovate cannot silently skip one; the Bun test fails and names
   the vendor. The v1 schema keeps `branch` optional for consumer manifests, so
@@ -244,6 +243,47 @@ owns the PR description, automation delivers the body as one sticky PR comment,
 never as the description. `--skip-declined` reads only the 200 most
 recent closed PRs and warns when that window is full. Contributor
 usage is in [CONTRIBUTING](../../CONTRIBUTING.md#vendor-re-pin).
+
+## Amendment: executable skill and agent frontmatter (2026-12-21)
+
+Owner decision, 2026-12-21 ([#762](https://github.com/lgtm-hq/ai-skills/issues/762)).
+A skill, specialist, workflow or instruction whose YAML frontmatter declares
+`hooks`, `mcpServers`, `permissionMode`, or a `tools`/`allowed-tools` grant
+naming anything beyond local read-only tools (`Read`, `Glob`, `Grep`, `LS`,
+`NotebookRead`, `TodoRead`, `TodoWrite`, `AskUserQuestion`) is a trust-gated
+executable surface. Key matching ignores case, whitespace, `-` and `_`. Shell,
+file writes, subagents, MCP tools, wildcards and unknown tool names count as
+privileged. So do `WebFetch` and `WebSearch`: under prompt injection a URL or
+query can carry workspace data out.
+
+A tool grant is a YAML list or a string of specs separated by commas,
+whitespace or both, as in `Read(./src/**) Bash(git:*)`. Each spec is a name
+with an optional balanced parenthesized scope. Every character must belong to
+a spec or a separator, and every spec name counts.
+
+An `mcpServers` value is a mapping of named servers or a list mixing server
+name references, named inline servers (`{name: {command: ...}}`) and direct
+definitions. Commands from every inline server join the surface, so
+`forbidUnpinnedLaunchers` applies to them.
+
+Its index record carries `origin` and an `execSurface` with a `frontmatter`
+list of each gated key and its canonical JSON value, plus the commands,
+events, endpoints and secret names of hooks and servers declared in the
+standalone shape. Classification reads the delivered bytes. A consumer grant
+for that capability must cover every `frontmatter` entry and match its origin
+and `treeDigest`; the refusal codes above apply unchanged. Install checks each
+delivered `SKILL.md` again against its record. Instruction-only definitions
+carry no surface and install without a grant.
+
+Frontmatter parsing fails closed: a byte order mark, an unclosed or indented
+fence, invalid YAML, unsafe YAML tags, duplicate keys (also after normalization),
+non-string keys, a non-mapping root, YAML merge keys, tool grants that are not
+strings, tool grant strings with empty entries, unbalanced scopes or text the
+tokenizer cannot consume, and `mcpServers` entries of any other shape fail the
+build. Line endings are normalized first. A `...` closing fence counts as
+unclosed. The legacy plane has no grant step, so its bake refuses an agent
+with gated or malformed frontmatter and skips (wildcard) or refuses (explicit)
+such a skill.
 
 ## Consequences
 

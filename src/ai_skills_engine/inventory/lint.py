@@ -13,7 +13,7 @@ from ai_skills_engine.artifacts.references import (
     resource_path,
     rewrite_fields,
 )
-from ai_skills_engine.artifacts.upstream_links import Upstream, classify, other_scheme
+from ai_skills_engine.artifacts.upstream_links import Upstream, classify, host_variable
 from ai_skills_engine.frontmatter import split_frontmatter
 from ai_skills_engine.inventory.capability import Capability
 from ai_skills_engine.inventory.capability_id import CapabilityId
@@ -22,6 +22,7 @@ from ai_skills_engine.inventory.resource_record import Resource
 from ai_skills_engine.manifest.diagnostic import Diagnostic
 from ai_skills_engine.registry.safe_tree import (
     _local_markdown_path,
+    check_vendor_link,
     iter_markdown_destinations,
     walk_files,
 )
@@ -225,7 +226,9 @@ def lint_inventory(
                 raws.update(item.value for item in destinations(text)[0] if item.html)
             for raw in sorted(raws):
                 try:
-                    if pinned is not None and other_scheme(raw):
+                    if pinned is not None and (
+                        check_vendor_link(raw) or host_variable(raw)
+                    ):
                         _report_upstream(
                             raw,
                             path=path,
@@ -238,10 +241,15 @@ def lint_inventory(
                     local = _local_markdown_path(raw_target=raw)
                     if local is None:
                         continue
-                    target = path.parent / local
-                    resolved = target.resolve()
+                    target = (
+                        pinned.root_target(local)
+                        if pinned is not None and local.startswith("/")
+                        else path.parent / local
+                    )
+                    resolved = target.resolve() if target is not None else None
                     outside = (
-                        not _allowed(
+                        resolved is None
+                        or not _allowed(
                             target=resolved, source=source, resources=resources
                         )
                         or not resolved.exists()
@@ -256,7 +264,7 @@ def lint_inventory(
                             diagnostics=diagnostics,
                         )
                         continue
-                    if outside:
+                    if outside or target is None:
                         raise ValueError(
                             "outside payload/declared resources or missing"
                         )

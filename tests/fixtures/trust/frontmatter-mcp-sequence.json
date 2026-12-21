@@ -1,0 +1,20 @@
+{
+  "commands": [
+    [
+      "npx",
+      "floating"
+    ]
+  ],
+  "endpoints": [],
+  "events": [],
+  "secrets": [],
+  "launchers": [
+    {
+      "tool": "npx",
+      "pinned": false
+    }
+  ],
+  "frontmatter": [
+    "mcpServers=[\"existing-server\",{\"local\":{\"args\":[\"floating\"],\"command\":\"npx\"}}]"
+  ]
+}

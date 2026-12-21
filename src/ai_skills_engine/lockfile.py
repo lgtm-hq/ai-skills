@@ -245,9 +245,16 @@ def _vendor(value: object, location: str) -> LockedVendor:
         keys=frozenset({"id", "repo", "sha", "sourceDigest", "filters"}),
         location=location,
     )
+    raw_filters = data["filters"]
+    # ``excludePaths`` is present only when the vendor has a path exclusion.
+    path_keys = (
+        {"excludePaths"}
+        if isinstance(raw_filters, dict) and "excludePaths" in raw_filters
+        else set()
+    )
     filters = _object(
-        data["filters"],
-        keys=frozenset({"include", "exclude"}),
+        raw_filters,
+        keys=frozenset({"include", "exclude", *path_keys}),
         location=location + "/filters",
     )
     return LockedVendor(
@@ -263,6 +270,11 @@ def _vendor(value: object, location: str) -> LockedVendor:
             ),
             exclude=_list(
                 filters["exclude"], location=location + "/filters/exclude", item=_text
+            ),
+            exclude_paths=_list(
+                filters.get("excludePaths", []),
+                location=location + "/filters/excludePaths",
+                item=_text,
             ),
         ),
     )

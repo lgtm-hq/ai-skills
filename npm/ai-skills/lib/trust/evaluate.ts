@@ -5,9 +5,11 @@ import type { Policy } from "../policy/merge.ts";
 import { classifyLaunchers } from "./launchers.ts";
 import type { Grant, Surface } from "./grants.ts";
 
+type Role = "skill" | "workflow" | "instruction" | "specialist" | "lifecycle" | "integration";
+
 interface Executable {
   id: string;
-  role: "lifecycle" | "integration";
+  role: Role;
   treeDigest: string;
   origin: string;
   lineage: { lineage: { origin: string }[] }[];
@@ -16,7 +18,7 @@ interface Executable {
 
 interface Index {
   packages: {
-    capabilities: (Executable | { role: "skill" | "workflow" | "instruction" | "specialist" })[];
+    capabilities: (Executable | { role: Role; execSurface?: undefined })[];
   }[];
 }
 
@@ -45,12 +47,19 @@ function additions(surface: Surface, previous?: Grant): Surface {
     endpoints: surface.endpoints.filter((item) => !previous?.endpoints?.includes(item)),
     events: surface.events.filter((item) => !previous?.events?.includes(item)),
     secrets: surface.secrets.filter((item) => !previous?.secrets?.includes(item)),
+    ...(surface.frontmatter && {
+      frontmatter: surface.frontmatter.filter((item) => !previous?.frontmatter?.includes(item)),
+    }),
   };
 }
 
 function size(delta: Surface): number {
   return (
-    delta.commands.length + delta.endpoints.length + delta.events.length + delta.secrets.length
+    delta.commands.length +
+    delta.endpoints.length +
+    delta.events.length +
+    delta.secrets.length +
+    (delta.frontmatter?.length ?? 0)
   );
 }
 
@@ -63,7 +72,9 @@ function evaluate(record: Executable, policy: Policy): Decision {
   if (
     origin !== origins[0] ||
     !id.includes(`:${role}/`) ||
-    (!surface.commands.length && !surface.endpoints.length) ||
+    (!surface.commands.length && !surface.endpoints.length && !surface.frontmatter?.length) ||
+    // Hooks and servers never carry frontmatter; gated skills and agents always do.
+    (role === "integration" || role === "lifecycle") === Boolean(surface.frontmatter?.length) ||
     (role === "lifecycle" && !surface.events.length) ||
     claimed.length !== launchers.length ||
     launchers.some(
@@ -117,8 +128,9 @@ export function evaluateTrust(index: unknown, policy: Policy): Decision[] {
   const decisions: Decision[] = [];
   for (const pkg of index.packages) {
     for (const item of pkg.capabilities) {
-      if (item.role === "integration" || item.role === "lifecycle")
-        decisions.push(evaluate(item, policy));
+      // Skills and agents with executable frontmatter carry an execSurface too (#762).
+      if (item.role === "integration" || item.role === "lifecycle" || item.execSurface)
+        decisions.push(evaluate(item as Executable, policy));
     }
   }
   return decisions;

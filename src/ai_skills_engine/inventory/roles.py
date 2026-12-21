@@ -7,7 +7,7 @@ from typing import Any
 
 from ai_skills_engine.frontmatter import read_frontmatter_name, split_frontmatter
 from ai_skills_engine.manifest.identity import Role
-from ai_skills_engine.registry.registry import load_unique_yaml_text
+from ai_skills_engine.trust.frontmatter import frontmatter_surface, parse_frontmatter
 from ai_skills_engine.trust.surface import extract_surface
 
 
@@ -164,16 +164,14 @@ def inspect_role(*, source: Path, role: Role) -> tuple[Dialect, dict[str, Any]]:
         return (Dialect.CLAUDE_CODE_HOOKS if role == Role.LIFECYCLE else Dialect.MCP), {
             "execSurface": surface
         }
-    frontmatter, body = split_frontmatter(entry.read_text(encoding="utf-8"))
-    if frontmatter is None:
-        if role == Role.INSTRUCTION and body.strip():
+    text = entry.read_text(encoding="utf-8")
+    metadata = parse_frontmatter(text=text, required=role != Role.INSTRUCTION)
+    if metadata is None:
+        if split_frontmatter(text)[1].strip():
             return dialect, {}
         raise ValueError(f"{role} requires YAML frontmatter")
-    metadata = load_unique_yaml_text(text=frontmatter, source=entry.name)
-    if not isinstance(metadata, dict) or not all(
-        isinstance(key, str) for key in metadata
-    ):
-        raise ValueError("Frontmatter must be a string-keyed mapping")
+    # Validate executable keys here so inventory lint fails closed too.
+    frontmatter_surface(metadata)
     if role != Role.INSTRUCTION and (
         not isinstance(metadata.get("description"), str)
         or not metadata["description"].strip()

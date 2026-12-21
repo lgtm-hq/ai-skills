@@ -43,7 +43,7 @@ def _included(*, identity: str, vendor: Vendor | None) -> bool:
         )
         and not any(
             matches(selector=selector, identity=identity)
-            for selector in vendor.exclude or ()
+            for selector in vendor.exclude_selectors or ()
         )
     )
 

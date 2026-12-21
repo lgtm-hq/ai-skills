@@ -17,6 +17,15 @@ const base = await Bun.file(
 const golden = await Bun.file(
   join(import.meta.dir, "../../../tests/fixtures/trust/golden.json"),
 ).json();
+const mcpSequence = await Bun.file(
+  join(import.meta.dir, "../../../tests/fixtures/trust/frontmatter-mcp-sequence.json"),
+).json();
+const mcpCollision = await Bun.file(
+  join(import.meta.dir, "../../../tests/fixtures/trust/frontmatter-mcp-collision.json"),
+).json();
+const mixedHooks = await Bun.file(
+  join(import.meta.dir, "../../../tests/fixtures/trust/frontmatter-mixed-hooks.json"),
+).json();
 const record = base.packages[0].capabilities[0];
 const origin = record.lineage[0].lineage[0].origin;
 const digest = record.treeDigest;
@@ -239,3 +248,74 @@ test("launcher records must exactly match sorted unique tool and pin pairs", () 
     expect(evaluate(claims)).toEqual({ id, state: "policy-blocked", reason: "invalid-surface" });
   }
 });
+
+test("agents with executable frontmatter need a grant and clean agents are not evaluated", () => {
+  const agent = "fixture/tools:specialist/reviewer";
+  const execSurface = {
+    commands: [],
+    endpoints: [],
+    events: [],
+    secrets: [],
+    launchers: [],
+    frontmatter: ['permissionMode="bypassPermissions"'],
+  };
+  const gated = catalog({
+    id: agent,
+    role: "specialist",
+    dialect: "claude-code-agent",
+    execSurface,
+  });
+  const approval: Grant = {
+    capability: agent,
+    origin,
+    digest,
+    frontmatter: execSurface.frontmatter,
+  };
+  expect(decide([], {}, gated)).toMatchObject({
+    state: "policy-blocked",
+    reason: "trust-missing",
+    delta: { frontmatter: execSurface.frontmatter },
+  });
+  expect(decide([approval], {}, gated)).toEqual({ id: agent, state: "granted" });
+  expect(decide([{ ...approval, frontmatter: [] }], {}, gated)).toMatchObject({
+    reason: "trust-new-surface",
+  });
+  // The schema refuses frontmatter on hook or server surfaces and an agent surface without it.
+  expect(() =>
+    decide([], {}, catalog({ execSurface: { ...golden.integration, frontmatter: ["hooks={}"] } })),
+  ).toThrow("malformed artifact metadata");
+  expect(() =>
+    decide([], {}, catalog({ id: agent, role: "specialist", execSurface: golden.integration })),
+  ).toThrow("malformed artifact metadata");
+  const clean = { ...record, id: agent, role: "specialist", dialect: "claude-code-agent" };
+  delete (clean as { origin?: string }).origin;
+  const index = { ...base, packages: [{ ...base.packages[0], capabilities: [clean] }] };
+  expect(decide([], {}, index)).toBeUndefined();
+});
+
+test.each([
+  // Python classifies `mcpServers: [existing-server, {local: {command: npx, args: [floating]}}]`.
+  ["named server", mcpSequence],
+  // Python keeps `{"#1": {command: npx}}` beside a direct `{command: node}` definition.
+  ["named server beside a direct one", mcpCollision],
+  // Python keeps a `npx floating` command hook beside prompt, agent and http hooks.
+  ["command hook beside other hook types", mixedHooks],
+])(
+  "an agent's inline servers and hooks obey launcher pins despite an exact grant (%s)",
+  (_name, execSurface) => {
+    const agent = "fixture/tools:specialist/reviewer";
+    const index = catalog({
+      id: agent,
+      role: "specialist",
+      dialect: "claude-code-agent",
+      execSurface,
+    });
+    const { launchers: _launchers, ...surface } = execSurface;
+    const approval: Grant = { capability: agent, origin, digest, ...surface };
+    expect(decide([approval], {}, index)).toEqual({ id: agent, state: "granted" });
+    expect(decide([approval], { trust: { forbidUnpinnedLaunchers: true } }, index)).toMatchObject({
+      state: "policy-blocked",
+      reason: "unpinned-launcher",
+    });
+  },
+);

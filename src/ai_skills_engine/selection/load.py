@@ -115,7 +115,7 @@ def load_inputs(
                 location=f"vendor:{vendor.id}",
                 members=members,
                 include=vendor.include,
-                exclude=vendor.exclude,
+                exclude=vendor.exclude_selectors,
             )
         )
     result = select(

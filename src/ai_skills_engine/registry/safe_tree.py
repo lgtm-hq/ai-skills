@@ -23,6 +23,7 @@ _AT_FDCWD = -100
 _RENAME_EXCHANGE = 2
 _RENAME_SWAP = 0x00000002
 _REMOTE_LINK_SCHEMES = frozenset({"http", "https", "mailto", "data"})
+_REPORTED_LINK_SCHEMES = frozenset({"tel", "ftp"})
 
 
 class _BakeMarkdownIt(MarkdownIt):
@@ -213,6 +214,33 @@ def validate_tree(*, root: Path) -> None:
         contained_path(path=file_path, root=root)
 
 
+def check_vendor_link(raw: str) -> bool:
+    """Check vendor link safety before exempting a destination from resolution.
+
+    Args:
+        raw: Parsed Markdown or HTML destination.
+
+    Returns:
+        Whether the vendor link should be reported as an allowed extra scheme.
+
+    Raises:
+        ValueError: For an unapproved scheme, backslash or NUL byte.
+    """
+    decoded = unquote(raw)
+    scheme = urlsplit(raw).scheme
+    if (
+        "\\" in decoded
+        or "\0" in decoded
+        or (
+            scheme
+            and scheme not in _REMOTE_LINK_SCHEMES
+            and scheme not in _REPORTED_LINK_SCHEMES
+        )
+    ):
+        raise ValueError(f"path escape rejected: {raw}")
+    return scheme in _REPORTED_LINK_SCHEMES
+
+
 def validate_internal_references(
     *,
     root: Path,
@@ -245,10 +273,11 @@ def validate_internal_references(
         text = file_path.read_text(encoding="utf-8")
         relative = file_path.relative_to(root).as_posix()
         for raw_target in iter_markdown_destinations(text=text):
-            if (relative, raw_target) in left or (
-                host_variables and "${" in unquote(raw_target)
-            ):
-                continue
+            reported = (relative, raw_target) in left
+            if reported or host_variables:
+                check_vendor_link(raw_target)
+                if reported or "${" in unquote(raw_target):
+                    continue
             assert_relative_markdown_target(
                 raw_target=raw_target,
                 file_path=file_path,

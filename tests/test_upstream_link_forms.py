@@ -3,6 +3,7 @@
 import hashlib
 import time
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from ai_skills_engine.artifacts.references import (
     Destination,
     apply_edits,
     rewrite_markdown,
+    validate_artifact_references,
 )
 from ai_skills_engine.artifacts.upstream_links import (
     DeadReason,
@@ -23,6 +25,7 @@ from ai_skills_engine.artifacts.upstream_links import (
     render_link_sections,
     rewrite_upstream_links,
 )
+from ai_skills_engine.registry.safe_tree import validate_internal_references
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
 BLOB = f"https://github.com/owner/example/blob/{SHA}"
@@ -159,7 +162,7 @@ def test_html_links_and_images_follow_the_rule(tree: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("raw", ["tel:+15555550100", "ftp://host/x", "vscode://x/y"])
+@pytest.mark.parametrize("raw", ["tel:+15555550100", "ftp://host/x"])
 def test_other_schemes_are_left_and_reported(tree: Path, raw: str) -> None:
     """Non-local, non-dangerous schemes are untouched and reported."""
     text = f"[call]({raw})\n"
@@ -175,6 +178,47 @@ def test_dangerous_schemes_and_drive_letters_still_fail(tree: Path, raw: str) ->
     """Dangerous schemes and drive-letter paths keep the strict rule."""
     with pytest.raises(ValueError, match="path escape rejected"):
         _rewrite(tree, f"[x]({raw})\n")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "vscode://x/y",
+        "cursor://x/y",
+        "smb://host/share",
+        "ms-msdt:example",
+        "custom+app:open",
+        "javascript:alert(1)//${a}",
+        "file:///x${a}",
+        "x%5Cy${a}",
+        "x%00${a}",
+        "tel:%5C${a}",
+        "ftp://host/%00${a}",
+    ],
+)
+@pytest.mark.parametrize("stage", ["rewrite", "validate"])
+def test_unsafe_vendor_destination_fails(tree: Path, raw: str, stage: str) -> None:
+    """Neither reporting nor host expansion can exempt unsafe links (#761)."""
+    text = f"[x]({raw})\n"
+    skill = tree / "skill/SKILL.md"
+    skill.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match="path escape rejected"):
+        if stage == "rewrite":
+            _rewrite(tree, text)
+        else:
+            validate_internal_references(root=tree, host_variables=True)
+
+
+@pytest.mark.parametrize(
+    "validate", [validate_internal_references, validate_artifact_references]
+)
+def test_recorded_dead_link_cannot_exempt_an_unsafe_scheme(
+    tree: Path, validate: Callable[..., None]
+) -> None:
+    """A stale record must not let an unsafe scheme through validation (#761)."""
+    (tree / "skill/SKILL.md").write_text("[x](vscode://x/y)\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="path escape rejected"):
+        validate(root=tree, left=frozenset({("skill/SKILL.md", "vscode://x/y")}))
 
 
 def test_image_and_link_to_one_file_are_decided_per_use(tree: Path) -> None:

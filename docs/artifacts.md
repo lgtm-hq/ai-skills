@@ -90,14 +90,14 @@ wrote them and reported, and inventory warns with
 
 - a target missing at the pin (`missing`) or above the repository root
   (`outside-repository`);
-- a destination using another non-dangerous scheme such as `tel:` or `ftp:`
-  (`other-scheme`);
+- a `tel:` or `ftp:` destination (`other-scheme`);
 - a rewrite the parser cannot prove (`unrewritable`).
 
-Destinations containing `${...}` are left unchanged and not reported. None of
-these outcomes fails a build. `javascript:`, `vbscript:`, `file:`, drive-letter
-paths and backslashes still do. First-party content and declared resources keep
-the strict rule.
+The engine accepts `http:`, `https:`, `mailto:` and `data:` as remote schemes.
+Only `tel:` and `ftp:` are also allowed in vendor links. Any other scheme,
+backslash or NUL byte fails the build. These checks run before host expansion.
+Safe destinations containing `${...}` are left unchanged and unreported.
+First-party content and declared resources keep the strict rule.
 
 Each affected capability records `links` in the index: per file, the source
 digest, every rewritten destination (`original`, repository `target`, `kind`,
@@ -184,6 +184,11 @@ hostnames. It records everything needed to rebuild the artifacts byte for byte:
   `src/ai_skills_engine/` or `schemas/` therefore changes it: run
   `ai-skills-engine lock` and commit the regenerated lock with that change.
 - `vendors` lists every pinned import, including nested slash-qualified pins.
+  `filters` records the import's `include` and `exclude` selectors and, only
+  when the import has path exclusions, their paths under `excludePaths`, so a
+  selector and a path never read alike. A path exclusion's reason is left out
+  of `filters` and of `manifest.digest`, so editing only a reason never makes
+  the lock stale.
   `sourceDigest` is the SHA-256 of a canonical uncompressed tar of the extracted
   tree (sorted PAX entries, 0644/0755 file modes, link targets verbatim, no
   owners or times), never of the forge's compressed archive.
@@ -480,6 +485,12 @@ detector. Use system policy for enforced restrictions.
 ### Approving executable capabilities
 
 Lifecycle hooks and integration servers require explicit consumer approval.
+So do skills and agents whose frontmatter declares `hooks`, `mcpServers`,
+`permissionMode` or a privileged `tools`/`allowed-tools` grant (anything
+beyond local read-only tools, so `WebFetch` and `WebSearch` count); their grant
+lists the gated keys under `frontmatter`
+([ADR 0011](adr/0011-manifest-provenance-locks-artifacts-trust.md#amendment-executable-skill-and-agent-frontmatter-2026-12-21)).
+Instruction-only skills and agents need no approval.
 Rebuild older indexes containing these roles to supply the required
 `origin` and `execSurface` fields. Existing skill-only indexes remain valid.
 Review the local catalog with `sk plan --artifacts DIR`. The command reads

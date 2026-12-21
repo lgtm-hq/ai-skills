@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from assertpy import assert_that
 
@@ -79,3 +81,67 @@ def test_ordinary_text_is_unchanged() -> None:
     assert_that(code_span("plugins/tool/.mcp.json")).is_equal_to(
         "`plugins/tool/.mcp.json`"
     )
+
+
+@pytest.mark.parametrize(
+    "character",
+    ["\u200c", "\u200d", "\u200e", "\u200f", "\u061c", "\u00ad"],
+    ids=["zwnj", "zwj", "lrm", "rlm", "alm", "soft-hyphen"],
+)
+def test_joiners_direction_marks_and_soft_hyphens_are_dropped(character: str) -> None:
+    """Zero-width joiners, direction marks and soft hyphens cannot hide text."""
+    text = f"safe{character}name"
+
+    assert_that(inline_text(text)).is_equal_to("safename")
+    assert_that(code_span(text)).is_equal_to("`safename`")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("a|b", "`a\\|b`", id="bare"),
+        pytest.param("a\\|b", "`a\\\\\\|b`", id="after-one-backslash"),
+        pytest.param("a\\\\|b", "`a\\\\\\|b`", id="after-two-backslashes"),
+        pytest.param("a\\\\\\|b", "`a\\\\\\\\\\|b`", id="after-three-backslashes"),
+    ],
+)
+def test_table_pipes_follow_an_odd_backslash_run(text: str, expected: str) -> None:
+    """A pipe after backslashes stays escaped under the GFM table rules."""
+    rendered = code_span(text, table=True)
+
+    assert_that(rendered).is_equal_to(expected)
+    for run in re.findall(r"(\\*)\|", rendered):
+        assert_that(len(run) % 2).is_equal_to(1)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("docs/a#b.md", "docs/a#b.md", id="hash-in-path"),
+        pytest.param("see a#1", "see a#1", id="hash-in-token"),
+        pytest.param("pkg/@scope/x", "pkg/@scope/x", id="at-in-path"),
+        pytest.param("x.@y", "x.@y", id="at-after-dot"),
+        pytest.param("(#12)", f"(#{_JOINER}12)", id="hash-after-paren"),
+        pytest.param("@octocat hi", f"@{_JOINER}octocat hi", id="mention-at-start"),
+    ],
+)
+def test_references_are_neutralised_only_at_word_starts(
+    text: str, expected: str
+) -> None:
+    """``#`` and ``@`` inside a path or token keep their bytes."""
+    assert_that(inline_text(text)).is_equal_to(expected)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("fixes GH-123", f"fixes GH{_JOINER}-123", id="upper"),
+        pytest.param("gh-7 again", f"gh{_JOINER}-7 again", id="lower"),
+        pytest.param("(GH-9)", f"(GH{_JOINER}-9)", id="after-paren"),
+        pytest.param("XGH-1", "XGH-1", id="inside-token"),
+        pytest.param("GH-pages", "GH-pages", id="not-a-number"),
+    ],
+)
+def test_gh_issue_references_are_not_linked(text: str, expected: str) -> None:
+    """``GH-123`` gets a word joiner, like ``#123``."""
+    assert_that(inline_text(text)).is_equal_to(expected)

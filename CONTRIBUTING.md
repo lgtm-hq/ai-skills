@@ -98,7 +98,8 @@ and [agent documentation contract](docs/agent-native.md).
   marketplace package and mapped vendor package. Narrowed exports or vendor
   selectors fail before either generated registry is written. An explicit
   include of every mapped package (qualified package IDs or a covering wildcard
-  such as `vendor/*`) and an empty exclude list are supported;
+  such as `vendor/*`) and vendor path exclusions (see
+  [Vendor path exclusions](#vendor-path-exclusions)) are supported;
   narrower selection requires a manifest-aware publisher. Exporting the reserved
   ungrouped package is rejected because legacy marketplaces cannot publish it.
   Non-empty capability `requires`/`resources` and local package `resources` also
@@ -123,7 +124,8 @@ and [agent documentation contract](docs/agent-native.md).
   (or a trailing wildcard), before destination aliases or content hashes are
   considered. A bare publisher is invalid. A trailing `*` is a raw string
   prefix, so `vendor/tools*` also matches `vendor/tools-extra`.
-  Resource exclusions are supported; file/path selectors are invalid. Exclusions,
+  Resource exclusions are supported; file/path selectors are invalid (a vendor
+  path exclusion is an object with a reason instead). Exclusions,
   consumer role restrictions, origin denies and collision skips veto expansion;
   a retained dependency on a vetoed target fails with the shortest chain and fix.
   Cyclic requirements are one selection unit. Namespace reports reserve declared
@@ -448,6 +450,70 @@ Two optional vendor fields keep installs working when upstream reorganizes
 When updating every plugin, one that cannot be refreshed (retired, or a source
 mismatch) is skipped with a warning; plugins named explicitly still fail loudly.
 
+### Vendor path exclusions
+
+A vendor entry in `ai-skills.yaml` may leave vendor items undelivered
+([ADR 0012](docs/adr/0012-vendor-content-policy.md), section 4). Each
+`exclude` item is either a plain string, which stays a capability or package
+selector (see **Selection** above), or a path with a reason:
+
+```yaml
+exclude:
+  - path: skills/in-progress/**
+    reason: Upstream work in progress; software-factory has invalid frontmatter.
+```
+
+- `path` is an exact file, a directory (its whole tree) or a glob, relative to
+  the vendor repository root. Globs use Python's `PurePath.full_match`: `*` and
+  `?` stay inside one path segment, a whole `**` segment spans any number of
+  them, and `[...]` is a character class (`[!...]` negates it). Dot-directories
+  get no special treatment: `*` matches `.hidden`. Braces and a bare `!` are
+  literal: `{a,b}` is not expanded and `!` does not negate. Matching is
+  case-sensitive. There is no negation, ordering or condition: the exclusions
+  are one union per vendor.
+- `reason` is required: one line of 1 to 200 characters, not blank, with no
+  line breaks or other control characters. Reports escape it as Markdown text.
+- An exclusion removes whole items: a skill directory, an agent or other
+  capability file, or a resource. The exact path of a skill's `SKILL.md` also
+  removes the skill, but a glob never matches through `SKILL.md`: `**/*.md`
+  fails instead of removing every skill. Write `skills/*` to name skill
+  directories.
+- An exclusion never removes part of a delivered item. Vendor files depend on
+  each other (shared scripts, skills that call skills, commands quoted in
+  prose), so dropping one file out of preference is unsafe. A path inside a
+  delivered skill fails with "exclude the whole skill or drop the
+  exclusion". The same rule applies to directory resources. Security exclusions,
+  which drop an unsafe item together with everything that depends on it, are
+  tracked in
+  [#755](https://github.com/lgtm-hq/ai-skills/issues/755).
+- Exclusions apply to skills discovered by `skills: '*'` or by `skillRoots`, and
+  to every item a vendor's own manifest declares. An exclusion covering an item
+  the consumer mapping lists by name (`skills`, `extraSkills`, `extraFiles`,
+  `agents`) fails: edit the mapping instead. So does one covering a file that
+  `artifactResources` declares, or a capability that `artifactResources.bindings`
+  binds. An exclusion that removes a capability or resource that a kept
+  capability `requires` or uses fails, naming both: exclude both, or neither.
+- An exclusion that removes nothing, or a repeated path, fails, naming the
+  vendor and the path. The same rules apply to `inventory`, `lock`, `build`,
+  `repin` and the compatibility bake.
+- The lock's `filters.excludePaths` records the paths, apart from the
+  `filters.exclude` selectors. Reasons are never digested, so editing only a
+  reason leaves `ai-skills.lock` unchanged.
+- Excluded items are listed with their reason: `inventory` output has an
+  `excluded` list, and the re-pin report's **Coverage** section has a
+  `not delivered` line for each excluded item and for each skill below a mapped
+  root that no package declares. The compatibility bake's `COVERAGE.md` has a
+  "Not delivered" section that gives each skipped `SKILL.md` its cause:
+  excluded (with the exclusion and its reason), a fixed unusable-`SKILL.md`
+  cause such as "SKILL.md frontmatter is not valid YAML", or not declared.
+- This catalog writes every exclusion as a path with a reason. The compatibility
+  output (`vendors.yaml`) carries path exclusions; a plain-string exclusion fails
+  compatibility publication, naming the vendor.
+- Exclusions do not rewrite links. An excluded file stays in the extracted
+  vendor tree that link checks read; how links that leave the delivered payload
+  are rewritten to the pinned upstream URL is ADR 0012 section 3, implemented
+  separately ([#738](https://github.com/lgtm-hq/ai-skills/issues/738)).
+
 ### Vendor plugin slices
 
 Each vendor may declare `plugins:` — reviewed bake slices, not runtime
@@ -565,7 +631,8 @@ is the review point.
   Markdown or HTML link whose target is not a file or folder inside the
   plugin is rewritten to the pinned upstream URL when the target exists in
   the vendor tree, or left as upstream wrote it and recorded as dead (also
-  other schemes such as `tel:` and rewrites the parser cannot prove).
+  `tel:`, `ftp:` and rewrites the parser cannot prove). Unapproved schemes,
+  backslashes and NUL bytes fail the bake even in host-variable links.
   `COVERAGE.md` lists both under "Rewritten links" and "Dead upstream links",
   and `BAKE.json` keeps the records so `--check` accepts exactly those dead
   links.
@@ -687,9 +754,10 @@ the `customType: "jsonata"` query from `renovate.json` against `ai-skills.yaml`
 with the `jsonata` and `yaml` packages. It asserts one dependency per vendor
 with the expected `repo`, `sha` and `branch`. It also checks that reordered and
 re-indented records are still found. Vendor digest PRs never automerge:
-a `custom.jsonata` package rule sets `automerge: false` until an automated
-content review of vendor updates exists. No person reviews each pin update;
-whoever operates the repository merges a green update as routine work
+a `custom.jsonata` package rule sets `automerge: false`. Maintainers must
+also hold manual merges, even when CI passes, until all three safeguards land.
+These are isolated review of changed vendor files as delivered (#745),
+executable frontmatter trust classification (#762) and security exclusions (#755)
 ([ADR 0012](docs/adr/0012-vendor-content-policy.md) section 6).
 
 [`.github/workflows/vendor-pin-regen.yml`](.github/workflows/vendor-pin-regen.yml)

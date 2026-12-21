@@ -117,9 +117,17 @@ def materialize_sources(
             if identity in ancestors or len(ancestors) >= _MAX_DEPTH:
                 raise ValueError("Recursive pinned artifact input")
             alias = prefix + entry["id"]
+            excludes = tuple(entry.get("exclude", ()))
             filters = Filters(
                 include=tuple(entry.get("include", ())),
-                exclude=tuple(entry.get("exclude", ())),
+                exclude=tuple(item for item in excludes if not isinstance(item, dict)),
+                # A path exclusion locks its path, apart from selectors; its
+                # reason never reaches the lock.
+                exclude_paths=tuple(
+                    item["path"]
+                    for item in excludes
+                    if isinstance(item, dict) and isinstance(item.get("path"), str)
+                ),
             )
             previous = locked.get(alias)
             unchanged = previous is not None and (

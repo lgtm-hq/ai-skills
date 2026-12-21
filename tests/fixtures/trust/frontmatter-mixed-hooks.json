@@ -1,0 +1,26 @@
+{
+  "commands": [
+    [
+      "sh",
+      "-c",
+      "npx floating"
+    ]
+  ],
+  "endpoints": [
+    "https://hooks.example/stop"
+  ],
+  "events": [
+    "PreToolUse",
+    "Stop"
+  ],
+  "secrets": [],
+  "launchers": [
+    {
+      "tool": "sh",
+      "pinned": false
+    }
+  ],
+  "frontmatter": [
+    "hooks={\"PreToolUse\":[{\"hooks\":[{\"prompt\":\"Check the call.\",\"type\":\"prompt\"},{\"command\":\"npx floating\",\"type\":\"command\"}],\"matcher\":\"Bash\"}],\"Stop\":[{\"hooks\":[{\"prompt\":\"Verify.\",\"type\":\"agent\"},{\"type\":\"http\",\"url\":\"https://hooks.example/stop\"}]}]}"
+  ]
+}

@@ -107,6 +107,15 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["original", "target", "kind", "result", "targetDigest"],
+            "if": { "properties": { "kind": { "const": "local" } } },
+            "then": {
+              "properties": {
+                "result": { "type": "string", "pattern": "^[^/:?#]+(?:[/?#]|$)" }
+              }
+            },
+            "else": {
+              "properties": { "result": { "type": "string", "pattern": "^https://" } }
+            },
             "properties": {
               "original": {
                 "type": "string",
@@ -116,11 +125,11 @@
                 "type": "string"
               },
               "kind": {
-                "enum": ["blob", "tree", "raw"]
+                "enum": ["blob", "tree", "raw", "local"]
               },
               "result": {
                 "type": "string",
-                "pattern": "^https://"
+                "minLength": 1
               },
               "targetDigest": {
                 "type": "string",
@@ -224,6 +233,15 @@
               }
             }
           }
+        },
+        "frontmatter": {
+          "description": "Gated skill or agent frontmatter keys with canonical JSON values.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
@@ -238,12 +256,32 @@
         }
       },
       "then": {
-        "required": ["origin", "execSurface"]
+        "required": ["origin", "execSurface"],
+        "properties": {
+          "execSurface": {
+            "type": "object",
+            "properties": {
+              "frontmatter": false
+            }
+          }
+        }
       },
       "else": {
+        "dependentRequired": {
+          "origin": ["execSurface"],
+          "execSurface": ["origin"]
+        },
         "properties": {
-          "origin": false,
-          "execSurface": false
+          "execSurface": {
+            "type": "object",
+            "required": ["frontmatter"],
+            "properties": {
+              "frontmatter": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
+          }
         }
       },
       "required": [
@@ -459,7 +497,7 @@
           "const": "consumer-asserted"
         },
         "links": {
-          "description": "Vendor Markdown and HTML destinations outside the payload (ADR 0012 section 3): rewritten to pinned upstream URLs, with a digest of each target at the pin, or left as upstream wrote them. Present only when non-empty.",
+          "description": "Vendor Markdown and HTML destinations (ADR 0012 section 3): relocated locally or rewritten to pinned upstream URLs, with a digest of each target at the pin, or left as upstream wrote them. Present only when non-empty.",
           "type": "array",
           "minItems": 1,
           "items": {

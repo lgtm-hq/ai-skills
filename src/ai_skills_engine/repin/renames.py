@@ -94,6 +94,10 @@ def rewrite_filters(
             continue
         rewritten = []
         for selector in result[field]:
+            if not isinstance(selector, str):
+                # Path exclusions are not identity selectors; keep them as is.
+                rewritten.append(selector)
+                continue
             target = migrate(selector, moves, identities=identities)
             count = sum(matches(selector=target, identity=item) for item in identities)
             renamed = target != selector
