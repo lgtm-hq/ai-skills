@@ -266,7 +266,8 @@ def _retirements(text: str, root: Path) -> str:
         raise ValueError(f"Missing or invalid {start} and {end} markers")
     records = load_manifest(manifest).retired_vendors
     lines = [
-        f"- `{item.id}` ({item.date}) at `{item.sha}` — {inline_text(item.reason)}"
+        f"- `{item.id}` (`{item.repo}`, {item.date}) at `{item.sha}` "
+        f"— {item.cause}: {inline_text(item.reason)}"
         for item in sorted(records, key=lambda row: row.id)
     ]
     content = "\n".join(lines) or "No vendors have been retired."

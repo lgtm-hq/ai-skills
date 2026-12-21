@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
 
 from ai_skills_engine.artifacts.references import destinations, markdown_body
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
@@ -18,107 +19,106 @@ from ai_skills_engine.manifest.vendor import Vendor
 from ai_skills_engine.registry.ingest_checks import read_bounded
 from ai_skills_engine.registry.ingest_limits import DEFAULT_LIMITS
 from ai_skills_engine.registry.safe_tree import walk_files
-from ai_skills_engine.trust.frontmatter import parse_frontmatter
 
 type Declarations = tuple[tuple[Package, dict[str, str]], ...]
 type Index = dict[str, set[str]]
 
-_SCRIPT = re.compile(
-    r"(?<![\w./-])([\w./-]+\.(?:py|sh|bash|js|mjs|cjs|ts|rb|pl|ps1|zsh|fish)"
-    r"|[\w./-]+/SKILL\.md|(?:[\w./-]+/)?scripts/[\w./-]+)\b"
+_MODULE = re.compile(
+    r"""(?:\b(?:from|import|source|require)\b\s*\(?\s*['"]?|"""
+    r"""(?<!\w)-m['"]?[,\s]+['"]?)([\w./-]+)"""
 )
-_CALL = re.compile(
-    r"(?i)(?:\b(?:skill|agent|specialist)[:/(]|\b(?:call|invoke|run|use)s?\s+"
-    r"(?:(?:the\s+)?(?:skill|agent)\s+)?|(?<![\w./])[/@])[`'\" ]*([\w.-]+)"
-)
-_OPAQUE = re.compile(
-    r"(?i)\b(?:calls?|invokes?|runs?|uses?|skill|agent|scripts?|python3?|bash|node)"
-    r"(?:[:/ ]+)[^`\n]{0,80}(?:\$|\{\{|<[^>]+>|\bdynamically\b)"
-    r"|\b(?:opaque|dynamic|prose-only)[ -](?:reference|dependency|call)\b"
-    r"|\b(?:call|invoke|run)s?\s+(?:the|an)\s+(?!skill|agent)"
-    r"|\b(?:call|invoke|run|skill|agent)s?[:( ][`'\" ]*(?:\$|\{|<)"
-    r"|(?:scripts/|\b(?:python3?|bash|node)\s+)[^\s]*(?:\$|\{|\*)"
-    r"|\b(?:eval|exec|import_module)\s*\("
-    r"|\b(?:calls?|invokes?|runs?|uses?)\s+[`'\"]?(?:\[|/[$<{])"
-)
+_TOKEN = re.compile(r"[\w./-]+")
+_SCRIPT_SUFFIXES = {
+    ".py",
+    ".sh",
+    ".bash",
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".ts",
+    ".rb",
+    ".pl",
+    ".ps1",
+    ".zsh",
+    ".fish",
+}
+_DOCUMENT_SUFFIXES = {".md", ".markdown", ".mdc"}
 
 
-def _references(text: str, file: str, paths: Index, names: Index) -> Iterator[str]:
-    """Resolve static calls without executing or interpolating vendor text.
+def _tokens(text: str, file: str) -> Iterator[str]:
+    """Keep local Markdown destinations, including escaped paths and HTML.
 
     Args:
-        text: UTF-8 payload.
-        file: Source path.
-        paths: Delivered files and directories to owners.
-        names: Capability names, aliases and script basenames to owners.
+        text: Decoded payload, including frontmatter.
+        file: Source coordinate.
 
     Yields:
-        Referenced item paths.
-
-    Raises:
-        TypeError: For a malformed frontmatter reference list.
-        ValueError: For opaque, ambiguous or missing references.
+        Literal destinations and path, module or name tokens in the full text.
     """
-    error = f"Cannot resolve security dependencies in {file!r}"
-    if file.lower().endswith((".md", ".markdown", ".mdc")):
-        metadata = parse_frontmatter(text=text, required=False) or {}
-        for key in ("skills", "agents"):
-            references = metadata.get(key, [])
-            if not isinstance(references, list):
-                raise TypeError(error)
-            for name in references:
-                if not isinstance(name, str) or len(names.get(name, ())) != 1:
-                    raise ValueError(error)
-                yield from names[name]
-        prefix, body = markdown_body(text)
-        links, _ = destinations(body)
-        start = 0
-        parts = [prefix]
-        for link in links:
-            parts.extend((body[start : link.start], " "))
-            start = link.end
-        text = "".join((*parts, body[start:]))
-    if _OPAQUE.search(text):
-        raise ValueError(error)
-    for match in _SCRIPT.finditer(text):
-        target = match[1]
-        local = posixpath.normpath(posixpath.join(posixpath.dirname(file), target))
-        candidates = {local, posixpath.normpath(target.lstrip("/"))} & paths.keys()
-        if len(candidates) == 1:
-            yield from paths[candidates.pop()]
-        elif not candidates and "/" not in target and len(names.get(target, ())) == 1:
-            yield from names[target]
-        else:
-            raise ValueError(error)
-    for match in _CALL.finditer(text):
-        name = match[1].rstrip(".")
-        if (
-            (name in {"python", "python3", "bash", "sh", "node"} and name not in names)
-            or _SCRIPT.fullmatch(name)
-            or text.startswith("/", match.end())
-        ):
+    if posixpath.splitext(file)[1].lower() in _DOCUMENT_SUFFIXES:
+        _, body = markdown_body(text)
+        links, unmatched = destinations(body)
+        for value in (*[link.value for link in links], *unmatched):
+            yield unquote(value.split("#", 1)[0].split("?", 1)[0])
+    for match in _TOKEN.finditer(unquote(text)):
+        yield match[0].rstrip(".")
+
+
+def _references(
+    text: str, file: str, paths: Index, names: Index, modules: Index
+) -> Iterator[set[str]]:
+    """Resolve paths before looking up bare mentions in the vendor index.
+
+    Args:
+        text: Decoded payload.
+        file: Source path.
+        paths: Indexed files, item roots and extensionless script paths.
+        names: Item IDs, aliases and script filenames.
+        modules: Extensionless import names to script owners.
+
+    Yields:
+        Candidate owners per reference. Unknown words have no candidates.
+    """
+    directory = posixpath.dirname(file)
+    # Import statements and interpreter arguments can name modules without
+    # their extension. An ordinary word is never a nested script stem.
+    for match in _MODULE.finditer(text):
+        module = match[1].strip(".")
+        if "/" not in module:
+            candidates = modules.get(module) or modules.get(module.rsplit(".", 1)[-1])
+            if candidates:
+                yield candidates
+    for token in _tokens(text, file):
+        if not token:
             continue
-        if name in names:
-            if len(names[name]) != 1:
-                raise ValueError(error)
-            yield from names[name]
-        elif not re.match(r"(?i)uses? (?!skill |agent )", match[0]):
-            raise ValueError(error)
+        if "/" in token or "." in token or " " in token:
+            local = posixpath.normpath(posixpath.join(directory, token)).lstrip("/")
+            target = paths.get(local) or paths.get(
+                posixpath.normpath(token.lstrip("/"))
+            )
+            if target:
+                yield target
+                continue
+        name = token.lstrip("./")
+        candidates = names.get(name)
+        if candidates:
+            yield candidates
 
 
 def _graph(
     vendor: Vendor, publisher: str, declarations: Declarations, root: Path
-) -> tuple[Index, Index]:
+) -> tuple[Index, Index, Index, set[str]]:
     """Index all item paths and file owners at the original pin.
 
     Args:
         vendor: Import policy.
         publisher: Qualified identity prefix.
-        declarations: Unfiltered slices.
+        declarations: Slices after preference exclusions.
         root: Pinned tree.
 
     Returns:
-        Reverse edges and unique delivered files with their owners.
+        Reverse edges, file owners, mentions by source file and the set of
+        item paths still delivered after selector exclusions.
 
     Raises:
         ValueError: For a broken dependency or unreadable payload.
@@ -126,6 +126,9 @@ def _graph(
     reverse: Index = defaultdict(set)
     files: Index = defaultdict(set)
     names: Index = defaultdict(set)
+    paths: Index = defaultdict(set)
+    mentions: Index = defaultdict(set)
+    modules: Index = defaultdict(set)
     capabilities: dict[str, str] = {}
     resources: dict[str, str] = {}
     packages = []
@@ -139,13 +142,15 @@ def _graph(
                 raise ValueError(f"Ambiguous security dependency {identity!r}")
             capabilities[identity] = cap.path
             stem = PurePosixPath(cap.path).stem
-            for name in (cap.id, stem, aliases.get(stem, stem)):
+            for name in (cap.id, f"{cap.role}/{cap.id}", stem, aliases.get(stem, stem)):
                 names[name].add(cap.path)
         for resource in projected.resources:
             identity = f"{key}:resource/{resource.id}"
             if identity in resources:
                 raise ValueError(f"Ambiguous security dependency {identity!r}")
             resources[identity] = resource.path
+            names[resource.id].add(resource.path)
+            names[f"resource/{resource.id}"].add(resource.path)
     for package in packages:
         for cap in package.capabilities:
             for selectors, identities in (
@@ -167,12 +172,26 @@ def _graph(
             raise ValueError(f"Noncanonical security item path: {path!r}")
         source = source_path(root=root, relative=path)
         reverse.setdefault(path, set())
+        paths[path].add(path)
+        names[source.name].add(path)
         for member in walk_files(root=source) if source.is_dir() else (source,):
             relative = member.relative_to(root).as_posix()
             if member.stat().st_nlink > 1:
                 raise ValueError(f"Ambiguous security file alias: {relative}")
             files[relative].add(path)
-            names[member.name].add(path)
+            paths[relative].add(path)
+            # Index directories inside an item, but never a shared parent
+            # such as skills/ or scripts/ as a dependency on every sibling.
+            for parent in PurePosixPath(relative).parents:
+                if str(parent) == path or not parent.is_relative_to(path):
+                    break
+                paths[str(parent)].add(path)
+            if member.suffix.lower() in _SCRIPT_SUFFIXES:
+                names[member.name].add(path)
+                modules[member.stem].add(path)
+                module = posixpath.splitext(relative)[0]
+                paths[module].add(path)
+                modules[module.replace("/", ".")].add(path)
     for file, owners in sorted(files.items()):
         for owner in owners:
             reverse[owner].update(owners)
@@ -181,11 +200,34 @@ def _graph(
             vendor=vendor.id,
             limits=vendor.ingest_limits or DEFAULT_LIMITS,
         )
-        if b"\x00" in data:
-            raise ValueError(f"Opaque security payload: {file}")
-        for dependency in _references(data.decode("utf-8"), file, files, names):
-            reverse[dependency].update(owners)
-    return reverse, files
+        # Binary assets still count toward retirement and can be targets.
+        try:
+            if b"\x00" in data:
+                raise UnicodeError
+            text = data.decode("utf-8")
+        except UnicodeError:
+            if (
+                posixpath.splitext(file)[1].lower()
+                in _DOCUMENT_SUFFIXES | _SCRIPT_SUFFIXES
+            ):
+                raise ValueError(f"Unreadable security source: {file}") from None
+            continue
+        for targets in _references(text, file, paths, names, modules):
+            mentions[file].update(targets)
+            if len(targets) == 1:
+                reverse[next(iter(targets))].update(owners)
+    # String selectors are enforced later by selection. Keep the edges
+    # here, but count a source path only if some identity still ships it.
+    delivered = {
+        path
+        for items in (capabilities, resources)
+        for identity, path in items.items()
+        if not any(
+            matches(selector=selector, identity=identity)
+            for selector in vendor.exclude_selectors or ()
+        )
+    }
+    return reverse, files, mentions, delivered
 
 
 def security_closures(
@@ -196,7 +238,7 @@ def security_closures(
     Args:
         vendor: Import and security policy.
         publisher: Vendor identity prefix.
-        declarations: Original packages.
+        declarations: Delivered packages after preference exclusions.
         root: Pinned source tree.
 
     Returns:
@@ -205,7 +247,7 @@ def security_closures(
     Raises:
         ValueError: For unresolved items or mandatory retirement.
     """
-    reverse, files = _graph(vendor, publisher, declarations, root)
+    reverse, files, mentions, delivered = _graph(vendor, publisher, declarations, root)
     removed: set[str] = set()
     rows: list[ExcludedItem] = []
     for rule in vendor.exclude_paths:
@@ -221,14 +263,23 @@ def security_closures(
             pending.update(reverse[path] - closure)
         removed.update(closure)
         rows.extend(
-            ExcludedItem(vendor.id, path, rule.path, rule.reason, "security")
+            ExcludedItem(
+                vendor.id, path, rule.path, rule.reason, "security", rule.cause
+            )
             for path in closure
         )
-    count = sum(bool(owners & removed) for owners in files.values())
-    if 2 * len(removed) > len(reverse) or 2 * count > len(files):
+    # Recheck the complete mention index against the final union. This
+    # catches ambiguous names without rejecting unrelated duplicate names.
+    for file, targets in mentions.items():
+        if not files[file] <= removed and not targets.isdisjoint(removed):
+            raise ValueError(f"Cannot resolve security dependencies in {file!r}")
+    affected = removed & delivered
+    total_files = sum(not owners.isdisjoint(delivered) for owners in files.values())
+    count = sum(not owners.isdisjoint(affected) for owners in files.values())
+    if 2 * len(affected) > len(delivered) or 2 * count > total_files:
         raise ValueError(
             f"Retire vendor {vendor.id} in retiredVendors: closure exceeds 50% "
-            f"({len(removed)}/{len(reverse)} items, {count}/{len(files)} files)"
+            f"({len(affected)}/{len(delivered)} items, {count}/{total_files} files)"
         )
     return tuple(sorted(rows))
 
@@ -241,7 +292,7 @@ def secure_package(package: Package, removed: set[str]) -> Package:
         removed: Union of security closures.
 
     Returns:
-        Package safe to pass to ordinary preference filtering.
+        Package containing only the surviving declarations.
     """
     kept = tuple(cap for cap in package.capabilities if cap.path not in removed)
     projection = package.artifact_resources

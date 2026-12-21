@@ -129,7 +129,7 @@ def bake_vendor_plugins(
         results = tuple(
             _bake_plugin(
                 vendor=vendor,
-                plugin=filtered_plugin(vendor, plugin),
+                plugin=plugin,
                 vendor_root=vendor_root,
                 output_root=staged,
                 candidates=discovered,
@@ -298,6 +298,12 @@ def _bake_plugin(
         ValueError: On missing content, dest collisions, or unsafe paths.
         FileExistsError: If the plugin output directory already exists.
     """
+    original = plugin
+    plugin = filtered_plugin(vendor, original)
+    offered = {
+        *original.extra_skills,
+        *(f"agents/{stem}.md" for stem in original.agents),
+    }
     budget = IngestBudget(vendor=vendor.id, limits=vendor.ingest_limits)
     destination = output_root / plugin.id
     if destination.exists(follow_symlinks=False) or destination.is_symlink():
@@ -322,13 +328,15 @@ def _bake_plugin(
     for skills_root in skills_roots:
         selectors = (
             discover_skill_relpaths(skills_root=skills_root)
-            if plugin.skills == "*"
-            else plugin.skills
+            if original.skills == "*"
+            else original.skills
         )
         for selector in selectors:
+            path = (skills_root / selector).relative_to(vendor_root).as_posix()
+            offered.add(path)
             if not _offered(
                 vendor=vendor,
-                path=(skills_root / selector).relative_to(vendor_root).as_posix(),
+                path=path,
                 wildcard=plugin.skills == "*",
                 candidates=candidates,
             ):
@@ -393,7 +401,8 @@ def _bake_plugin(
         budget=budget,
         sources=sources,
     )
-    if not ingested and not agent_stems and not vendor.security:
+    emptied = bool(offered) and offered.issubset(vendor.blocked)
+    if not ingested and not agent_stems and not emptied:
         msg = f"plugin {plugin.id} ingested no skills or agents"
         raise ValueError(msg)
     version = plugin_version(sha=vendor.sha, display_ref=vendor.display_ref)

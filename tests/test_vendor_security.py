@@ -1,5 +1,7 @@
 """Security exclusions across inventory, lock, repin and compatibility copies."""
 
+import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,8 @@ from test_generate_readme import _write_fake_repo
 from test_vendor_exclusions import PIN, REPIN, _consumer, _errors, _skill
 
 from ai_skills_engine import cli
+from ai_skills_engine.artifacts.drift import manifest_digest
+from ai_skills_engine.artifacts.legal import legal_files
 from ai_skills_engine.artifacts.upstream_links import Upstream, rewrite_upstream_links
 from ai_skills_engine.bake import vendor_plugins
 from ai_skills_engine.generate import readme
@@ -16,10 +20,22 @@ from ai_skills_engine.inventory import load_inventory
 from ai_skills_engine.manifest.edit import dump_document
 from ai_skills_engine.manifest.legacy import legacy_documents
 from ai_skills_engine.manifest.load import load_manifest, read_document
+from ai_skills_engine.provenance.hop import LineageHop
+from ai_skills_engine.provenance.model import Lineage
+from ai_skills_engine.registry.exclusions import parse_exclusions
+from ai_skills_engine.registry.plugin_bake import bake_vendor_plugins as bake_slices
+from ai_skills_engine.registry.security import filtered_plugin
+from ai_skills_engine.registry.vendor import Vendor
+from ai_skills_engine.registry.vendor_plugin import VendorPlugin
 from ai_skills_engine.repin.compare import compare
 from ai_skills_engine.repin.render import render_markdown
 
-UNSAFE = {"path": "scripts/s.py", "reason": "Unsafe overwrite.", "category": "security"}
+UNSAFE = {
+    "path": "scripts/s.py",
+    "reason": "Unsafe overwrite.",
+    "category": "security",
+    "cause": "accidental",
+}
 RETIRED = {
     "id": "vendor",
     "repo": "upstream/skills",
@@ -65,7 +81,7 @@ def test_security_closure_in_both_planes_and_reports(tmp_path: Path) -> None:
     _append(tree, "a", "Run python ../../scripts/s.py")
     _append(tree, "b", "python3 scripts/s.py")
     _append(tree, "c", "Invoke skill a.")
-    _append(tree, "keep", "[script](/scripts/s.py) ![caller](../c/SKILL.md)")
+    _append(tree, "keep", "[scripts](/scripts)")
     root = _consumer(
         tmp_path / "consumer",
         [UNSAFE],
@@ -83,6 +99,7 @@ def test_security_closure_in_both_planes_and_reports(tmp_path: Path) -> None:
     excluded = ["scripts/s.py", "skills/a", "skills/b", "skills/c"]
     assert_that([row.path for row in result.excluded]).is_equal_to(excluded)
     assert_that({row.category for row in result.excluded}).is_equal_to({"security"})
+    assert_that({row.cause for row in result.excluded}).is_equal_to({"accidental"})
     assert_that({row.reason for row in result.excluded}).is_equal_to({UNSAFE["reason"]})
     assert_that([cap.id.name for cap in result.capabilities]).is_equal_to(
         ["keep", "x", "y", "z"]
@@ -91,7 +108,9 @@ def test_security_closure_in_both_planes_and_reports(tmp_path: Path) -> None:
     report = render_markdown(
         compare(**load_case(REPIN / "updated.input.json"), excluded=result.excluded)
     )
-    assert_that(report).contains(*excluded, "security excluded", UNSAFE["reason"])
+    assert_that(report).contains(
+        *excluded, "accidental", "security excluded", UNSAFE["reason"]
+    )
     args = ["--repo-root", str(root)]
     assert_that(cli.main([*args, "lock", "--vendor-root", f"vendor={tree}"])).is_zero()
     assert_that(cli.main([*args, "lock", "--check"])).is_zero()
@@ -102,7 +121,7 @@ def test_security_closure_in_both_planes_and_reports(tmp_path: Path) -> None:
     baked = root / "plugins-baked"
     assert_that(vendor_plugins.check(repo_root=root)).is_zero()
     assert_that((baked / "COVERAGE.md").read_text()).contains(
-        *excluded, "SECURITY EXCLUDED", UNSAFE["reason"]
+        *excluded, "accidental", "SECURITY EXCLUDED", UNSAFE["reason"]
     )
     assert_that((baked / "skills/s.py").exists()).is_false()
     assert_that(
@@ -179,7 +198,7 @@ def test_no_dependents_and_preference_rule(tmp_path: Path) -> None:
     root = _consumer(tmp_path / "consumer", [rule])
     result = load_inventory(root, vendor_roots={"vendor": tree})
     assert_that([item.path for item in result.excluded]).is_equal_to(["skills/a"])
-    del rule["category"]
+    del rule["category"], rule["cause"]
     _consumer(root, [rule])
     assert_that(_errors(root, tree)).contains("exclude the whole skill")
 
@@ -195,16 +214,12 @@ def test_no_dependents_and_preference_rule(tmp_path: Path) -> None:
         "Run $SCRIPT",
     ],
 )
-def test_opaque_calls_block_lock(tmp_path: Path, body: str) -> None:
-    """An unresolved call anywhere prevents approving a partial graph."""
+def test_unindexed_text_is_not_a_vendor_call(tmp_path: Path, body: str) -> None:
+    """Only references to indexed vendor items affect security filtering."""
     tree = _tree(tmp_path / "source", "a", "b")
     _append(tree, "b", body)
     root = _consumer(tmp_path / "consumer", [UNSAFE], extraFiles=[UNSAFE["path"]])
-    assert_that(_errors(root, tree)).contains("Cannot resolve security")
-    assert_that(
-        cli.main(["--repo-root", str(root), "lock", "--vendor-root", f"vendor={tree}"])
-    ).is_not_zero()
-    assert_that((root / "ai-skills.lock").exists()).is_false()
+    assert_that(_errors(root, tree)).is_empty()
 
 
 def test_declared_edges_and_broken_selectors(tmp_path: Path) -> None:
@@ -318,7 +333,12 @@ def test_generated_retirements_and_site_drift(tmp_path: Path) -> None:
     assert_that(readme.main([*args, "--check"])).is_zero()
     for page in reversed(pages):
         assert_that(page.read_text()).contains(
-            "## Vendors not shipped", PIN, RETIRED["date"], RETIRED["reason"]
+            "## Vendors not shipped",
+            PIN,
+            RETIRED["date"],
+            RETIRED["reason"],
+            RETIRED["repo"],
+            RETIRED["cause"],
         )
         page.write_text(page.read_text().replace(PIN, "stale"))
         with pytest.raises(SystemExit):
@@ -482,3 +502,360 @@ def test_required_legal_text_cannot_restore_a_security_exclusion(
     args = ["--repo-root", str(root), "lock", "--vendor-root", f"vendor={tree}"]
     assert_that(cli.main(args)).is_not_zero()
     assert_that(capsys.readouterr().err).contains("required legal text")
+
+
+@pytest.mark.parametrize(
+    "mention",
+    [
+        "Use the a skill to convert files.",
+        "Delegate to the a skill.",
+        "Requires a.",
+        "See the a skill for details.",
+        "Load a first.",
+        "First read ../a/reference.md",
+        "Related: `a`.",
+        "[manual](../%61/reference.md?q#details)",
+    ],
+)
+def test_named_and_relative_mentions(tmp_path: Path, mention: str) -> None:
+    """A retained file must never point to a removed skill or one of its files."""
+    tree = _tree(tmp_path / "source", "a", "b", "x", "y", "z")
+    (tree / "skills/a/reference.md").write_text("Notes")
+    _append(tree, "b", mention)
+    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/a")])
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([item.path for item in result.excluded]).is_equal_to(
+        ["skills/a", "skills/b"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("filename", "body"),
+    [
+        ("run.py", "import s"),
+        ("run.py", "from s import main"),
+        ("run.py", "subprocess.run(['python', '-m', 's'])"),
+        ("run.sh", "python -m scripts.s"),
+        ("run.js", "require('../../scripts/s')"),
+        ("run.md", "[converter](../../scripts/s.py)"),
+    ],
+)
+def test_script_references(tmp_path: Path, filename: str, body: str) -> None:
+    """Module imports, invocations and Markdown destinations propagate removal."""
+    tree = _tree(tmp_path / "source", "b", "x", "y", "z")
+    (tree / "skills/b" / filename).write_text(body)
+    root = _consumer(tmp_path / "consumer", [UNSAFE], extraFiles=[UNSAFE["path"]])
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([item.path for item in result.excluded]).is_equal_to(
+        ["scripts/s.py", "skills/b"]
+    )
+
+
+def test_full_vendor_with_prose_and_assets(tmp_path: Path) -> None:
+    """Only indexed callers disappear from a mixed documentation and tools tree."""
+    tree = _tree(
+        tmp_path / "source",
+        "convert",
+        "publish",
+        "review",
+        "test",
+        "format",
+        "lint",
+        "deploy",
+    )
+    _append(tree, "convert", "[converter](../../scripts/s.py)")
+    _append(tree, "publish", "Delegate to the convert skill.")
+    _append(
+        tree,
+        "review",
+        "Run the tests. Run npm install. Edit config.js as needed. "
+        "Mention @someone. Write to /tmp first. Agent: general",
+    )
+    (tree / "skills/test/tool.py").write_text(
+        "class Tool:\n    @property\n    def path(self): return '/tmp'\n"
+    )
+    (tree / "skills/format/logo.png").write_bytes(b"\x89PNG\x00\xff")
+    (tree / "skills/lint/logo.jpg").write_bytes(b"\xff\xd8\xff")
+    root = _consumer(tmp_path / "consumer", [UNSAFE], extraFiles=[UNSAFE["path"]])
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that(
+        [row.message for row in result.diagnostics if not row.warning]
+    ).is_empty()
+    assert_that([row.path for row in result.excluded]).is_equal_to(
+        ["scripts/s.py", "skills/convert", "skills/publish"]
+    )
+    assert_that({item.id.name for item in result.capabilities}).is_equal_to(
+        {"review", "test", "format", "lint", "deploy"}
+    )
+
+
+@pytest.mark.parametrize("by_selector", [True, False])
+def test_preference_does_not_inflate_threshold(
+    tmp_path: Path, by_selector: bool
+) -> None:
+    """Six preference omissions leave only four delivered items and files."""
+    tree = _tree(tmp_path / "source", *list("abcdefghij"))
+    root = _consumer(
+        tmp_path / "consumer",
+        [
+            *[dict(UNSAFE, path=f"skills/{name}") for name in "abc"],
+            *[
+                (
+                    f"vendor/skills:skill/{name}"
+                    if by_selector
+                    else {"path": f"skills/{name}", "reason": "Not needed."}
+                )
+                for name in "efghij"
+            ],
+        ],
+    )
+    assert_that(_errors(root, tree)).contains(
+        "3/4 items", "3/4 files", "retiredVendors"
+    )
+
+
+@pytest.mark.parametrize("cause", [None, "malicious", "compromised"])
+def test_active_security_requires_accidental_cause(
+    tmp_path: Path, cause: str | None
+) -> None:
+    """A single hazard below the threshold still needs an explicit attestation."""
+    rule = {key: value for key, value in UNSAFE.items() if key != "cause"}
+    if cause:
+        rule["cause"] = cause
+    root = _consumer(tmp_path, [rule])
+    digest = manifest_digest(root)
+    _consumer(tmp_path, [UNSAFE])
+    assert_that(manifest_digest(root)).is_not_equal_to(digest)
+    _consumer(tmp_path, [rule])
+    with pytest.raises(ValueError, match="retiredVendors" if cause else "cause"):
+        load_manifest(root / "ai-skills.yaml")
+
+
+def test_parent_links_are_inert(tmp_path: Path) -> None:
+    """Directory links including the root cannot expose a blocked descendant."""
+    tree = _tree(tmp_path, "a", "b")
+    upstream = Upstream(
+        root=tree,
+        origin="github.com/upstream/skills",
+        sha=PIN,
+        blocked=("skills/a", "scripts/s.py"),
+    )
+    text = "[scripts](/scripts) [dir](../) [skills](/skills) [root](../../)"
+    rendered, records = rewrite_upstream_links(
+        text=text,
+        source_file=tree / "skills/b/SKILL.md",
+        upstream=upstream,
+        inside=lambda _: None,
+    )
+    assert_that(rendered).is_equal_to(text)
+    assert_that([item.reason for item in records]).is_equal_to(
+        ["security-excluded"] * 4
+    )
+
+
+def test_first_party_resource_cannot_restore_vendor_license(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A safe resource still imposes legal obligations on its pinned origin."""
+    tree = _tree(tmp_path / "source", "a", "b")
+    (tree / "LICENSE").write_text("Unsafe notice")
+    root = _consumer(
+        tmp_path / "consumer",
+        [dict(UNSAFE, path="LICENSE")],
+        extraFiles=["LICENSE", "scripts/s.py"],
+    )
+    _skill(root / "skills/local", "local")
+    path = root / "ai-skills.yaml"
+    data = read_document(path)
+    data["packages"] = [
+        {
+            "id": "local",
+            "capabilities": [
+                {
+                    "id": "local",
+                    "path": "skills/local",
+                    "resources": ["vendor/skills:resource/s"],
+                }
+            ],
+        }
+    ]
+    data["exports"] = ["local"]
+    data["vendors"][0]["include"] = []
+    path.write_text(dump_document(data))
+    assert_that(
+        cli.main(["--repo-root", str(root), "lock", "--vendor-root", f"vendor={tree}"])
+    ).is_not_zero()
+    assert_that(capsys.readouterr().err).contains("required legal text")
+
+
+def test_nested_legal_text_under_blocked_directory(tmp_path: Path) -> None:
+    """A legal candidate below a blocked tree must fail before reading it."""
+    tree = _tree(tmp_path / "source", "a", "b")
+    (tree / "skills/LICENSE").write_text("Unsafe notice")
+    root = _consumer(tmp_path / "consumer", [])
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    cap = result.capabilities[0]
+    hop = LineageHop(
+        cap.origin, "vendor", PIN, str(cap.id), str(cap.source_path), cap.tree_digest
+    )
+    record = replace(
+        cap, security_paths=("skills",), lineage=(Lineage(str(cap.id), (hop,)),)
+    )
+    with pytest.raises(ValueError, match="required legal text"):
+        legal_files(
+            records=(record,),
+            snapshots={("consumer", None): (root, {}), (cap.origin, PIN): (tree, {})},
+        )
+
+
+def test_unrelated_empty_plugin_still_fails(tmp_path: Path) -> None:
+    """Only a slice whose own candidates were blocked may be empty."""
+    tree = _tree(tmp_path / "source", "a", "b", "c")
+    (tree / "empty").mkdir()
+    vendor = Vendor(
+        id="vendor",
+        repo="upstream/skills",
+        sha=PIN,
+        skill_roots=("skills",),
+        license="MIT",
+        homepage="https://github.com/upstream/skills",
+        exclude=parse_exclusions([UNSAFE], label="vendor"),
+        plugins=(
+            VendorPlugin(
+                "tools", "Tools", "skills", "*", extra_files=("scripts/s.py",)
+            ),
+            VendorPlugin("empty", "Empty", "empty", "*"),
+        ),
+    )
+    with pytest.raises(ValueError, match="ingested no skills or agents"):
+        bake_slices(vendor=vendor, vendor_root=tree, output_root=tmp_path / "out")
+
+
+def test_rename_is_scoped_to_its_plugin_root() -> None:
+    """A different slice can block the same basename without losing this rename."""
+    plugin = VendorPlugin(
+        "tools", "Tools", "safe", "*", rename_skills=(("example", "renamed"),)
+    )
+    vendor = Vendor(
+        id="vendor",
+        repo="upstream/skills",
+        sha=PIN,
+        skill_roots=("safe", "unsafe"),
+        license="MIT",
+        homepage="https://github.com/upstream/skills",
+        security=(("unsafe/example", "unsafe/example"),),
+    )
+    assert_that(filtered_plugin(vendor, plugin).rename_skills).is_equal_to(
+        plugin.rename_skills
+    )
+
+
+@pytest.mark.parametrize("change", ["bindings", "capabilities", "closure", "manifest"])
+def test_bake_check_rejects_stale_security(tmp_path: Path, change: str) -> None:
+    """A change to the graph or truncation of saved rows requires a fresh bake."""
+    tree = _tree(tmp_path / "source", "a", "b", "x", "y", "z")
+    root = _consumer(
+        tmp_path / "consumer",
+        [UNSAFE],
+        description="Tools",
+        artifactResources={
+            "version": 1,
+            "resources": [{"id": "s", "path": "scripts/s.py"}],
+            "bindings": {"skill/a": ["s"]},
+        },
+    )
+    data = read_document(root / "ai-skills.yaml")
+    data["vendors"][0]["homepage"] = "https://github.com/upstream/skills"
+    (root / "ai-skills.yaml").write_text(dump_document(data))
+    for name, document in legacy_documents(data).items():
+        (root / name).write_text(dump_document(document))
+    vendor_plugins.bake(repo_root=root, vendor_trees={"vendor": tree})
+    assert_that(vendor_plugins.check(repo_root=root)).is_zero()
+    registry = root / "vendors.yaml"
+    data = read_document(registry)
+    plugin = data["vendors"][0]["plugins"][0]
+    if change == "manifest":
+        manifest = root / "ai-skills.yaml"
+        data = read_document(manifest)
+        package = data["vendors"][0]["mapping"]["packages"][0]
+        package["artifactResources"]["bindings"]["skill/b"] = ["s"]
+        manifest.write_text(dump_document(data))
+    elif change == "closure":
+        path = root / "plugins-baked/BAKE.json"
+        lock = json.loads(path.read_text())
+        lock["vendors"][0]["security"].pop()
+        path.write_text(json.dumps(lock))
+    else:
+        if change == "bindings":
+            plugin["artifactResources"]["bindings"]["skill/b"] = ["s"]
+        else:
+            plugin["capabilities"] = {"b": {"requires": ["vendor/skills:skill/a"]}}
+        registry.write_text(dump_document(data))
+        # Also update the author manifest for the binding case so only the
+        # saved decision, not registry drift, can cause the rejection.
+        if change == "bindings":
+            manifest = root / "ai-skills.yaml"
+            data = read_document(manifest)
+            data["vendors"][0]["mapping"]["packages"][0] = plugin
+            manifest.write_text(dump_document(data))
+    assert_that(vendor_plugins.check(repo_root=root)).is_not_zero()
+
+
+def test_local_script_import_and_alias_chain(tmp_path: Path) -> None:
+    """An import by stem reaches a nested file, its caller and a renamed skill."""
+    tree = _tree(
+        tmp_path / "source",
+        "unsafe",
+        "runner",
+        "caller",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+    )
+    (tree / "skills/unsafe/unsafe_helper.py").write_text("pass")
+    (tree / "skills/runner/run.py").write_text("from unsafe_helper import main")
+    _append(tree, "caller", "See the renamed-runner skill.")
+    root = _consumer(
+        tmp_path / "consumer",
+        [dict(UNSAFE, path="skills/unsafe/unsafe_helper.py")],
+        renameSkills={"runner": "renamed-runner"},
+    )
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([row.path for row in result.excluded]).is_equal_to(
+        ["skills/caller", "skills/runner", "skills/unsafe"]
+    )
+
+
+def test_ambiguous_module_in_kept_script_blocks(tmp_path: Path) -> None:
+    """Ambiguity about a removed Python module cannot silently leave the caller."""
+    tree = _tree(tmp_path / "source", "a", "b", "c", "d")
+    for name in ("a", "b"):
+        (tree / "skills" / name / "helper.py").write_text("pass")
+    (tree / "skills/c/run.py").write_text("import helper")
+    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/a")])
+    assert_that(_errors(root, tree)).contains(
+        "Cannot resolve security", "skills/c/run.py"
+    )
+
+
+def test_plugin_emptied_by_its_own_exclusion_is_allowed(tmp_path: Path) -> None:
+    """A wildcard slice can lose every one of its own skills to security."""
+    tree = _tree(tmp_path / "source", "b", "c")
+    _skill(tree / "removed/a", "a")
+    vendor = Vendor(
+        id="vendor",
+        repo="upstream/skills",
+        sha=PIN,
+        skill_roots=("skills", "removed"),
+        license="MIT",
+        homepage="https://github.com/upstream/skills",
+        exclude=parse_exclusions([dict(UNSAFE, path="removed/a")], label="vendor"),
+        plugins=(
+            VendorPlugin("tools", "Tools", "skills", "*"),
+            VendorPlugin("empty", "Empty", "removed", "*"),
+        ),
+    )
+    results = bake_slices(vendor=vendor, vendor_root=tree, output_root=tmp_path / "out")
+    assert_that(results[1].ingested_skill_md).is_empty()

@@ -347,12 +347,18 @@ def reject_explicit(
 
 
 def check_exclusion(
-    *, path: object, reason: object, label: str, category: object = None
+    *,
+    path: object,
+    reason: object,
+    label: str,
+    category: object = None,
+    cause: object = None,
 ) -> PathExclusion:
     """Validate one exclusion's path and reason.
 
     Args:
         path: Raw path or glob.
+        cause: Required accidental attestation for security exclusions.
         category: Optional security designation.
         reason: Raw reason, or None when the entry has none.
         label: Context for the diagnostic.
@@ -395,7 +401,14 @@ def check_exclusion(
         )
     if category is not None and (category != "security" or is_glob(path)):
         raise ValueError(f"{label}: security exclusions require an exact path")
-    return PathExclusion(path=path, reason=reason, category=category)
+    if category == "security" and cause != "accidental":
+        raise ValueError(
+            f"{label}: security exclusions require cause: accidental. "
+            "Move malicious or compromised sources to retiredVendors immediately."
+        )
+    if cause is not None and (not isinstance(cause, str) or category is None):
+        raise ValueError(f"{label}: cause requires category: security")
+    return PathExclusion(path=path, reason=reason, category=category, cause=cause)
 
 
 def parse_exclusions(value: object, *, label: str) -> tuple[PathExclusion, ...]:
@@ -419,7 +432,8 @@ def parse_exclusions(value: object, *, label: str) -> tuple[PathExclusion, ...]:
     for item in value:
         if (
             not isinstance(item, dict)
-            or not set(item) <= {"path", "reason", "category"}
+            or not set(item) <= {"path", "reason", "category", "cause"}
+            or ("cause" in item and "category" not in item)
             or ("category" in item and item["category"] != "security")
         ):
             raise ValueError(f"{label}: exclude entries need exactly path and reason")
@@ -428,6 +442,7 @@ def parse_exclusions(value: object, *, label: str) -> tuple[PathExclusion, ...]:
             reason=item.get("reason"),
             label=label,
             category=item.get("category"),
+            cause=item.get("cause"),
         )
         if any(previous.path == exclusion.path for previous in result):
             raise ValueError(f"{label}: duplicate exclude path {exclusion.path!r}")

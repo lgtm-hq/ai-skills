@@ -118,14 +118,21 @@ Hold the pin at the last good revision while preparing an exclusion. Retire a
 malicious or compromised vendor immediately, regardless of the affected share.
 
 For an accidental hazard, record the exact unsafe item or file and a reason
-with `category: security`. Remove every item containing that file and every
+with `category: security` and `cause: accidental`. Remove its owner and every
 transitive caller or dependent. A shared script called by A and B also removes
-C if C calls A. Unrelated items remain eligible. If dependencies cannot be
-resolved statically, block publication. Never turn links to removed content
-into pinned URLs or restore that content through compatibility copies.
+C if C calls A. Follow declarations, local script imports, links and mentions
+of indexed items and aliases. Ignore unmatched prose and treat binary assets
+as leaves. Block publication if a kept file ambiguously refers to an excluded
+item. Declare computed dependencies explicitly.
 
-Compute the union of all security closures on the same pin before applying any
-exclusions. Count distinct source paths of capabilities and resources across
+Never restore removed content through legal files or compatibility copies.
+Leave links to an excluded item or any of its parent directories as written
+and report them as `security-excluded`. This includes the repository root,
+which contains every excluded path whenever a security rule applies.
+
+Use the items delivered after preference exclusions and before security
+exclusions as the baseline for the union of all security closures at a pin.
+Count distinct source paths of capabilities and resources across
 the declared slices, including projected resources. Separately count distinct
 payload files under those paths. Repeated slices count once. Retire the vendor
 if the union exceeds 50% of **either** count. Exactly half is allowed.
@@ -134,7 +141,7 @@ To retire a vendor, remove it from active imports and exports and record the
 date, pin, cause and reason in `retiredVendors`. A build with a retired source
 still active or with either limit exceeded fails. The README and documentation
 index publish the retirement list. Inventory, coverage and re-pin reports name
-each partial exclusion and the dependents it removes.
+each partial exclusion, its cause and the dependents it removes.
 
 ### 6. Review of vendor updates
 

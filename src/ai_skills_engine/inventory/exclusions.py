@@ -227,6 +227,7 @@ def apply_exclusions(
             path=item.path,
             reason=item.reason,
             category=item.category,
+            cause=item.cause,
             label=f"vendor {vendor.id}",
         )
         for item in vendor.exclude_paths
@@ -239,16 +240,8 @@ def apply_exclusions(
             f"vendor {vendor.id}: duplicate exclude path {duplicates[0]!r}"
         )
     security: tuple[ExcludedItem, ...] = ()
-    if any(item.category for item in exclusions):
-        if root is None:
-            raise ValueError("Security exclusions require the pinned tree")
-        security = security_closures(
-            vendor=vendor,
-            publisher=publisher or vendor.id,
-            declarations=found,
-            root=root,
-        )
-        exclusions = tuple(item for item in exclusions if not item.category)
+    has_security = any(item.category for item in exclusions)
+    exclusions = tuple(item for item in exclusions if not item.category)
     if not imported:
         explicit, non_skills = _explicit_paths(vendor=vendor, declarations=found)
         for path in sorted(explicit):
@@ -320,7 +313,15 @@ def apply_exclusions(
         filtered=filtered,
         excluded=excluded,
     )
-    if security:
+    if has_security:
+        if root is None:
+            raise ValueError("Security exclusions require the pinned tree")
+        security = security_closures(
+            vendor=vendor,
+            publisher=publisher or vendor.id,
+            declarations=filtered,
+            root=root,
+        )
         unsafe = {row.path for row in security}
         prefix = publisher or vendor.id
         for package, _ in found:

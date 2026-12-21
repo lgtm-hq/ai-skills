@@ -228,6 +228,7 @@ def write_artifacts(
             closure_ids = set(closure(graph=graph, roots=(key,), blocked=set()))
             closures[key] = closure_ids
             legal, licenses = legal_files(
+                excluded=inventory.excluded,
                 records=(capability, *(item for item, _ in required)),
                 snapshots=snapshots,
             )
@@ -314,6 +315,7 @@ def write_artifacts(
             *resources.values(),
         )
         legal, _licenses = legal_files(
+            excluded=inventory.excluded,
             records=all_records,
             snapshots=snapshots,
             rewritten=frozenset(rewritten_origins.values()),
@@ -348,6 +350,7 @@ def write_artifacts(
                 path: value for path, value in files.items() if path.startswith(paths)
             }
             obligations, _ = legal_files(
+                excluded=inventory.excluded,
                 records=tuple(
                     item for key, item in observed_records.items() if key in members
                 ),

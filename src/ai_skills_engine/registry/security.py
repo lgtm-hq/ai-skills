@@ -73,7 +73,25 @@ def filtered_plugin(vendor: Vendor, plugin: VendorPlugin) -> VendorPlugin:
     if not vendor.security:
         return plugin
     blocked = set(vendor.blocked)
-    names = {PurePosixPath(path).name for path in blocked}
+    # A rename belongs to this slice's selectors, never to a same-named
+    # skill in an unrelated root.
+    excluded_skills = blocked.intersection(plugin.extra_skills)
+    if plugin.skills == "*":
+        excluded_skills.update(
+            path
+            for path in blocked
+            if any(
+                parent.full_match(plugin.skills_root)
+                for parent in PurePosixPath(path).parents
+            )
+        )
+    else:
+        excluded_skills.update(
+            f"{plugin.skills_root}/{selector}"
+            for selector in plugin.skills
+            if f"{plugin.skills_root}/{selector}" in blocked
+        )
+    names = {PurePosixPath(path).name for path in excluded_skills}
     return replace(
         plugin,
         skills=(

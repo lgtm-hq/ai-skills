@@ -519,21 +519,24 @@ before delivery, even for explicitly mapped paths.
 ```yaml
 exclude:
   - category: security
+    cause: accidental
     path: scripts/convert.py
     reason: The converter can overwrite unrelated files.
 ```
 
 The graph follows declared requirements, resources and artifact bindings,
-literal script paths, slash calls and named skill or agent calls. Use explicit
-declarations for dependencies hidden in prose. An unreadable payload, broken
-selector, ambiguous call or dynamic target blocks the build. Inspect the
-inventory and coverage before accepting the pin. Links to omitted files stay
-as written and are reported as `security-excluded`.
+local imports, script invocations, links and mentions of indexed item names
+and aliases. Declare computed dependencies explicitly. Binary assets have no
+outgoing edges. An unreadable script, broken selector or ambiguous reference
+to an excluded item blocks the build. Inspect the inventory and coverage
+before accepting the pin. Links to omitted files or their parent directories
+stay as written and are reported as `security-excluded`.
 
 Retire a compromised or malicious vendor immediately. For accidental hazards,
 retire when the combined closures exceed half the distinct items or half the
-distinct files on the original pin. Remove the import and its exports and add
-a top-level entry. Use `cause: threshold` for the percentage rule.
+distinct files delivered after preference exclusions. Remove the import and
+its exports and add a top-level entry. Use `cause: threshold` for the percentage
+rule and `malicious` or `compromised` for immediate retirement.
 
 ```yaml
 retiredVendors:

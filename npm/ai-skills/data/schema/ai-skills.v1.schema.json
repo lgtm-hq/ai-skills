@@ -31,7 +31,7 @@
           "repo": { "$ref": "#/$defs/vendor/properties/repo" },
           "sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
           "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-          "cause": { "enum": ["compromised", "threshold"] },
+          "cause": { "enum": ["compromised", "malicious", "threshold"] },
           "reason": { "$ref": "#/$defs/pathExclusion/properties/reason" }
         },
         "required": ["id", "repo", "sha", "date", "cause", "reason"],
@@ -649,6 +649,7 @@
       "type": "object",
       "properties": {
         "category": { "const": "security" },
+        "cause": { "const": "accidental" },
         "path": {
           "description": "A preference selects whole items. Security requires an exact unsafe item or payload file and removes its dependents.",
           "type": "string",
@@ -664,6 +665,7 @@
         }
       },
       "required": ["path", "reason"],
+      "dependentRequired": { "category": ["cause"], "cause": ["category"] },
       "patternProperties": {
         "^x-": {}
       },

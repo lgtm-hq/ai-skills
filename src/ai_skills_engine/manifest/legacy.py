@@ -213,7 +213,7 @@ def legacy_documents(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
             raw["exclude"] = [
                 {
                     key: item[key]
-                    for key in ("path", "reason", "category")
+                    for key in ("path", "reason", "category", "cause")
                     if key in item
                 }
                 for item in vendor["exclude"]

@@ -19,7 +19,7 @@ class RetiredVendor(Record):
     repo: str
     sha: str
     date: str
-    cause: Literal["compromised", "threshold"]
+    cause: Literal["compromised", "malicious", "threshold"]
     reason: str
 
 

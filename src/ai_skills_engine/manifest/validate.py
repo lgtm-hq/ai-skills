@@ -115,7 +115,11 @@ def _schema_message(error: ValidationError) -> str:
         return fallback
     try:
         check_exclusion(
-            path=item.get("path"), reason=item.get("reason"), label="path exclusion"
+            path=item.get("path"),
+            reason=item.get("reason"),
+            label="path exclusion",
+            category=item.get("category"),
+            cause=item.get("cause"),
         )
     except ValueError as problem:
         return str(problem)
@@ -199,6 +203,7 @@ def validate_document(
                         path=item["path"],
                         reason=item["reason"],
                         category=item.get("category"),
+                        cause=item.get("cause"),
                         label=vendor["id"],
                     )
             parse_allow(vendor.get("ingestAllow", []), label=f"vendor {vendor['id']}")

@@ -1334,6 +1334,18 @@ def _check_baked_output(*, repo_root: Path) -> None:
     if lock["ingestChecks"] != actual_ingest:
         raise ValueError("BAKE.json ingestChecks is stale")
     if any(rule.category for vendor in vendors for rule in vendor.exclude):
+        manifest = repo_root / "ai-skills.yaml"
+        if manifest.is_file():
+            from ai_skills_engine.manifest.legacy import legacy_documents
+            from ai_skills_engine.manifest.load import read_document
+
+            expected = legacy_documents(read_document(manifest))["vendors.yaml"]
+            actual = read_document(repo_root / "vendors.yaml")
+            if expected != actual:
+                raise ValueError("Stale security declarations in vendors.yaml")
+        # Offline checks have no source trees. Bind the saved closure to the
+        # current declarations and rows via bake_lock_vendors below. Publication
+        # still computes the graph from the pinned trees on every fresh bake.
         entries = lock["vendors"]
         if not isinstance(entries, list):
             raise ValueError("Invalid security bake lock")

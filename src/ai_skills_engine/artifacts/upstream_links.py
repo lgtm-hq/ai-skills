@@ -99,7 +99,13 @@ class Upstream:
         Returns:
             Whether the destination must stay inert.
         """
-        return any(path == item or path.startswith(item + "/") for item in self.blocked)
+        return any(
+            not path
+            or path == item
+            or path.startswith(item + "/")
+            or item.startswith(path + "/")
+            for item in self.blocked
+        )
 
     def root_target(self, local: str) -> Path | None:
         """Locate a root-relative link without probing outside the pinned tree.
