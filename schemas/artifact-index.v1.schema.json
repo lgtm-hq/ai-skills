@@ -233,6 +233,15 @@
               }
             }
           }
+        },
+        "frontmatter": {
+          "description": "Gated skill or agent frontmatter keys with canonical JSON values.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     },
@@ -247,12 +256,32 @@
         }
       },
       "then": {
-        "required": ["origin", "execSurface"]
+        "required": ["origin", "execSurface"],
+        "properties": {
+          "execSurface": {
+            "type": "object",
+            "properties": {
+              "frontmatter": false
+            }
+          }
+        }
       },
       "else": {
+        "dependentRequired": {
+          "origin": ["execSurface"],
+          "execSurface": ["origin"]
+        },
         "properties": {
-          "origin": false,
-          "execSurface": false
+          "execSurface": {
+            "type": "object",
+            "required": ["frontmatter"],
+            "properties": {
+              "frontmatter": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
+          }
         }
       },
       "required": [

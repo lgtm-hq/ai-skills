@@ -33,8 +33,7 @@ from ai_skills_engine.install.selectors import DenyRule
 from ai_skills_engine.manifest.edit import patch_document
 from ai_skills_engine.manifest.policy_schema import policy_schema
 from ai_skills_engine.registry.registry import load_unique_yaml_text
-from ai_skills_engine.trust.evaluate import evaluate, grants, proposal
-from ai_skills_engine.trust.surface import EXECUTABLE
+from ai_skills_engine.trust.evaluate import evaluate, gated, grants, proposal
 
 
 def _catalog() -> str | None:
@@ -151,7 +150,7 @@ def _review(*, root: Path, path: Path, directory: Path | None, key: str) -> Docu
     )
     inventory = _inventory(directory=directory, policy=policy)
     record = inventory.capabilities.get(key)
-    if not record or record["role"] not in EXECUTABLE:
+    if not record or not gated(record):
         raise InstallError(f"Unknown executable: {key}")
     rules = [DenyRule(origin=value, source="profile") for value in profile.deny]
     hit = denied(

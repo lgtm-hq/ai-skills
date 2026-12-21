@@ -35,6 +35,7 @@ from ai_skills_engine.inventory.capability import Capability
 from ai_skills_engine.inventory.model import Inventory
 from ai_skills_engine.inventory.resource_record import Resource
 from ai_skills_engine.inventory.roles import inspect_role
+from ai_skills_engine.manifest.identity import Role
 from ai_skills_engine.manifest.load import read_document
 from ai_skills_engine.registry.safe_tree import (
     install_directory,
@@ -44,6 +45,7 @@ from ai_skills_engine.selection.cycles import strongly_connected
 from ai_skills_engine.selection.load import load_inputs
 from ai_skills_engine.selection.model import SelectionResult
 from ai_skills_engine.selection.state import State
+from ai_skills_engine.trust.frontmatter import document_surface
 from ai_skills_engine.trust.surface import EXECUTABLE, extract_surface
 
 
@@ -233,9 +235,19 @@ def write_artifacts(
             _dialect, metadata = inspect_role(source=sources[key], role=capability.role)
             delivered = {}
             executable = {}
+            surface: dict[str, Any] | None
             if capability.role in EXECUTABLE:
                 delivered = json.loads(payload[sources[key].name][0])
                 surface = extract_surface(role=capability.role, data=delivered)
+            else:
+                # Classify the delivered bytes: gated skills and agents carry the
+                # same digest-bound surface as hooks and servers.
+                entry = "SKILL.md" if capability.role == Role.SKILL else None
+                surface = document_surface(
+                    text=payload[entry or sources[key].name][0].decode("utf-8"),
+                    required=capability.role != Role.INSTRUCTION,
+                )
+            if surface is not None:
                 trust = document.get("policy", {}).get("trust")
                 if (
                     isinstance(trust, dict)

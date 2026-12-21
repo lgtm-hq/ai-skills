@@ -239,3 +239,47 @@ test("launcher records must exactly match sorted unique tool and pin pairs", () 
     expect(evaluate(claims)).toEqual({ id, state: "policy-blocked", reason: "invalid-surface" });
   }
 });
+
+test("agents with executable frontmatter need a grant and clean agents are not evaluated", () => {
+  const agent = "fixture/tools:specialist/reviewer";
+  const execSurface = {
+    commands: [],
+    endpoints: [],
+    events: [],
+    secrets: [],
+    launchers: [],
+    frontmatter: ['permissionMode="bypassPermissions"'],
+  };
+  const gated = catalog({
+    id: agent,
+    role: "specialist",
+    dialect: "claude-code-agent",
+    execSurface,
+  });
+  const approval: Grant = {
+    capability: agent,
+    origin,
+    digest,
+    frontmatter: execSurface.frontmatter,
+  };
+  expect(decide([], {}, gated)).toMatchObject({
+    state: "policy-blocked",
+    reason: "trust-missing",
+    delta: { frontmatter: execSurface.frontmatter },
+  });
+  expect(decide([approval], {}, gated)).toEqual({ id: agent, state: "granted" });
+  expect(decide([{ ...approval, frontmatter: [] }], {}, gated)).toMatchObject({
+    reason: "trust-new-surface",
+  });
+  // The schema refuses frontmatter on hook or server surfaces and an agent surface without it.
+  expect(() =>
+    decide([], {}, catalog({ execSurface: { ...golden.integration, frontmatter: ["hooks={}"] } })),
+  ).toThrow("malformed artifact metadata");
+  expect(() =>
+    decide([], {}, catalog({ id: agent, role: "specialist", execSurface: golden.integration })),
+  ).toThrow("malformed artifact metadata");
+  const clean = { ...record, id: agent, role: "specialist", dialect: "claude-code-agent" };
+  delete (clean as { origin?: string }).origin;
+  const index = { ...base, packages: [{ ...base.packages[0], capabilities: [clean] }] };
+  expect(decide([], {}, index)).toBeUndefined();
+});

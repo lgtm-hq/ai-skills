@@ -5,7 +5,24 @@ from typing import Any
 
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.policy import Document, Policy
-from ai_skills_engine.trust.surface import FIELDS, launchers
+from ai_skills_engine.trust.frontmatter import FRONTMATTER
+from ai_skills_engine.trust.surface import EXECUTABLE, FIELDS, launchers
+
+# Frontmatter entries appear only for gated skills and agents (#762).
+SURFACE = (*FIELDS, FRONTMATTER)
+
+
+def gated(record: Mapping[str, Any]) -> bool:
+    """Return whether delivery requires a consumer grant.
+
+    Args:
+        record: Capability from a schema-checked artifact index.
+
+    Returns:
+        True for hooks and servers, and for skills or agents whose
+        frontmatter declares an execution surface.
+    """
+    return record["role"] in EXECUTABLE or "execSurface" in record
 
 
 def grants(policy: Policy) -> Iterator[tuple[str, Document]]:
@@ -44,7 +61,8 @@ def proposal(record: Mapping[str, Any]) -> Document:
         or not record.get("treeDigest")
         or record["origin"] != record["lineage"][0]["lineage"][0]["origin"]
         or surface["launchers"] != launchers(surface["commands"])
-        or not (surface["commands"] or surface["endpoints"])
+        or not (surface["commands"] or surface["endpoints"] or surface.get(FRONTMATTER))
+        or (record["role"] not in EXECUTABLE) != bool(surface.get(FRONTMATTER))
         or (record["role"] == "lifecycle" and not surface["events"])
     ):
         raise InstallError(f"policy-blocked: {record['id']} invalid execution surface")
@@ -52,7 +70,7 @@ def proposal(record: Mapping[str, Any]) -> Document:
         "capability": record["id"],
         "origin": record["origin"],
         "digest": record["treeDigest"],
-        **{key: surface[key] for key in FIELDS},
+        **{key: surface[key] for key in SURFACE if key in surface},
     }
 
 
@@ -68,7 +86,8 @@ def _delta(current: Document, previous: Document) -> Document:
     """
     return {
         key: [item for item in current[key] if item not in previous.get(key, [])]
-        for key in FIELDS
+        for key in SURFACE
+        if key in current
     }
 
 

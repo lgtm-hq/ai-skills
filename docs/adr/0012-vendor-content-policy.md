@@ -139,10 +139,10 @@ A missing, truncated or uncertain review holds the pin.
 Vendor content is absent from the committed tree
 ([ADR 0007](./0007-publish-time-vendor-bake.md)). Pull request review sees the
 manifest, lock and generated catalog, so it can miss hostile instructions in
-vendor prose. ADR 0011 limits `EXECUTABLE` to `lifecycle` and `integration`.
-The grant checks do not cover prose in `skill` and `specialist` definitions.
-They also leave executable frontmatter keys (`hooks:`, `mcpServers:`,
-`permissionMode:` and `tools:`) ungated in both kinds today (#762).
+vendor prose. The grant checks do not cover prose in `skill` and `specialist`
+definitions. Executable frontmatter in either kind (`hooks:`, `mcpServers:`,
+`permissionMode:` and privileged `tools:` or `allowed-tools:` grants) is
+trust-gated under the ADR 0011 amendment of 2026-12-21 (#762).
 
 CI must continue to regenerate the artifacts and check for collisions, empty
 selectors, path drift, ingest limit violations and secret patterns. It must
