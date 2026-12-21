@@ -7,6 +7,7 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
+from ai_skills_engine.artifacts.relocation import relocate_link
 from ai_skills_engine.artifacts.upstream_links import (
     FileLinks,
     Upstream,
@@ -336,20 +337,39 @@ def dead_links(links: tuple[FileLinks, ...]) -> frozenset[tuple[str, str]]:
     )
 
 
-def _inside_plugin(raw: str, *, file: Path, root: Path) -> str | None:
+def _inside_plugin(
+    raw: str,
+    *,
+    file: Path,
+    root: Path,
+    source: Path,
+    upstream: Upstream,
+    coordinates: dict[Path, str],
+) -> str | None:
     """Keep a destination that resolves to a delivered file or folder.
 
     Args:
         raw: Parsed destination.
         file: Baked Markdown file containing it.
         root: Baked plugin root.
+        source: Original Markdown file in the vendor tree.
+        upstream: Pinned vendor tree.
+        coordinates: Vendor source paths to baked paths.
 
     Returns:
-        ``raw`` when it already resolves inside the plugin, otherwise None.
+        Local spelling for a delivered link, otherwise None.
     """
     local = _local_markdown_path(raw_target=raw)
     if local is None or host_variable(raw):
         return None
+    if local.startswith("/"):
+        return relocate_link(
+            raw,
+            original=source,
+            relative=file.relative_to(root).as_posix(),
+            coordinates=coordinates,
+            upstream=upstream,
+        )
     target = (file.parent / local).resolve()
     inside = target.is_relative_to(root.resolve())
     return raw if inside and (target.is_file() or target.is_dir()) else None
@@ -374,6 +394,10 @@ def rewrite_plugin_links(
         Per-file records for files with a rewritten or dead destination.
     """
     records = []
+    coordinates = {
+        source: baked.relative_to(destination).as_posix()
+        for baked, source in sources.items()
+    }
     for baked, source in sorted(sources.items()):
         if baked.suffix.lower() not in {".md", ".markdown"} or not baked.is_file():
             continue
@@ -383,12 +407,19 @@ def rewrite_plugin_links(
             text=text,
             source_file=source,
             upstream=upstream,
-            inside=partial(_inside_plugin, file=baked, root=destination),
+            inside=partial(
+                _inside_plugin,
+                file=baked,
+                root=destination,
+                source=source,
+                upstream=upstream,
+                coordinates=coordinates,
+            ),
         )
-        if not outcomes:
-            continue
         if rewritten != text:
             baked.write_bytes(rewritten.encode("utf-8"))
+        if not outcomes:
+            continue
         records.append(
             FileLinks(
                 file=baked.relative_to(destination).as_posix(),

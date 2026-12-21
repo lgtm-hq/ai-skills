@@ -16,6 +16,7 @@ from ai_skills_engine.artifact import artifact_name
 from ai_skills_engine.artifacts import materialize as materialize_module
 from ai_skills_engine.artifacts.materialize import materialize
 from ai_skills_engine.artifacts.references import resource_path, rewrite_fields
+from ai_skills_engine.artifacts.relocation import relocate_link
 from ai_skills_engine.manifest.edit import dump_document
 from ai_skills_engine.manifest.load import read_document
 from ai_skills_engine.selection.load import load_inputs
@@ -430,7 +431,7 @@ def test_relocated_directory_reference_keeps_trailing_slash(
         "relative": "skill/SKILL.md",
         "coordinates": coordinates,
     }
-    assert_that(materialize_module._relocate(raw, **keywords)).is_equal_to(expected)
+    assert_that(relocate_link(raw, **keywords)).is_equal_to(expected)
     declared = materialize_module._declared_path(
         raw.partition("#")[0], **keywords, reasons=set()
     )

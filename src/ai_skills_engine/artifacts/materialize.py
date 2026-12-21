@@ -6,7 +6,6 @@ from collections.abc import Mapping
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import quote, urlsplit
 
 from ai_skills_engine.artifacts.format import Files, digest, files_digest
 from ai_skills_engine.artifacts.references import (
@@ -16,6 +15,7 @@ from ai_skills_engine.artifacts.references import (
     rewrite_fields,
     rewrite_markdown,
 )
+from ai_skills_engine.artifacts.relocation import payload_destination, relocate_link
 from ai_skills_engine.artifacts.upstream_links import (
     FileLinks,
     Upstream,
@@ -32,73 +32,6 @@ from ai_skills_engine.registry.safe_tree import (
 )
 
 _MARKDOWN = frozenset({".md", ".markdown", ".mdc"})
-
-
-def _destination(target: Path, coordinates: Mapping[Path, str]) -> str | None:
-    """Find a declared file or an unambiguous directory's output coordinate.
-
-    Args:
-        target: Source-coordinate path.
-        coordinates: Declared physical source files and output files.
-
-    Returns:
-        File/directory coordinate, or None when not declared or ambiguous.
-    """
-    if target in coordinates:
-        return coordinates[target]
-    if not target.is_dir():
-        return None
-    candidates = set()
-    for source, destination in coordinates.items():
-        if not source.is_relative_to(target):
-            continue
-        suffix = source.relative_to(target)
-        output = PurePosixPath(destination)
-        depth = len(suffix.parts) - 1
-        if depth >= len(output.parents):
-            return None
-        candidate = output.parents[depth]
-        if candidate / suffix != output:
-            return None
-        candidates.add(str(candidate))
-    return next(iter(candidates)) if len(candidates) == 1 else None
-
-
-def _relocate(
-    raw: str,
-    *,
-    original: Path,
-    relative: str,
-    coordinates: Mapping[Path, str],
-) -> str | None:
-    """Relocate one operand using declared, observed source coordinates.
-
-    Args:
-        raw: Source-coordinate path or URL.
-        original: Containing source file.
-        relative: Capability-local containing output file.
-        coordinates: Declared physical source to output file mapping.
-
-    Returns:
-        New operand, or None for remote, unknown or unchanged references.
-    """
-    local = _local_markdown_path(raw_target=raw)
-    if local is None:
-        return None
-    target = (original.parent / local).resolve()
-    mapped = _destination(target, coordinates)
-    if mapped is None:
-        return None
-    moved = os.path.relpath(mapped, start=str(PurePosixPath(relative).parent))
-    parts = urlsplit(raw)
-    if parts.path.endswith("/") and not moved.endswith("/"):
-        moved += "/"  # Keep a directory reference spelled as one.
-    rewritten = quote(moved, safe="/.-_~")
-    if parts.query:
-        rewritten += "?" + parts.query
-    if parts.fragment:
-        rewritten += "#" + parts.fragment
-    return rewritten if rewritten != raw else None
 
 
 def _declared_path(
@@ -124,7 +57,7 @@ def _declared_path(
     local = resource_path(raw)
     if local is None:
         return None
-    mapped = _destination((original.parent / local).resolve(), coordinates)
+    mapped = payload_destination((original.parent / local).resolve(), coordinates)
     if mapped is None:
         reasons.add(f"{relative}: declared path is outside payload/required resources")
         return None
@@ -251,35 +184,6 @@ def resource_files(*, resource: Resource, source: Path) -> Files:
     return files
 
 
-def _inside(
-    raw: str,
-    *,
-    original: Path,
-    relative: str,
-    coordinates: Mapping[Path, str],
-) -> str | None:
-    """Spell a destination inside the payload, or None when it is outside it.
-
-    Args:
-        raw: Parsed destination.
-        original: Containing source file.
-        relative: Capability-local containing output file.
-        coordinates: Declared physical source to output file mapping.
-
-    Returns:
-        Relocated or unchanged destination, None for an outside or remote one.
-    """
-    local = _local_markdown_path(raw_target=raw)
-    if local is None or host_variable(raw):
-        return None
-    if _destination((original.parent / local).resolve(), coordinates) is None:
-        return None
-    return (
-        _relocate(raw, original=original, relative=relative, coordinates=coordinates)
-        or raw
-    )
-
-
 def materialize(
     *,
     capability: Capability,
@@ -372,7 +276,7 @@ def materialize(
             continue
 
         relocate = partial(
-            _relocate, original=original, relative=relative, coordinates=coordinates
+            relocate_link, original=original, relative=relative, coordinates=coordinates
         )
 
         markdown = Path(relative).suffix.lower() in _MARKDOWN
@@ -386,7 +290,7 @@ def materialize(
                     local = _local_markdown_path(raw_target=raw)
                     if (
                         local is not None
-                        and _destination(
+                        and payload_destination(
                             (original.parent / local).resolve(), coordinates
                         )
                         is None
@@ -415,12 +319,7 @@ def materialize(
                     text=text,
                     source_file=original,
                     upstream=pinned,
-                    inside=partial(
-                        _inside,
-                        original=original,
-                        relative=relative,
-                        coordinates=coordinates,
-                    ),
+                    inside=partial(relocate, upstream=pinned),
                 )
                 kept.update(item.original for item in outcomes if not item.rewritten)
                 kept.update(
