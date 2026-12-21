@@ -753,6 +753,30 @@ def test_script_identifiers_need_a_reference(
 
 
 @pytest.mark.parametrize(
+    "body",
+    [
+        'cat <<\'EOF\'\n$(skill "unsafe")\nskill "unsafe"\nEOF',
+        'cat <<"EOF"\n`skill unsafe`\nEOF',
+        "cat <<\\EOF\n$(skill unsafe)\nEOF",
+        'cat <<E"OF"\n$(skill unsafe)\nEOF',
+        "cat <<E\\OF\nskill unsafe\nEOF",
+        "cat <<EOF\nskill unsafe\n\\$(skill unsafe)\n\\`skill unsafe\\`\nEOF",
+        "cat <<-EOF\n EOF\nEOF \n\tskill unsafe\n\tEOF",
+        "cat <<ONE <<'TWO'\nexample\nONE\n$(skill unsafe)\nTWO",
+        "cat <<EOF\n$(echo 'skill unsafe')\nskill unsafe\nEOF",
+    ],
+)
+def test_heredoc_literals_keep_reader(tmp_path: Path, body: str) -> None:
+    """Only executable substitutions in expanding heredocs can name a caller."""
+    tree = _tree(tmp_path / "source", "unsafe", "reader", "x", "y")
+    (tree / "skills/reader/run.sh").write_text(body)
+    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/unsafe")])
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([row.path for row in result.excluded]).is_equal_to(["skills/unsafe"])
+    assert_that([cap.id.name for cap in result.capabilities]).contains("reader")
+
+
+@pytest.mark.parametrize(
     "example",
     [
         "```python\nfrom state import helper\n```",
@@ -819,6 +843,22 @@ def test_root_script_references(tmp_path: Path, filename: str, body: str) -> Non
         ("run.sh", 'out="`skill unsafe`"'),
         ("run.sh", 'cat <<EOF\n"\nEOF\nskill "unsafe"'),
         ("run.sh", "cat <<EOF\n'\nEOF\nskill 'unsafe'"),
+        ("run.sh", "cat <<EOF\nDon't\nEOF\nskill \"unsafe\"\ncat <<EOF\nIt's\nEOF"),
+        ("run.sh", 'cat <<EOF\n"\nEOF\nskill "unsafe"\ncat <<EOF\n"\nEOF'),
+        ("run.sh", 'cat <<EOF\n$(skill "unsafe")\nEOF'),
+        ("run.sh", 'cat <<-EOF\n\t`skill "unsafe"`\n\tEOF'),
+        ("run.sh", 'cat <<-EOF\n\t"\n\tEOF\nskill "unsafe"\ncat <<EOF\n"\nEOF'),
+        ("run.sh", 'cat <<\'ONE\' <<TWO\n"\nONE\n# $(echo $(skill "unsafe"))\nTWO'),
+        ("run.sh", 'cat <<EOF; skill "unsafe"\nexample\nEOF'),
+        ("run.sh", 'cat <<E"OF"\ntext\nEOF\nskill "unsafe"\nE'),
+        ("run.sh", 'cat <<END:TEXT\nexample\nEND:TEXT\nskill "unsafe"\nEND'),
+        ("run.sh", 'cat <<EOF \\\n; skill "unsafe"\nexample\nEOF'),
+        ("run.sh", '((mask = 1 << BITS))\nskill "unsafe"\ncat <<BITS\ntext\nBITS'),
+        ("run.sh", 'echo "$((1 << BITS))"\nskill "unsafe"\ncat <<BITS\ntext\nBITS'),
+        ("run.sh", 'echo "<<EOF" # <<EOF\nskill "unsafe"\nEOF'),
+        ("run.sh", 'msg="first\n<<EOF\nlast"\nskill "unsafe"\nEOF'),
+        ("run.sh", "echo $'it\\'s'; skill \"unsafe\""),
+        ("run.sh", "echo $'\\\\'; skill \"unsafe\""),
         ("run.sh", 'msg="first\nlast"; skill "unsafe"'),
         ("run.sh", 'if skill "unsafe"; then echo ok; fi'),
         ("run.sh", 'while read line; do agent "unsafe"; done'),

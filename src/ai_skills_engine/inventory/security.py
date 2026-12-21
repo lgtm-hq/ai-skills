@@ -2,6 +2,7 @@
 
 import posixpath
 import re
+import shlex
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
@@ -70,9 +71,16 @@ _SCRIPT = re.compile(rf"#.*|{_STRING}|{_SCRIPT_CALL}{_ARGUMENT}", re.IGNORECASE)
 _JS = re.compile(
     rf"//.*|/\*(?s:.*?)\*/|{_STRING}|{_SCRIPT_CALL}{_ARGUMENT}", re.IGNORECASE
 )
-_SHELL_QUOTES = {"'": re.compile("'"), '"': re.compile(r'\\.|"|\$\(|`')}
+_SHELL_QUOTES = {
+    "'": re.compile("'"),
+    "$'": re.compile(r"\\.|'"),
+    '"': re.compile(r'\\.|"|\$\(|`'),
+}
+_HEREDOC_EXPANSIONS = re.compile(r"\\.|\$\(|`")
 _SHELL = re.compile(
-    r"""#.*|\\.|["'()`]"""
+    r"""#.*|\\.|(?P<continued>\\\Z)|\$'|["'()`]"""
+    r"""|(?<!<)<<(?P<tabs>-?)[ \t]*(?P<marker>(?:'[^'\n]*'|"(?:\\.|[^"\\\n])*"|"""
+    r"""\\.|[^\s\\'"<>&|;()])+)(?=[\s<>&|;()]|\Z)"""
     rf"|(?:{_SCRIPT_CALL}|{_SHELL_CALL}){_ARGUMENT}"
     rf"|{_SHELL_CALL}(?P<bare>[\w-]+)(?=[\s;&|)`]|$)",
     re.IGNORECASE | re.MULTILINE,
@@ -100,27 +108,70 @@ _SCRIPT_SUFFIXES = {
 _DOCUMENT_SUFFIXES = {".md", ".markdown", ".mdc"}
 
 
-def _shell_names(text: str) -> Iterator[str]:
-    """Scan commands inside substitutions while skipping literal shell text."""
-    closing: list[str] = []
+def _shell_matches(
+    text: str, closing: list[str], outer: re.Pattern[str] = _SHELL
+) -> Iterator[re.Match[str]]:
+    """Yield calls and redirections, carrying quote state across header lines."""
     position = 0
     while position < len(text):
-        syntax = _SHELL_QUOTES.get(closing[-1], _SHELL) if closing else _SHELL
-        match = syntax.search(text, position)
-        if not match:
+        syntax = _SHELL_QUOTES.get(closing[-1], _SHELL) if closing else outer
+        if not (match := syntax.search(text, position)):
             break
         position = match.end()
         delimiter = match[0]
         if match.lastgroup:
-            yield match[match.lastgroup]
-        elif closing and delimiter == closing[-1]:
+            if match.lastgroup != "marker" or "))" not in closing:  # Skip left shifts.
+                yield match
+        elif closing and delimiter == closing[-1][-1]:
             closing.pop()
-        elif delimiter in ('"', "'", "`"):
+        elif delimiter in ('"', "'", "$'", "`"):
             closing.append(delimiter)
         elif delimiter in ("$(", "("):
-            closing.append(")")
-    # A stray quote in heredoc text must not hide later commands.
-    if "\n" in text and not _SHELL_QUOTES.keys().isdisjoint(closing):
+            closing.append("))" if text.startswith("((", position - 2) else ")")
+
+
+def _strip_heredocs(text: str) -> tuple[str, list[str]]:
+    """Blank heredocs in declaration order and retain only expanding bodies."""
+    lines = text.split("\n")
+    closing: list[str] = []
+    bodies: list[str] = []
+    pending: list[re.Match[str]] = []
+    index = 0
+    while index < len(lines):
+        pending.extend(_shell_matches(lines[index], closing))
+        index += 1
+        if pending and pending[-1]["continued"]:
+            pending.pop()
+            continue
+        for match in pending:
+            if not (marker := match["marker"]):
+                continue
+            end = shlex.split(marker)[0]
+            start = index
+            while index < len(lines):
+                line = lines[index].removesuffix("\r")
+                index += 1
+                if (line.lstrip("\t") if match["tabs"] else line) == end:
+                    if marker == end:
+                        bodies.append("\n".join(lines[start : index - 1]))
+                    lines[start:index] = [""] * (index - start)
+                    break
+        pending.clear()
+    return "\n".join(lines), bodies
+
+
+def _shell_names(text: str, outer: re.Pattern[str] = _SHELL) -> Iterator[str]:
+    """Scan commands inside substitutions while skipping literal shell text."""
+    if outer is _SHELL and "<<" in text:
+        text, bodies = _strip_heredocs(text)
+        for body in bodies:
+            yield from _shell_names(body, _HEREDOC_EXPANSIONS)
+    closing: list[str] = []
+    for match in _shell_matches(text, closing, outer):
+        if name := match["name"] or match["bare"]:
+            yield name
+    # Recover commands after an unmatched shell quote.
+    if outer is _SHELL and "\n" in text and _SHELL_QUOTES.keys() & set(closing):
         for line in text.splitlines():
             yield from _shell_names(line)
 
