@@ -1,6 +1,6 @@
 """Apply a vendor's path exclusions to its package declarations (ADR 0012)."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from pathlib import PurePosixPath
 
@@ -21,6 +21,13 @@ from ai_skills_engine.registry.exclusions import (
 from ai_skills_engine.registry.path_exclusion import PathExclusion
 
 type Declarations = tuple[tuple[Package, dict[str, str]], ...]
+
+
+def _items(declarations: Declarations) -> Iterator[Capability | Resource]:
+    """Yield every declared capability and resource across packages."""
+    for package, _ in declarations:
+        yield from package.capabilities
+        yield from package.resources
 
 
 def _marker(item: Capability | Resource) -> str | None:
@@ -213,14 +220,10 @@ def apply_exclusions(
     artifact_files = _reject_artifact_resources(
         vendor=vendor, exclusions=exclusions, declarations=found
     )
-    items: list[Capability | Resource] = []
-    for package, _ in found:
-        items.extend(package.capabilities)
-        items.extend(package.resources)
     require_matched(
         vendor=vendor.id,
         exclusions=exclusions,
-        items=((item.path, _marker(item)) for item in items),
+        items=((item.path, _marker(item)) for item in _items(found)),
         delivered=artifact_files,
     )
     excluded: set[ExcludedItem] = set()
@@ -256,21 +259,19 @@ def apply_exclusions(
         )
         for package, aliases in found
     )
-    # A skill ships its entire directory, including items declared by other packages.
-    kept_skills = {
-        item.path
-        for package, _ in filtered
-        for item in package.capabilities
-        if item.role == Role.SKILL
+    # Directory payloads also ship items declared by other packages.
+    kept = {
+        item.path: "skill" if _marker(item) == SKILL_MARKER else "item"
+        for item in _items(filtered)
     }
     removed = tuple(sorted(excluded))
     for entry in removed:
         for parent in PurePosixPath(entry.path).parents:
-            if str(parent) in kept_skills:
+            if noun := kept.get(str(parent)):
                 raise ValueError(
                     f"vendor {vendor.id}: exclusion {entry.exclusion!r} covers "
-                    f"{entry.path!r} inside the delivered skill {str(parent)!r}; "
-                    "exclude the whole skill or drop the exclusion"
+                    f"{entry.path!r} inside the delivered {noun} {str(parent)!r}; "
+                    f"exclude the whole {noun} or drop the exclusion"
                 )
     _reject_broken_dependencies(
         vendor=vendor,

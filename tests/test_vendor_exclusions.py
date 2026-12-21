@@ -27,6 +27,7 @@ from ai_skills_engine.lockfile import dumps, loads, read_lock
 from ai_skills_engine.lockmodel.filters import Filters
 from ai_skills_engine.manifest.capability import Capability
 from ai_skills_engine.manifest.edit import dump_document
+from ai_skills_engine.manifest.identity import Role
 from ai_skills_engine.manifest.legacy import legacy_documents, render_legacy
 from ai_skills_engine.manifest.load import load_manifest, read_document
 from ai_skills_engine.manifest.package import Package
@@ -1037,6 +1038,56 @@ def test_imported_resource_inside_kept_skill_cannot_be_excluded(pattern: str) ->
     assert_that([item.path for item in excluded]).is_equal_to(
         ["skills/foo", "skills/foo/scripts/run.py"]
     )
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        Resource(id="secret", path="shared/secret.md"),
+        Capability(id="a", path="shared/agents/a.md", role=Role.SPECIALIST),
+        Capability(id="s", path="shared/skills/s"),
+    ],
+    ids=["resource", "agent", "skill"],
+)
+def test_exclusion_inside_kept_directory_resource(item: Capability | Resource) -> None:
+    """A kept directory ships nested declarations from other packages."""
+    vendor = ManifestVendor(
+        id="vendor",
+        repo="upstream/skills",
+        sha=PIN,
+        exclude=(PathExclusion(path=item.path, reason="Unused."),),
+    )
+    nested = Package(
+        id="nested",
+        capabilities=(item,) if isinstance(item, Capability) else (),
+        resources=(item,) if isinstance(item, Resource) else (),
+    )
+    directory = Package(id="data", resources=(Resource(id="data", path="shared"),))
+    with pytest.raises(ValueError, match="delivered item 'shared'.*whole item"):
+        apply_exclusions(
+            vendor=vendor, declarations=((directory, {}), (nested, {})), imported=True
+        )
+
+
+def test_exclusion_of_directory_sibling_with_common_prefix() -> None:
+    """A shared name prefix does not make one directory a parent."""
+    vendor = ManifestVendor(
+        id="vendor",
+        repo="upstream/skills",
+        sha=PIN,
+        exclude=(PathExclusion(path="shared-other", reason="Unused."),),
+    )
+    package = Package(
+        id="data",
+        resources=(
+            Resource(id="data", path="shared"),
+            Resource(id="other", path="shared-other"),
+        ),
+    )
+    _, excluded = apply_exclusions(
+        vendor=vendor, declarations=((package, {}),), imported=True
+    )
+    assert_that([entry.path for entry in excluded]).is_equal_to(["shared-other"])
 
 
 def test_matching_5000_items_against_51_exclusions_is_fast() -> None:

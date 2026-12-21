@@ -479,9 +479,10 @@ exclude:
 - An exclusion never removes part of a delivered item. Vendor files depend on
   each other (shared scripts, skills that call skills, commands quoted in
   prose), so dropping one file out of preference is unsafe. A path inside a
-  delivered skill fails with "exclude the whole skill, or use a security
-  exclusion". Security exclusions, which drop an unsafe item together with
-  everything that depends on it, are tracked in
+  delivered skill fails with "exclude the whole skill or drop the
+  exclusion". The same rule applies to directory resources. Security exclusions,
+  which drop an unsafe item together with everything that depends on it, are
+  tracked in
   [#755](https://github.com/lgtm-hq/ai-skills/issues/755).
 - Exclusions apply to skills discovered by `skills: '*'` or by `skillRoots`, and
   to every item a vendor's own manifest declares. An exclusion covering an item
