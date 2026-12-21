@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
+from importlib.util import resolve_name
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
@@ -30,7 +31,7 @@ _MODULE = re.compile(
     r"""\b\s*\(?\s*(?:(?:name|mod_name)\s*=\s*)?['"]?"""
     r"""|(?<!\w)-m(?:['"]?[,\s]+['"]?)?)([\w./-]+)"""
 )
-_IMPORT = re.compile(r"\bimport\b\s*\(?")
+_IMPORT = re.compile(r"(?:\bfrom\s+([\w.]+)\s+)?\bimport\b\s*\(?")
 _IMPORT_NAME = re.compile(
     r"""(?:\s|\\\r?\n|#[^\n]*\n)*['"]?([\w./-]+)(?:\s+as\s+\w+)?\s*(,?)"""
 )
@@ -38,7 +39,7 @@ _TOKEN = re.compile(r"[\w./-]+")
 _CALL = re.compile(
     r"(?:\b(?:uses?|calls?|invokes?|runs?|loads?|requires?|spawns?|delegates?\s+to)"
     r"\s+(?:the\s+)?|\b(?:skill|agent)(?:\s*[:(=]\s*|\s+)"
-    r"|\bskill\s+tool\s+with\s+|/[\w.-]+:|`)[\[(]*$",
+    r"|\bskill\s+tool\s+with\s+|(?:/|\bskill\()[\w.-]+:|`)[\[(]*$",
     re.IGNORECASE,
 )
 _MARKERS = ('"', "'", "**")
@@ -138,13 +139,18 @@ def _module_targets(token: str, modules: Index, directory: str) -> set[str] | No
     """
     if "/" in token:
         return None
-    module = token.strip(".")
-    # Prefer a sibling module or package over a vendor-wide stem match.
-    return (
-        modules.get(f"{directory}.{module}")
-        or modules.get(module)
-        or modules.get(module.rsplit(".", 1)[-1])
-    )
+    fallback = modules.get(token.rsplit(".", 1)[-1])
+    if token.startswith("."):
+        try:
+            return modules.get(resolve_name(token, directory)) or fallback
+        except ImportError:
+            # Beyond the indexed package, keep every plausible module owner.
+            return fallback
+    # Prefer the exact vendor path for a qualified import. A script can also
+    # import a complete package path relative to its own directory.
+    if "." in token and (qualified := modules.get(token)):
+        return qualified
+    return modules.get(f"{directory}.{token}") or fallback
 
 
 def _references(
@@ -179,9 +185,12 @@ def _references(
     # Follow the import list through aliases, comments and line continuations.
     # An unrelated identifier such as def __init__ is never a module lookup.
     for statement in _IMPORT.finditer(text):
+        prefix = statement[1] or ""
+        if prefix and not prefix.endswith("."):
+            prefix += "."
         position = statement.end()
         while item := _IMPORT_NAME.match(text, position):
-            if candidates := _module_targets(item[1], modules, directory):
+            if candidates := _module_targets(prefix + item[1], modules, directory):
                 yield candidates
             if not item[2]:
                 break

@@ -548,6 +548,7 @@ def test_required_legal_text_cannot_restore_a_security_exclusion(
         'Call the Skill tool with "convert-files".',
         'Call the Skill tool twice, for "other" and "convert-files".',
         "Invoke Skill(convert-files).",
+        "Invoke Skill(vendor:convert-files).",
         'Skill(skill="convert-files")',
         "Run /skills:convert-files before this.",
         "Run `/vendor:convert-files` first.",
@@ -700,19 +701,89 @@ def test_package_import_reaches_initializer(tmp_path: Path, body: str) -> None:
     )
 
 
-@pytest.mark.parametrize("sibling", ["helper.py", "helper/__init__.py"])
-def test_sibling_import_precedes_unrelated_module(tmp_path: Path, sibling: str) -> None:
+@pytest.mark.parametrize(
+    ("sibling", "body"),
+    [
+        ("helper.py", "import helper"),
+        ("helper/__init__.py", "import helper"),
+        ("helper.py", "from . import helper"),
+        ("core/helper.py", "from core.helper import main"),
+    ],
+)
+def test_sibling_import_precedes_unrelated_module(
+    tmp_path: Path, sibling: str, body: str
+) -> None:
     """An import beside a local helper must not bind another skill's helper."""
     tree = _tree(tmp_path / "source", "unsafe", "caller", "x", "y")
     (tree / "skills/unsafe/helper.py").write_text("pass")
     local = tree / "skills/caller" / sibling
     local.parent.mkdir(exist_ok=True)
     local.write_text("pass")
-    (tree / "skills/caller/run.py").write_text("import helper")
+    (tree / "skills/caller/run.py").write_text(body)
     root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/unsafe")])
     result = load_inventory(root, vendor_roots={"vendor": tree})
     assert_that([row.path for row in result.excluded]).is_equal_to(["skills/unsafe"])
     assert_that([cap.id.name for cap in result.capabilities]).contains("caller")
+
+
+@pytest.mark.parametrize(
+    ("directory", "body"),
+    [
+        ("pkg/sub", "from .. import helper"),
+        ("pkg/sub", "from ..helper import main"),
+        ("pkg/sub/nested", "from ...helper import main"),
+    ],
+)
+def test_parent_import_ignores_sibling(
+    tmp_path: Path, directory: str, body: str
+) -> None:
+    """A same-named sibling must not hide a dependency on a parent resource."""
+    tree = _tree(tmp_path / "source", "caller", "x", "y", "z")
+    (tree / directory).mkdir(parents=True)
+    (tree / "pkg/helper.py").write_text("def main(): pass")
+    (tree / directory / "helper.py").write_text("pass")
+    (tree / directory / "run.py").write_text(body)
+    root = _consumer(
+        tmp_path / "consumer",
+        [dict(UNSAFE, path="pkg/helper.py")],
+        artifactResources={
+            "version": 1,
+            "resources": [
+                {"id": "parent-helper", "path": "pkg/helper.py"},
+                {"id": "sub-helper", "path": f"{directory}/helper.py"},
+                {"id": "runner", "path": f"{directory}/run.py"},
+            ],
+            "bindings": {"skill/caller": ["parent-helper", "sub-helper", "runner"]},
+        },
+    )
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([row.path for row in result.excluded]).is_equal_to(
+        ["pkg/helper.py", f"{directory}/run.py", "skills/caller"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "shadow"),
+    [
+        ("from skills.unsafe import helper", "helper.py"),
+        ("import skills.unsafe.helper", "skills/unsafe/helper.py"),
+    ],
+)
+def test_qualified_import_ignores_sibling(
+    tmp_path: Path, body: str, shadow: str
+) -> None:
+    """Only the named package supplies the imported helper."""
+    tree = _tree(tmp_path / "source", "unsafe", "caller", *list("abcde"))
+    (tree / "skills/unsafe/helper.py").write_text("pass")
+    local = tree / "skills/caller" / shadow
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.write_text("pass")
+    (tree / "skills/caller/run.py").write_text(body)
+    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/unsafe")])
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([row.path for row in result.excluded]).is_equal_to(
+        ["skills/caller", "skills/unsafe"]
+    )
 
 
 @pytest.mark.parametrize("stem", ["__init__", "__main__", "clean"])
@@ -1073,12 +1144,16 @@ def test_local_script_import_and_alias_chain(tmp_path: Path) -> None:
     )
 
 
-def test_ambiguous_module_in_kept_script_blocks(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "body",
+    ["import helper", "from missing.pkg import helper", "from ... import helper"],
+)
+def test_ambiguous_module_in_kept_script_blocks(tmp_path: Path, body: str) -> None:
     """Ambiguity about a removed Python module cannot silently leave the caller."""
     tree = _tree(tmp_path / "source", "a", "b", "c", "d")
     for name in ("a", "b"):
         (tree / "skills" / name / "helper.py").write_text("pass")
-    (tree / "skills/c/run.py").write_text("import helper")
+    (tree / "skills/c/run.py").write_text(body)
     root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/a")])
     assert_that(_errors(root, tree)).contains(
         "Cannot resolve security", "skills/c/run.py"
