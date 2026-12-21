@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import replace
+from pathlib import PurePosixPath
 
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.manifest.capability import Capability
@@ -255,6 +256,22 @@ def apply_exclusions(
         )
         for package, aliases in found
     )
+    # A skill ships its entire directory, including items declared by other packages.
+    kept_skills = {
+        item.path
+        for package, _ in filtered
+        for item in package.capabilities
+        if item.role == Role.SKILL
+    }
+    removed = tuple(sorted(excluded))
+    for entry in removed:
+        for parent in PurePosixPath(entry.path).parents:
+            if str(parent) in kept_skills:
+                raise ValueError(
+                    f"vendor {vendor.id}: exclusion {entry.exclusion!r} covers "
+                    f"{entry.path!r} inside the delivered skill {str(parent)!r}; "
+                    "exclude the whole skill or drop the exclusion"
+                )
     _reject_broken_dependencies(
         vendor=vendor,
         publisher=publisher or vendor.id,
@@ -262,4 +279,4 @@ def apply_exclusions(
         filtered=filtered,
         excluded=excluded,
     )
-    return filtered, tuple(sorted(excluded))
+    return filtered, removed

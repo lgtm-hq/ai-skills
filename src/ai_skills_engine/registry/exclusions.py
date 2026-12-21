@@ -19,8 +19,7 @@ with no negation or ordering.
 An exclusion never removes part of a delivered item. ai-skills wraps vendor
 items whole, and their files depend on each other (shared scripts, skills that
 call skills, commands quoted in prose), so dropping one file out of preference
-is unsafe. Removing an unsafe file together with everything that depends on it
-is the job of security exclusions (#755). An exclusion also never removes an
+is unsafe. An exclusion also never removes an
 item the consumer's own mapping names explicitly: edit the mapping instead.
 """
 
@@ -34,7 +33,6 @@ from ai_skills_engine.registry.path_exclusion import PathExclusion
 
 MAX_REASON_LENGTH = 200
 SKILL_MARKER = "SKILL.md"
-SECURITY_EXCLUSIONS = "use a security exclusion (#755)"
 _GLOB_CHARACTERS = frozenset("*?[")
 # C0 and C1 controls, DEL and the Unicode line and paragraph separators: none
 # of them may reach a path or a report line.
@@ -290,7 +288,7 @@ def require_matched(
         raise ValueError(
             f"vendor {vendor}: exclusion {exclusion.path!r} is inside the "
             f"delivered {noun} {inside[0]!r}, and an exclusion never removes part "
-            f"of an item: exclude the whole {noun}, or {SECURITY_EXCLUSIONS}"
+            f"of an item: exclude the whole {noun} or drop the exclusion"
         )
     raise ValueError(
         f"vendor {vendor}: exclusion {exclusion.path!r} matches nothing; "

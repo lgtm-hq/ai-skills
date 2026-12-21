@@ -22,7 +22,7 @@ from ai_skills_engine import cli
 from ai_skills_engine.artifacts.drift import manifest_digest
 from ai_skills_engine.inventory import load_inventory
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
-from ai_skills_engine.inventory.exclusions import apply_exclusions
+from ai_skills_engine.inventory.exclusions import Declarations, apply_exclusions
 from ai_skills_engine.lockfile import dumps, loads, read_lock
 from ai_skills_engine.lockmodel.filters import Filters
 from ai_skills_engine.manifest.capability import Capability
@@ -30,6 +30,7 @@ from ai_skills_engine.manifest.edit import dump_document
 from ai_skills_engine.manifest.legacy import legacy_documents, render_legacy
 from ai_skills_engine.manifest.load import load_manifest, read_document
 from ai_skills_engine.manifest.package import Package
+from ai_skills_engine.manifest.resource_record import Resource
 from ai_skills_engine.manifest.vendor import Vendor as ManifestVendor
 from ai_skills_engine.registry.exclusions import (
     MAX_REASON_LENGTH,
@@ -266,7 +267,7 @@ def test_exclusion_inside_a_delivered_item_points_to_the_rule(
     assert_that(str(error.value)).is_equal_to(
         f"vendor v: exclusion {pattern!r} is inside the delivered {noun} "
         f"{item!r}, and an exclusion never removes part of an item: exclude the "
-        f"whole {noun}, or use a security exclusion (#755)"
+        f"whole {noun} or drop the exclusion"
     )
 
 
@@ -550,7 +551,7 @@ def test_inventory_excludes_a_manifest_vendor_file(tmp_path: Path) -> None:
             (
                 "vendor vendor: exclusion 'skills/keep/notes.md' is inside the "
                 "delivered skill 'skills/keep', and an exclusion never removes part of "
-                "an item: exclude the whole skill, or use a security exclusion (#755)"
+                "an item: exclude the whole skill or drop the exclusion"
             ),
         ),
         (
@@ -912,7 +913,7 @@ def test_bake_escapes_reasons_in_coverage(tmp_path: Path) -> None:
             '"*"',
             (
                 r"exclusion 'skills/keep/notes\.md' is inside the delivered skill "
-                r"'skills/keep'.*use a security exclusion \(#755\)"
+                r"'skills/keep'.*exclude the whole skill or drop the exclusion"
             ),
         ),
         (
@@ -1005,6 +1006,37 @@ def test_repin_coverage_reports_undeclared_skills_below_roots() -> None:
             if item.kind == "not delivered"
         ]
     ).is_equal_to([("skills/extra", "not declared")])
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["skills/foo/scripts/run.py", "skills/foo/scripts", "**/scripts/*.py"],
+)
+def test_imported_resource_inside_kept_skill_cannot_be_excluded(pattern: str) -> None:
+    """A separately declared resource would still ship in the skill payload."""
+    vendor = ManifestVendor(
+        id="vendor",
+        repo="upstream/skills",
+        sha=PIN,
+        exclude=(PathExclusion(path=pattern, reason="Unused."),),
+    )
+    skills = Package(
+        id="skills", capabilities=(Capability(id="foo", path="skills/foo"),)
+    )
+    resources = Package(
+        id="tools", resources=(Resource(id="run", path="skills/foo/scripts/run.py"),)
+    )
+    declarations: Declarations = ((skills, {}), (resources, {}))
+    with pytest.raises(ValueError, match="delivered skill 'skills/foo'.*whole skill"):
+        apply_exclusions(vendor=vendor, declarations=declarations, imported=True)
+
+    whole = replace(vendor, exclude=(PathExclusion(path="skills/foo", reason="Old."),))
+    _, excluded = apply_exclusions(
+        vendor=whole, declarations=declarations, imported=True
+    )
+    assert_that([item.path for item in excluded]).is_equal_to(
+        ["skills/foo", "skills/foo/scripts/run.py"]
+    )
 
 
 def test_matching_5000_items_against_51_exclusions_is_fast() -> None:
