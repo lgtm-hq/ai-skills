@@ -700,6 +700,21 @@ def test_package_import_reaches_initializer(tmp_path: Path, body: str) -> None:
     )
 
 
+@pytest.mark.parametrize("sibling", ["helper.py", "helper/__init__.py"])
+def test_sibling_import_precedes_unrelated_module(tmp_path: Path, sibling: str) -> None:
+    """An import beside a local helper must not bind another skill's helper."""
+    tree = _tree(tmp_path / "source", "unsafe", "caller", "x", "y")
+    (tree / "skills/unsafe/helper.py").write_text("pass")
+    local = tree / "skills/caller" / sibling
+    local.parent.mkdir(exist_ok=True)
+    local.write_text("pass")
+    (tree / "skills/caller/run.py").write_text("import helper")
+    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/unsafe")])
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([row.path for row in result.excluded]).is_equal_to(["skills/unsafe"])
+    assert_that([cap.id.name for cap in result.capabilities]).contains("caller")
+
+
 @pytest.mark.parametrize("stem", ["__init__", "__main__", "clean"])
 def test_method_names_are_not_imports(tmp_path: Path, stem: str) -> None:
     """Method definitions must not resolve to same-named files in other skills."""
