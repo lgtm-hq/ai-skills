@@ -14,7 +14,6 @@ npm/ai-skills/data/plugins-baked
 .claude-plugin/marketplace.json
 .cursor-plugin/marketplace.json
 .agents/plugins/marketplace.json
-vendors.yaml
 vendor-indexes/
 NOTICE.md
 npm/ai-skills/data/

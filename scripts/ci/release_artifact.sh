@@ -13,7 +13,7 @@ build)
   uv run ai-skills-engine build
   ;;
 assemble)
-  cp LICENSE NOTICE.md bundles.yaml dist/runtime/*.tgz dist/artifacts/
+  cp LICENSE NOTICE.md ai-skills.yaml dist/runtime/*.tgz dist/artifacts/
   ;;
 upload)
   : "${BUNDLE:?missing provenance bundle}"
@@ -47,7 +47,7 @@ upload)
   if [[ -f dist/artifacts/SHA256SUMS ]]; then
     (cd dist/artifacts && sha256sum --check SHA256SUMS)
     assets=(dist/artifacts/*.tar* dist/artifacts/*.tgz* dist/artifacts/LICENSE*
-      dist/artifacts/NOTICE.md* dist/artifacts/bundles.yaml* dist/artifacts/SHA256SUMS
+      dist/artifacts/NOTICE.md* dist/artifacts/ai-skills.yaml* dist/artifacts/SHA256SUMS
       dist/artifacts/index.json.* dist/artifacts/index.json)
   fi
   # Reject a partial previous generation before uploading anything. The

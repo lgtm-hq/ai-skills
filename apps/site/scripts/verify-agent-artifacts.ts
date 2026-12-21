@@ -6,8 +6,7 @@
  * - the provenance stamp on llms.txt, the packets and catalog.json, which must
  *   equal this build's version, commit and channel (no stale stamps);
  * - catalog.json against its schema and against the published
- *   catalog.schema.json, and its counts against bundles.yaml,
- *   vendors.yaml and skills/*\/SKILL.md, plus the count sentence in llms.txt
+ *   catalog.schema.json, and its counts against ai-skills.yaml and skills/*\/SKILL.md, plus the count sentence in llms.txt
  *   and the count on the skills page;
  * - 1:1 parity between Markdown-sourced HTML routes and their .md mirrors: each
  *   page's alternate must name its own mirror, and each mirror must be
@@ -53,22 +52,20 @@ export interface SourceCounts {
 
 /** Count packages, skills and vendors straight from the repository sources. */
 export function sourceCounts(repoRoot: string): SourceCounts {
-  const bundles = parse(readFileSync(join(repoRoot, "bundles.yaml"), "utf8")) as {
-    groups?: Record<string, unknown>;
-    ungrouped?: unknown[];
-  };
-  const vendors = parse(readFileSync(join(repoRoot, "vendors.yaml"), "utf8")) as {
-    vendors?: unknown[];
+  const manifest = parse(readFileSync(join(repoRoot, "ai-skills.yaml"), "utf8")) as {
+    packages: { "x-legacy-ungrouped"?: boolean; capabilities: unknown[] }[];
+    vendors: unknown[];
   };
   const skillsDir = join(repoRoot, "skills");
   const skills = readdirSync(skillsDir).filter((name) =>
     existsSync(join(skillsDir, name, "SKILL.md")),
   );
   return {
-    bundles: Object.keys(bundles.groups ?? {}).length,
+    bundles: manifest.packages.filter((entry) => !entry["x-legacy-ungrouped"]).length,
     skills: skills.length,
-    ungrouped: (bundles.ungrouped ?? []).length,
-    vendors: (vendors.vendors ?? []).length,
+    ungrouped:
+      manifest.packages.find((entry) => entry["x-legacy-ungrouped"])?.capabilities.length ?? 0,
+    vendors: manifest.vendors.length,
   };
 }
 
@@ -286,7 +283,10 @@ export function resolveSiteLink(
     }
     if (absolute.origin !== SITE_ORIGIN) return { kind: "external" };
     if (!absolute.pathname.startsWith(PRODUCTION_BASE)) {
-      return { kind: "problem", problem: `${href} resolves outside the base ${PRODUCTION_BASE}` };
+      return {
+        kind: "problem",
+        problem: `${href} resolves outside the base ${PRODUCTION_BASE}`,
+      };
     }
     const rest = `${absolute.pathname.slice(PRODUCTION_BASE.length)}${absolute.search}${absolute.hash}`;
     local = `${base}${rest}`;

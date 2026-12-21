@@ -351,3 +351,62 @@ test("the launcher removes a managed Cursor bundle and restores it on rollback",
   expect(sk("rollback", "--global").status).toBe(0);
   expect(readFileSync(file, "utf8")).toBe(before);
 }, 30000);
+
+test("migrate, update from an artifact, and roll back both generations", async () => {
+  const home = join(await realpath(engine.root), "legacy-home");
+  const env = { ...engine.env, HOME: home, USERPROFILE: home };
+  const sk = (...args: string[]) =>
+    invoke([process.execPath, join(PACKAGE_ROOT, "bin/skill.ts"), ...args], env);
+  const root = join(home, ".cursor/skills");
+  const file = join(root, "peer/SKILL.md");
+  const lock = join(home, ".ai-skills/lock.json");
+  const receipt = join(home, ".ai-skills/state/user/receipt.json");
+  const old = "original gateway skill";
+  await mkdir(join(root, "peer"), { recursive: true });
+  await mkdir(join(home, ".ai-skills"));
+  await writeFile(file, old);
+  const original = JSON.stringify({
+    version: 2,
+    scope: "global",
+    gatewayVersion: "0.33.0",
+    plugins: {
+      tools: {
+        repo: "fixture/artifacts",
+        sha: "v0.33.0",
+        vendor: "fixture",
+        version: "0.33.0",
+        installedAt: "2026-07-10T17:00:00.000Z",
+        projector: "explode",
+        agents: {
+          "claude-code": { root: "cli:claude-code", files: {}, projector: "native" },
+          cursor: {
+            root,
+            files: { "peer/SKILL.md": createHash("sha256").update(old).digest("hex") },
+          },
+        },
+      },
+    },
+  });
+  await writeFile(lock, original);
+  expect(sk("update", "--global").status).toBe(0);
+  expect(existsSync(receipt)).toBeTrue();
+  expect(readFileSync(file, "utf8")).toBe(old);
+  const update = () => sk("update", "--global", "--artifacts", GOLDEN);
+  await writeFile(file, "local edit");
+  expect(update().status).toBe(1);
+  expect(readFileSync(file, "utf8")).toBe("local edit");
+  await writeFile(file, old);
+  expect(update().status).toBe(0);
+  expect(readFileSync(file, "utf8")).not.toBe(old);
+  const migrated = JSON.parse(readFileSync(receipt, "utf8"));
+  expect(migrated.plugins.tools.agents["claude-code"]).toMatchObject({
+    root: "cli:claude-code",
+    hostScope: "user",
+    mode: "native-plugin",
+  });
+  expect(sk("rollback", "--global").status).toBe(0);
+  expect(readFileSync(file, "utf8")).toBe(old);
+  expect(sk("rollback", "--global").status).toBe(0);
+  expect(readFileSync(lock, "utf8")).toBe(original);
+  expect(existsSync(receipt)).toBeFalse();
+}, 30000);

@@ -216,8 +216,8 @@ export async function recoverPending(
       join(txn.intent.scopeDir, "receipt.json"),
       txn.intent.scope,
     );
-    if (receipt?.txn === txn.id) {
-      await archive(txn, receipt);
+    if (receipt?.txn === txn.id || (!receipt && txn.intent.next.restoreLegacy)) {
+      await archive(txn, receipt ?? txn.intent.next.restore!);
       report(`recovery\t${txn.id}\tcommitted\tarchived the committed transaction`);
       continue;
     }
@@ -267,7 +267,10 @@ async function transact(
 ): Promise<Receipt> {
   const hooks = args.hooks ?? {};
   const txn = await JournalTxn.open({
-    base: { generation: session.receipt?.generation ?? 0, txn: session.receipt?.txn ?? null },
+    base: {
+      generation: session.receipt?.generation ?? 0,
+      txn: session.receipt?.txn ?? null,
+    },
     baseState: { plugins: session.view.plugins, receipt: session.receipt },
     journalRoot: join(stateRoot(session.env), "journal"),
     keepGenerations: args.keepGenerations ?? DEFAULT_KEEP_GENERATIONS,
@@ -326,10 +329,13 @@ async function transact(
 async function commit(txn: JournalTxn, report: (line: string) => void): Promise<Receipt> {
   const base = await txn.baseState();
   const receipt = buildReceipt(txn, base.receipt);
-  await writeDurable(
-    join(txn.intent.scopeDir, "receipt.json"),
-    `${JSON.stringify(receipt, null, 2)}\n`,
-  );
+  const path = join(txn.intent.scopeDir, "receipt.json");
+  if (txn.intent.kind === "rollback" && txn.intent.next.restoreLegacy) {
+    await rm(path);
+    await fsyncPath(txn.intent.scopeDir);
+  } else {
+    await writeDurable(path, `${JSON.stringify(receipt, null, 2)}\n`);
+  }
   try {
     await archive(txn, receipt);
   } catch (error) {
@@ -349,7 +355,10 @@ async function archive(txn: JournalTxn, receipt: Receipt): Promise<void> {
   const generations = join(txn.intent.scopeDir, "generations");
   if (txn.intent.kind === "rollback") {
     if (txn.intent.rollbackOf !== undefined) {
-      await rm(join(generations, String(txn.intent.rollbackOf)), { force: true, recursive: true });
+      await rm(join(generations, String(txn.intent.rollbackOf)), {
+        force: true,
+        recursive: true,
+      });
     }
     await txn.discard();
   } else {
@@ -393,7 +402,10 @@ export function buildReceipt(txn: JournalTxn, base: Receipt | null): Receipt {
   if (intent.kind === "rollback" && intent.next.restore) {
     return { ...intent.next.restore, committedAt, txn: intent.txn };
   }
-  const paths: Record<string, OwnedPath> = { ...base?.paths };
+  const paths: Record<string, OwnedPath> = {
+    ...base?.paths,
+    ...intent.next.importedPaths,
+  };
   let registrations: HostRegistration[] = [...(base?.registrations ?? [])];
   for (const { index, item } of txn.doneOps()) {
     const op = item.op;
@@ -443,6 +455,7 @@ export function buildReceipt(txn: JournalTxn, base: Receipt | null): Receipt {
         break;
     }
   }
+  const legacyLockHash = intent.next.legacyLockHash ?? base?.legacyLockHash;
   const owners = new Set(Object.keys(intent.next.plugins));
   // Shared content a removed plugin wrote but a remaining one still uses
   // (a skill store) passes to that consumer with its recorded hashes.
@@ -459,6 +472,7 @@ export function buildReceipt(txn: JournalTxn, base: Receipt | null): Receipt {
         owners.has(aliasOwner(key)),
       ),
     ),
+    ...(legacyLockHash ? { legacyLockHash } : {}),
     artifactDigest: intent.next.artifactDigest,
     committedAt,
     configKeys: Object.fromEntries(
@@ -467,7 +481,10 @@ export function buildReceipt(txn: JournalTxn, base: Receipt | null): Receipt {
       ),
     ),
     fingerprints: {
-      adapters: { ...base?.fingerprints.adapters, ...intent.next.fingerprints.adapters },
+      adapters: {
+        ...base?.fingerprints.adapters,
+        ...intent.next.fingerprints.adapters,
+      },
       policy: intent.next.fingerprints.policy,
     },
     gatewayVersion: getPackageVersion(),

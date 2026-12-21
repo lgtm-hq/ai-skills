@@ -7,11 +7,11 @@
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
     "digest": "sha256:b960abb2b02dab8cb828e0772827016baf33640da54126587c8c7f2c7a0d29e7",
-    "inputsDigest": "sha256:a18f0cf796f20c384bbad9c822b1ce02575ed57476df165351351d605cd834f6"
+    "inputsDigest": "sha256:5d5ea55b84c8d5755d53f89ecee68975d55da2792c014ae5ec41c66f147ff4ff"
   },
   "packages": [
     {
-      "artifactDigest": "sha256:3dab9ffae82c9471a0283b68e93fab98f1f58e007053595b7a5837bb2a6a2989",
+      "artifactDigest": "sha256:a5a82d1f945934019f97b899a70079fae9cbbf4e4a295825a5c2558817c916e5",
       "capabilities": [
         {
           "closure": [
@@ -58,7 +58,7 @@
       "version": "03ee161"
     },
     {
-      "artifactDigest": "sha256:9961370d2b7e2d20d4dda6a99992524f47024f3d08407ff9cc487f11906ea84a",
+      "artifactDigest": "sha256:db0aea1e51c46189ff52bc90fedbc95ce54a7e777dea45e8f37f41f61bddca03",
       "capabilities": [
         {
           "closure": [
@@ -101,7 +101,7 @@
       "version": "03ee161"
     },
     {
-      "artifactDigest": "sha256:4dad5d0ee2ac0a85d39a851ca11b3896bd8469a5ec89df57ed34b75af863529e",
+      "artifactDigest": "sha256:4d9ed6f82dc2f5ffee58b66e44a9bbfce6fec1a270d8de9c874f3d5e02aa8928",
       "capabilities": [
         {
           "closure": [
@@ -348,7 +348,7 @@
       "version": "03ee161"
     },
     {
-      "artifactDigest": "sha256:846b6502f3ade79d06e79160043d0e8c4bcb89678b54c4112e1ec3c14626a02c",
+      "artifactDigest": "sha256:d06ab0d7683d62a66d6fd1a157395401a634f6851c518987c522acce407304ff",
       "capabilities": [
         {
           "closure": [
@@ -391,7 +391,7 @@
       "version": "c82f95b"
     },
     {
-      "artifactDigest": "sha256:e91f0e5111f0b75333f314041616962e7198d7ee2902435b66f50c4db48baa20",
+      "artifactDigest": "sha256:853024becf07e60acd7b216c51176028c80336bb88a31c521b1943bf7975d2c1",
       "capabilities": [
         {
           "closure": [
@@ -536,7 +536,7 @@
       "version": "c82f95b"
     },
     {
-      "artifactDigest": "sha256:69babcde45dd5be0370b40565d829c740fc05d4ef5c6f56a902105cd0ffafbbc",
+      "artifactDigest": "sha256:776278ea96e011233d7f708a73c179635d0f5ae011df0b9170d8f40875ea10f1",
       "capabilities": [
         {
           "closure": [
@@ -953,7 +953,7 @@
       "version": "c82f95b"
     },
     {
-      "artifactDigest": "sha256:329771df506316baca8f00116c7842e55e93f81ffded5e9c82722da3d3bcd0b6",
+      "artifactDigest": "sha256:aae9ce352b2f79388dbf1b4db552b1c39dedf58e4568e8f8c91fedcfea03b558",
       "capabilities": [
         {
           "closure": [
@@ -2620,7 +2620,7 @@
       "version": "15581d1"
     },
     {
-      "artifactDigest": "sha256:1db41296e453a423f85c3e916abcaacd043c8d7765f7b76fe86fd3d6510ebd9b",
+      "artifactDigest": "sha256:84e240120d349125ce56865946d7f083de7edd9c2bcb537b8c1949156da467e3",
       "capabilities": [
         {
           "closure": [
@@ -4536,7 +4536,7 @@
       "version": "7500f69"
     },
     {
-      "artifactDigest": "sha256:8ac17e274adc8f60059e4b93b5159252abdf2fb9ff090e245d5e055985c21f80",
+      "artifactDigest": "sha256:fc0210efb4e7bd21e230645265566a60d74ae369f6a3e970817b0378d789f985",
       "capabilities": [
         {
           "closure": [
@@ -4665,7 +4665,7 @@
       "version": "0.36.0"
     },
     {
-      "artifactDigest": "sha256:446bc04f5c8b7cbfc577d1308fae2c5ff9730b33ed78f59d0390420808d30e90",
+      "artifactDigest": "sha256:4177f33177d0efd2f556640f6bfe29d4b80ae9cc5b076bc6888487f969a1b0f6",
       "capabilities": [
         {
           "closure": [
@@ -4818,7 +4818,7 @@
       "version": "0.36.0"
     },
     {
-      "artifactDigest": "sha256:4e6081a77fd4812ad1512762dc40761e6c670aa0c919ffe27f1d086f4671eafa",
+      "artifactDigest": "sha256:8542b51019b97c74c7c294881745db5bd8e8c049c616b0e8e8796a6b439d084e",
       "capabilities": [
         {
           "closure": [
@@ -5019,7 +5019,7 @@
       "version": "0.36.0"
     },
     {
-      "artifactDigest": "sha256:a7de37901c31462d6ad0fa10bdf1edc6791079859773b8a3c15b30ccd03f3f4c",
+      "artifactDigest": "sha256:5e09d5d6671c1ed4e63fab16afd7a62f2c1b595a31a0fc7b905307b5b5bd5a2a",
       "capabilities": [
         {
           "closure": [
@@ -5076,7 +5076,7 @@
       "version": "0.36.0"
     },
     {
-      "artifactDigest": "sha256:857a6ef278ffe4e800354eb98a6fddb6f2e90bdbdf2d58c02a43d3ab4e9d0a16",
+      "artifactDigest": "sha256:5cd2e6cf72306d93fbc87eeaabe67d8844a792dfdb9af366845737dc7001161f",
       "capabilities": [
         {
           "closure": [
@@ -5205,7 +5205,7 @@
       "version": "0.36.0"
     },
     {
-      "artifactDigest": "sha256:63892b6a476bf4986896924af299dcf85766f7c7051e282f605ea4dab8f03276",
+      "artifactDigest": "sha256:af42d34d953ab978de90b2f91b2ca8163406e2e0e8a202e1cf4b8c51eee90715",
       "capabilities": [
         {
           "closure": [
@@ -5358,7 +5358,7 @@
       "version": "0.36.0"
     },
     {
-      "artifactDigest": "sha256:f6fdef1f8abcf763cc83ca73eca74a71d706dff1160213ceaa516a61ab37aaaa",
+      "artifactDigest": "sha256:b30138f2465c719c7086a5cad0881b4f229d845f17d1e5864a2f1d554a691b15",
       "capabilities": [
         {
           "closure": [
@@ -5463,7 +5463,7 @@
       "version": "0.36.0"
     },
     {
-      "artifactDigest": "sha256:38354ff914af8ef454ee9b1462ea766836dc1df971f6800346b1741487227cd5",
+      "artifactDigest": "sha256:8b4a3cd52b50c7ab5004d191a88d045c32886aa018d06fa966ee7af7cee132ab",
       "capabilities": [
         {
           "closure": [
@@ -5568,7 +5568,7 @@
       "version": "0.36.0"
     },
     {
-      "artifactDigest": "sha256:61edf7df51b2f46a91b136d43d3c074d52a39e605dea6c357b504ff0daab2418",
+      "artifactDigest": "sha256:2c1d3da92e254836e219350950120d04ababf9a91eb9b9400f49ccd5eb8bf58c",
       "capabilities": [
         {
           "closure": [

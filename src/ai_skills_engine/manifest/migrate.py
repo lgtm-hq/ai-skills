@@ -1,5 +1,6 @@
 """One-shot migration of this repository's legacy author registries."""
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -32,11 +33,12 @@ def vendor_declaration(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def migrate(repo_root: Path) -> Path:
+def migrate(repo_root: Path, *, publisher: str | None = None) -> Path:
     """Create the authoritative manifest without modifying legacy files.
 
     Args:
         repo_root: Repository containing both legacy registries.
+        publisher: Publisher slug for an external repository.
 
     Returns:
         Newly written manifest path.
@@ -45,11 +47,26 @@ def migrate(repo_root: Path) -> Path:
         ValueError: If input is invalid or the manifest already exists.
     """
     destination = repo_root / "ai-skills.yaml"
-    if destination.exists():
+    if destination.exists() or destination.is_symlink():
         raise ValueError("ai-skills.yaml already exists; migration is one-shot")
-    load_registry(registry_path=repo_root / "vendors.yaml")
     bundles = read_document(repo_root / "bundles.yaml")
     vendors = read_document(repo_root / "vendors.yaml")
+    load_registry(registry_path=repo_root / "vendors.yaml")
+    if not isinstance(bundles.get("groups"), dict):
+        raise TypeError("bundles.yaml needs a groups mapping")
+    for key, group in bundles["groups"].items():
+        if not isinstance(group, dict) or not isinstance(group.get("skills"), list):
+            raise TypeError(f"bundles.yaml: invalid skills in group {key!r}")
+    aliases = [
+        {
+            "capability": f"{vendor['id']}/{plugin['id']}:skill/{skill}",
+            "action": "rename",
+            "name": name,
+        }
+        for vendor in vendors["vendors"]
+        for plugin in vendor.get("plugins", [])
+        for skill, name in plugin.get("renameSkills", {}).items()
+    ]
     packages: list[dict[str, Any]] = []
     for key, group in bundles["groups"].items():
         package = {
@@ -82,7 +99,12 @@ def migrate(repo_root: Path) -> Path:
         )
     data = {
         "apiVersion": "ai-skills.dev/v1",
-        "publisher": {"id": "lgtm-hq", "repo": "lgtm-hq/ai-skills"},
+        "publisher": (
+            {"id": "lgtm-hq", "repo": "lgtm-hq/ai-skills"}
+            if publisher is None
+            else {"id": re.sub("[^a-z0-9]+", "-", publisher.lower()).strip("-")}
+        ),
+        **({"overrides": {"collisions": aliases}} if aliases else {}),
         "packages": packages,
         "vendors": [vendor_declaration(raw) for raw in vendors["vendors"]],
         "exports": [
@@ -108,5 +130,7 @@ def migrate(repo_root: Path) -> Path:
     findings = validate_document(data)
     if findings:
         raise ValueError(f"Cannot migrate invalid declarations: {findings}")
-    destination.write_text(dump_document(data), encoding="utf-8")
+    rendered = dump_document(data)
+    with destination.open("x", encoding="utf-8") as output:
+        output.write(rendered)
     return destination

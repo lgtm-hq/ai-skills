@@ -79,7 +79,7 @@ None.
 
 ### Digests
 
-- artifactDigest `example/tools` (sha256:a7d37f1774585fcff3ae661f8fe2af6815dbad189dc6ae76efadc65370497a8d -> sha256:272b4319bfdc4208776d674c44195271764bf6d5788d0fbad345fb4a3fbc6280)
+- artifactDigest `example/tools` (sha256:19fc97a0bb213e9c1c0716f331cdafde021fb2af4af07010cf2c8d9d0106172e -> sha256:bf28661c77f58dfea40c8138b9b4b2d5f4d4ae000b5b1991a6e171c2052640b4)
 - treeDigest `example/tools` (sha256:2c67015b9f3b59075d91ab800352e0aca5656eac002236a0f8aa316d5e8df565 -> sha256:696e8c83de8597169b0e39346b9c60c4ac81b77b4ae6543d76a1339fc436c38d)
 
 <!-- ai-skills-repin vendor=example revision=89abcdef0123456789abcdef0123456789abcdef -->

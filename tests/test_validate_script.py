@@ -18,7 +18,6 @@ from ai_skills_engine.lockfile import write_lock
 from ai_skills_engine.lockmodel.lock import Lock
 from ai_skills_engine.lockmodel.manifest_record import ManifestRecord
 from ai_skills_engine.manifest.edit import dump_document
-from ai_skills_engine.manifest.legacy import write_legacy
 from ai_skills_engine.manifest.load import read_document
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -60,7 +59,7 @@ def _copy_validate_script(
         shutil.copy2(src=repo_root / fixture_file, dst=tmp_path / fixture_file)
     (tmp_path / "docs").mkdir()
     shutil.copy2(src=repo_root / "docs/glossary.md", dst=tmp_path / "docs/glossary.md")
-    shutil.copy2(src=repo_root / "vendors.yaml", dst=tmp_path / "vendors.yaml")
+    shutil.copy2(src=repo_root / "ai-skills.yaml", dst=tmp_path / "ai-skills.yaml")
     shutil.copy2(src=repo_root / "NOTICE.md", dst=tmp_path / "NOTICE.md")
     shutil.copytree(
         src=repo_root / "vendor-indexes",
@@ -85,13 +84,10 @@ def _run_validate(
         ``stdout`` and ``stderr`` (``text=True``).
     """
     logger.debug("Running validate.sh cwd={} script={}", cwd, script_path)
-    if (cwd / "skills").is_dir() and (cwd / "vendors.yaml").is_file():
+    if (cwd / "skills").is_dir() and (cwd / "ai-skills.yaml").is_file():
         # Keep the declaration gates real while each existing test independently
         # varies skill/frontmatter inputs. No network or vendor execution occurs.
         names = sorted(path.parent.name for path in (cwd / "skills").glob("*/SKILL.md"))
-        (cwd / "bundles.yaml").write_text(
-            dump_document({"groups": {}, "ungrouped": names})
-        )
         vendors = read_document(REPO_ROOT / "ai-skills.yaml")["vendors"]
         declaration = {
             "apiVersion": "ai-skills.dev/v1",
@@ -112,13 +108,8 @@ def _run_validate(
                 for vendor in vendors
                 for package in vendor["mapping"].get("packages", [])
             ],
-            "x-legacy-format": {
-                name: (cwd / name).read_text()
-                for name in ("bundles.yaml", "vendors.yaml")
-            },
         }
         (cwd / "ai-skills.yaml").write_text(dump_document(declaration))
-        write_legacy(cwd)
         marketplace.main(["--repo-root", str(cwd)])
         # Offline drift gate: the copied manifest and inputs must match the lock.
         write_lock(
@@ -491,6 +482,8 @@ def test_marketplace_gate_follows_the_manifest_not_bundles(
     (tmp_path / "skills").mkdir()
     if manifest:
         (tmp_path / "ai-skills.yaml").write_text("apiVersion: ai-skills.dev/v1\n")
+    else:
+        (tmp_path / "ai-skills.yaml").unlink()
     calls = tmp_path / "uv-calls.txt"
     mock_bin = tmp_path / "bin"
     mock_bin.mkdir()

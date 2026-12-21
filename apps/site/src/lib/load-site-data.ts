@@ -20,12 +20,12 @@ async function load(): Promise<SiteData> {
   const skillIds = new Set(skillEntries.map((entry) => entry.id));
   for (const id of owners.keys()) {
     if (!skillIds.has(id))
-      throw new Error(`bundles.yaml lists "${id}" but skills/${id}/ is missing`);
+      throw new Error(`ai-skills.yaml lists "${id}" but skills/${id}/ is missing`);
   }
   const skills = skillEntries
     .map((entry) => {
       const owner = owners.get(entry.id);
-      if (!owner) throw new Error(`skills/${entry.id}/ is not listed in bundles.yaml`);
+      if (!owner) throw new Error(`skills/${entry.id}/ is not listed in ai-skills.yaml`);
       return {
         id: entry.id,
         name: entry.data.name,

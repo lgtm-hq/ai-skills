@@ -204,7 +204,10 @@ describe("internal and artifact link checks", () => {
       path: "docs/index.html",
       html: '<a href="glossary/#term">x</a><a href="/ai-skills/docs.md">x</a>',
     },
-    { path: "docs/glossary/index.html", html: '<h2 id="term"></h2><a href="https://e.x/#n">x</a>' },
+    {
+      path: "docs/glossary/index.html",
+      html: '<h2 id="term"></h2><a href="https://e.x/#n">x</a>',
+    },
   ];
 
   it("accepts HTML links that resolve", () => {
@@ -258,8 +261,14 @@ describe("internal and artifact link checks", () => {
 describe("Markdown fragments", () => {
   const files = ["docs.md", "docs/artifacts.md", "docs/index.html", "docs/artifacts/index.html"];
   const pages = [
-    { path: "docs/index.html", html: '<h1 id="documentation">D</h1><h2 id="guides">G</h2>' },
-    { path: "docs/artifacts/index.html", html: '<h2 id="a&amp;b">x</h2><h2 id="offline">y</h2>' },
+    {
+      path: "docs/index.html",
+      html: '<h1 id="documentation">D</h1><h2 id="guides">G</h2>',
+    },
+    {
+      path: "docs/artifacts/index.html",
+      html: '<h2 id="a&amp;b">x</h2><h2 id="offline">y</h2>',
+    },
   ];
   const check = (text: string) =>
     artifactLinkProblems(new Map([["docs.md", text]]), pages, files, "/ai-skills/");
@@ -412,7 +421,10 @@ describe("published catalog schema", () => {
     version: "0.34.0",
     commit_sha: SHA,
     channel: "main-unreleased",
-    source: { repository: "https://github.com/lgtm-hq/ai-skills", files: ["bundles.yaml"] },
+    source: {
+      repository: "https://github.com/lgtm-hq/ai-skills",
+      files: ["ai-skills.yaml"],
+    },
     counts: { bundles: 0, skills: 0, ungrouped_skills: 0, vendors: 0 },
     bundles: [],
     ungrouped: [],
@@ -428,7 +440,9 @@ describe("published catalog schema", () => {
     expect(publishedSchemaProblems("{not json", catalog)).toEqual([
       "catalog.schema.json is not valid JSON",
     ]);
-    const altered = JSON.parse(schema) as { properties: { channel: { enum: string[] } } };
+    const altered = JSON.parse(schema) as {
+      properties: { channel: { enum: string[] } };
+    };
     altered.properties.channel.enum = ["released"];
     const problems = publishedSchemaProblems(JSON.stringify(altered), catalog);
     expect(problems[0]).toBe(

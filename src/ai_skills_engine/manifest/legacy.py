@@ -125,6 +125,20 @@ def _check_publication(data: dict[str, Any]) -> None:
         )
 
 
+def catalog_documents(root: Path) -> dict[str, dict[str, Any]]:
+    """Read the authored catalog into the existing bake and npm data shapes.
+
+    Args:
+        root: Repository containing ai-skills.yaml.
+
+    Returns:
+        Package and vendor declarations without writing intermediate files.
+    """
+    path = root / "ai-skills.yaml"
+    load_manifest(path)
+    return legacy_documents(read_document(path))
+
+
 def legacy_documents(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Project manifest declarations to the old consumer-facing shape.
 

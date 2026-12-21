@@ -157,7 +157,7 @@ jobs:
   bake-vendor-plugins:
     needs: quality
     # Real bake (not --check against committed output). Fetches vendor
-    # tarballs at the vendors.yaml pins; coverage lands in the job summary.
+    # tarballs at the ai-skills.yaml pins; coverage lands in the job summary.
     permissions:
       contents: read
       pull-requests: write

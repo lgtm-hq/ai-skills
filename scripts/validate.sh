@@ -26,14 +26,12 @@ Checks:
      use assert_that(...) — pytest.raises contexts remain as-is)
   9. requirements-audit.txt matches the offline uv.lock export used by lintro
      (regenerate via: bash scripts/export-audit-requirements.sh)
-  10. vendors.yaml schema, baked vendor indexes, and NOTICE.md are current via:
+  10. ai-skills.yaml schema, baked vendor indexes, and NOTICE.md are current via:
      uv run python scripts/bake_vendor_indexes.py --check
      (vendor plugin bake is a CI/publish gate, not a committed-tree check)
   11. ai-skills.yaml schema, identities, selectors and maintained terminology
       (uv run ai-skills-engine manifest validate --terminology)
-  12. Generated legacy registries have no byte drift from ai-skills.yaml
-      (uv run ai-skills-engine manifest legacy --check)
-  13. ai-skills.lock matches the manifest, local author inputs and builder
+  12. ai-skills.lock matches the manifest, local author inputs and builder
       (uv run ai-skills-engine lock --check --inputs-only; CI also
       run lock --fetch, lock --check and the offline build)
 EOF
@@ -48,9 +46,6 @@ fi
 errors=0
 
 if ! uv run ai-skills-engine manifest validate --terminology; then
-  errors=$((errors + 1))
-fi
-if ! uv run ai-skills-engine manifest legacy --check; then
   errors=$((errors + 1))
 fi
 if ! uv run ai-skills-engine lock --check --inputs-only; then

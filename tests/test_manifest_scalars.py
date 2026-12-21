@@ -55,7 +55,7 @@ def test_scalar_source_boundary(
     if rejected:
         message = f"/vendors/0/{case['field']}"
         assert_that(capsys.readouterr().out).contains(
-            message, "unquoted", "PyYAML and Renovate", f"{case['field']}: \""
+            message, "unquoted", "PyYAML and Renovate", f'{case["field"]}: "'
         )
         for operation in (
             lambda: load_manifest(path),
@@ -103,6 +103,8 @@ def test_scalar_writers_preserve_strings(tmp_path: Path, case: dict[str, Any]) -
     assert_that(getattr(load_manifest(path).vendors[0], case["field"])).is_equal_to(
         case["value"]
     )
+    assert_that((tmp_path / "vendors.yaml").exists()).is_false()
+    assert_that(write_legacy(tmp_path)).is_zero()
     assert_that(write_legacy(tmp_path, check=True)).is_zero()
     vendors[0].pop("displayRef", None)
     write_vendors(path, vendors)

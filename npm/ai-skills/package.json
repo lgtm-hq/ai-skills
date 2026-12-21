@@ -19,6 +19,7 @@
   "files": [
     "dist/bin/skill.js",
     "dist/lib/runtime.js",
+    "dist/lib/migration.js",
     "dist/lib/paths.js",
     "NOTICE.md",
     "LICENSE"
@@ -30,7 +31,7 @@
   "scripts": {
     "test": "bun test --coverage",
     "build": "tsc -p tsconfig.build.json",
-    "build:launcher": "bun run build"
+    "build:launcher": "bun run build && bun build lib/migration.ts --target=node --format=esm --outfile=dist/lib/migration.js"
   },
   "type": "module",
   "devDependencies": {

@@ -69,12 +69,7 @@ export const catalogSchema = z
 export type Catalog = z.infer<typeof catalogSchema>;
 
 /** Source files the catalog is generated from, relative to the repository root. */
-export const CATALOG_SOURCES = [
-  "bundles.yaml",
-  "vendors.yaml",
-  "skills/*/SKILL.md",
-  "pyproject.toml",
-];
+export const CATALOG_SOURCES = ["ai-skills.yaml", "skills/*/SKILL.md", "pyproject.toml"];
 
 /** Build and validate the machine-readable catalog. */
 export function buildCatalog(data: SiteData): Catalog {

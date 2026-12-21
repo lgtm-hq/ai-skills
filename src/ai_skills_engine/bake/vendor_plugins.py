@@ -55,7 +55,7 @@ from ai_skills_engine.registry.plugin_report import (
     render_coverage_report,
 )
 from ai_skills_engine.registry.plugin_version import plugin_version
-from ai_skills_engine.registry.registry import load_registry
+from ai_skills_engine.registry.registry import catalog_path, load_registry
 from ai_skills_engine.registry.safe_tree import (
     _reject_leftover_backup,
     find_skill_markdown,
@@ -224,7 +224,7 @@ def collect_bake(
         ValueError: If bake validation fails for a reason other than
             unresolved catalog collisions.
     """
-    vendors = load_registry(registry_path=repo_root / "vendors.yaml")
+    vendors = load_registry(registry_path=catalog_path(repo_root))
     trees = dict(vendor_trees) if vendor_trees is not None else {}
     with TemporaryDirectory(dir=repo_root) as temporary_directory:
         temporary_root = Path(temporary_directory)
@@ -415,7 +415,7 @@ def check(*, repo_root: Path) -> int:
             msg = f"Missing generated directory: {baked_root}"
             raise ValueError(msg)
         if not baked_root.is_dir():
-            load_registry(registry_path=repo_root / "vendors.yaml")
+            load_registry(registry_path=catalog_path(repo_root))
             return 0
         _check_baked_output(repo_root=repo_root)
     except _CLI_FAILURES as error:
@@ -1321,7 +1321,7 @@ def _check_baked_output(*, repo_root: Path) -> None:
         ValueError: If the tree does not match the registry or is unsafe.
         json.JSONDecodeError: If a local bake manifest is not JSON.
     """
-    vendors = load_registry(registry_path=repo_root / "vendors.yaml")
+    vendors = load_registry(registry_path=catalog_path(repo_root))
     baked_root = repo_root / PLUGINS_BAKED_DIRNAME
     if not baked_root.is_dir() or baked_root.is_symlink():
         msg = f"Missing generated directory: {baked_root}"
@@ -1387,15 +1387,6 @@ def _check_baked_output(*, repo_root: Path) -> None:
     if lock["ingestChecks"] != actual_ingest:
         raise ValueError("BAKE.json ingestChecks is stale")
     if any(rule.category for vendor in vendors for rule in vendor.exclude):
-        manifest = repo_root / "ai-skills.yaml"
-        if manifest.is_file():
-            from ai_skills_engine.manifest.legacy import legacy_documents
-            from ai_skills_engine.manifest.load import read_document
-
-            expected = legacy_documents(read_document(manifest))["vendors.yaml"]
-            actual = read_document(repo_root / "vendors.yaml")
-            if expected != actual:
-                raise ValueError("Stale security declarations in vendors.yaml")
         # Offline checks have no source trees. Bind the saved closure to the
         # current declarations and rows via bake_lock_vendors below. Publication
         # still computes the graph from the pinned trees on every fresh bake.
@@ -1832,7 +1823,7 @@ def _bake_offline_inputs(*, repo_root: Path, trees: dict[str, Path]) -> None:
     """
     vendors = {
         vendor.id: vendor
-        for vendor in load_registry(registry_path=repo_root / "vendors.yaml")
+        for vendor in load_registry(registry_path=catalog_path(repo_root))
     }
     if unknown := trees.keys() - vendors.keys():
         raise ValueError(f"Unknown --vendor-tree aliases: {sorted(unknown)}")

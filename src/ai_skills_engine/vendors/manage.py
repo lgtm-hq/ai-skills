@@ -33,7 +33,7 @@ from ai_skills_engine.manifest.transaction import (
     snapshot_files,
 )
 from ai_skills_engine.paths import resolve_repo_root
-from ai_skills_engine.registry.registry import load_registry
+from ai_skills_engine.registry.registry import catalog_path, load_registry
 
 _FIELD_ORDER = (
     "id",
@@ -59,19 +59,6 @@ _PLUGIN_FIELD_ORDER = (
     "agents",
 )
 _DEFAULT_DISPLAY_REF = "latest"
-
-
-def _author_registry(repo_root: Path) -> Path:
-    """Select the manifest, retaining compatibility for unmigrated repositories.
-
-    Args:
-        repo_root: Author repository root.
-
-    Returns:
-        Authoritative declaration file.
-    """
-    manifest = repo_root / "ai-skills.yaml"
-    return manifest if manifest.is_file() else repo_root / "vendors.yaml"
 
 
 def _sync_artifacts(*, repo_root: Path, check_only: bool) -> int:
@@ -629,7 +616,7 @@ def _print_summary(*, action: str, vendor_id: str) -> None:
         action: Human-readable verb describing the mutation.
         vendor_id: Vendor slug that was changed.
     """
-    print(f"{action} vendor '{vendor_id}' in vendors.yaml.")
+    print(f"{action} vendor '{vendor_id}' in the catalog.")
     print(
         "Rebaked vendor indexes, plugin trees, and synchronized "
         "ai-skills npm package data.",
@@ -760,7 +747,9 @@ def refresh(*, repo_root: Path) -> None:
     Args:
         repo_root: Repository root containing ``vendors.yaml``.
     """
-    if (repo_root / "ai-skills.yaml").is_file():
+    if (repo_root / "vendors.yaml").is_file() and (
+        repo_root / "ai-skills.yaml"
+    ).is_file():
         legacy.write_legacy(repo_root)
     bake_vendor_indexes.bake(repo_root=repo_root)
     bake_vendor_plugins.bake(repo_root=repo_root)
@@ -779,15 +768,10 @@ def check(*, repo_root: Path) -> int:
     Returns:
         ``0`` when nothing is stale, otherwise ``1``.
     """
-    legacy_status = (
-        legacy.write_legacy(repo_root, check=True)
-        if (repo_root / "ai-skills.yaml").is_file()
-        else 0
-    )
     bake_status = int(bake_vendor_indexes.check(repo_root=repo_root))
     plugin_status = int(bake_vendor_plugins.check(repo_root=repo_root))
     sync_status = _sync_artifacts(repo_root=repo_root, check_only=True)
-    return max(legacy_status, bake_status, plugin_status, sync_status)
+    return max(bake_status, plugin_status, sync_status)
 
 
 def add(
@@ -818,7 +802,7 @@ def add(
     Raises:
         ValueError: If the vendor id already exists in the registry.
     """
-    registry_path = _author_registry(repo_root)
+    registry_path = catalog_path(repo_root)
     vendors = _read_raw_registry(registry_path=registry_path)
     if any(vendor.get("id") == vendor_id for vendor in vendors):
         msg = f"Vendor id already exists: {vendor_id}"
@@ -881,7 +865,7 @@ def update(
     if clear_branch and branch is not None:
         msg = "branch and clear_branch are mutually exclusive"
         raise ValueError(msg)
-    registry_path = _author_registry(repo_root)
+    registry_path = catalog_path(repo_root)
     vendors = _read_raw_registry(registry_path=registry_path)
     target = next(
         (vendor for vendor in vendors if vendor.get("id") == vendor_id),

@@ -30,7 +30,13 @@ def _run(
         Operation's exit status.
     """
     parser = argparse.ArgumentParser(description=f"manifest {action}")
-    parser.add_argument("--repo-root", type=Path)
+    roots = parser.add_mutually_exclusive_group()
+    roots.add_argument("--repo-root", type=Path)
+    if action == "migrate":
+        roots.add_argument("--from", type=Path, dest="source")
+        parser.add_argument(
+            "--publisher", help="Publisher slug (default: directory name)"
+        )
     if action == "validate":
         parser.add_argument("--terminology", action="store_true")
         parser.add_argument(
@@ -45,7 +51,10 @@ def _run(
     args = parser.parse_args(argv)
     try:
         return operation(
-            resolve_repo_root(override=args.repo_root, parser=parser), args
+            resolve_repo_root(
+                override=getattr(args, "source", None) or args.repo_root, parser=parser
+            ),
+            args,
         )
     except (OSError, TypeError, ValueError) as error:
         print(f"manifest {action}: {error}")
@@ -91,8 +100,10 @@ def migration(argv: list[str] | None = None) -> int:
 
     def operation(root: Path, args: argparse.Namespace) -> int:
         """Perform the one-shot migration."""
-        del args
-        migrate(root)
+        migrate(
+            root,
+            publisher=args.publisher or (root.resolve().name if args.source else None),
+        )
         return 0
 
     return _run(argv, action="migrate", operation=operation)

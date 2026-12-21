@@ -23,6 +23,7 @@ from inventory_helpers import snapshot
 from manifest_helpers import (
     PUBLICATION_SELECTION_CONTROLS,
     configure_publication_selection,
+    original_catalog,
 )
 from packaging.requirements import Requirement
 from selection_helpers import collision_migration_case, edge_diagnostic_case
@@ -74,7 +75,7 @@ def test_installed_publication_whole_package_includes(
     else:
         for name in ("bundles.yaml", "vendors.yaml"):
             path = tmp_path / name
-            assert_that(path.read_bytes()).is_equal_to((ROOT / name).read_bytes())
+            assert_that(path.read_bytes()).is_equal_to(original_catalog(name))
             assert_that(snapshot(tmp_path)[str(path)][1]).is_equal_to(
                 before[str(path)][1]
             )
@@ -596,7 +597,7 @@ def test_installed_migration_and_legacy_match_source(
                 GENERATED_HEADER.encode() + content
             )
             assert_that((repository / name).read_bytes()).is_equal_to(
-                (ROOT / name).read_bytes()
+                original_catalog(name)
             )
 
 
@@ -828,7 +829,7 @@ def test_installed_publication_requires_marketplace_acceptance(
         _run(args=[*args, "generate", "marketplace", "--check"], cwd=tmp_path)
         for name in before:
             assert_that((tmp_path / name).read_bytes()).is_equal_to(
-                (ROOT / name).read_bytes()
+                original_catalog(name)
             )
 
 
@@ -844,9 +845,9 @@ def test_installed_management_rejection_restores_exact_files(
     before = {}
     for name in ("ai-skills.yaml", "bundles.yaml", "vendors.yaml"):
         path = tmp_path / name
-        content = b"# original installed bytes\r\n" + (
-            ROOT / name
-        ).read_bytes().replace(b"\n", b"\r\n")
+        content = b"# original installed bytes\r\n" + original_catalog(name).replace(
+            b"\n", b"\r\n"
+        )
         path.write_bytes(content)
         path.chmod(0o640)
         before[name] = (content, path.stat().st_mode)
@@ -898,7 +899,7 @@ def test_installed_cli_restores_independent_snapshots(
         path = tmp_path / name
         path.write_bytes(
             b"# original wheel bytes\r\n"
-            + (ROOT / name).read_bytes().replace(b"\n", b"\r\n")
+            + original_catalog(name).replace(b"\n", b"\r\n")
         )
         path.chmod(0o640)
     result = _run(
@@ -975,7 +976,7 @@ def test_installed_repin_outside_checkout(
         assert_that(report["sha"]).is_equal_to(helpers["NEW_SHA"])
         assert_that(report["locked"]).is_equal_to([helpers["NEW_SHA"]])
         assert_that(report["changed"]).contains(
-            "ai-skills.yaml", "ai-skills.lock", "vendors.yaml"
+            "ai-skills.yaml", "ai-skills.lock", "npm/ai-skills/data/vendors.json"
         )
         assert_that(report["summary"]).contains(
             "### SemVer advice (advisory)",

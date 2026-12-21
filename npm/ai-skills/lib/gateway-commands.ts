@@ -70,6 +70,7 @@ import {
 } from "./install-plan.ts";
 import { readInstallState, readMarketplaceAdds } from "./journal/receipts.ts";
 import type { Receipt } from "./journal/receipts.ts";
+import { releasedHostRecords } from "./journal/legacy-host.ts";
 import { withStateSession } from "./journal/recover.ts";
 import type { DynamicOps, JournalHooks } from "./journal/recover.ts";
 import {
@@ -687,7 +688,7 @@ export async function removeSkills(
               ),
             ),
           },
-          ops: [],
+          ops: await releasedHostRecords(selected, lock, environment, warn),
         });
       } catch (error) {
         if (error instanceof PlanApplyError) {

@@ -60,9 +60,8 @@ def test_real_migration_exact_roundtrip_and_cli_drift(legacy_repo: Path) -> None
         assert_that((legacy_repo / name).read_bytes()).is_equal_to(
             GENERATED_HEADER.encode() + raw
         )
-        assert_that((ROOT / name).read_bytes()).is_equal_to(
-            GENERATED_HEADER.encode() + raw
-        )
+        assert_that((ROOT / name).exists()).is_false()
+        assert_that((ROOT / "npm/ai-skills/data" / name).exists()).is_false()
     assert_that(load_registry(registry_path=legacy_repo / "vendors.yaml")).is_equal_to(
         original_vendors
     )
@@ -73,6 +72,22 @@ def test_real_migration_exact_roundtrip_and_cli_drift(legacy_repo: Path) -> None
     assert_that((legacy_repo / "vendors.yaml").read_text()).is_equal_to("# drift\n")
     assert_that(render_legacy(legacy_repo)).is_equal_to(before)
     assert_that(cli.main([*args, "migrate"])).is_equal_to(1)
+
+
+def test_migrate_external_repository(legacy_repo: Path) -> None:
+    """Preserve each mapped rename as a qualified consumer decision."""
+    args = ["manifest", "migrate", "--from", str(legacy_repo), "--publisher", "example"]
+    assert_that(cli.main(args)).is_zero()
+    data = read_document(legacy_repo / "ai-skills.yaml")
+    assert_that(data["publisher"]).is_equal_to({"id": "example"})
+    assert_that(data["overrides"]["collisions"]).is_length(3).contains(
+        {
+            "capability": "mattpocock/mattpocock-skills:skill/pr",
+            "action": "rename",
+            "name": "pr-mattpocock",
+        }
+    )
+    assert_that(cli.main(args)).is_equal_to(1)
 
 
 def test_actual_pin_edit_keeps_every_mapping_field(legacy_repo: Path) -> None:
@@ -166,8 +181,7 @@ def test_package_sync_copies_published_schema(destination: str) -> None:
 def test_schema_generator_and_drift_gate(tmp_path: Path, destination: str) -> None:
     """The real sync command detects stale schema copies and repairs them."""
     for relative in (
-        "bundles.yaml",
-        "vendors.yaml",
+        "ai-skills.yaml",
         "NOTICE.md",
         "npm/ai-skills/package.json",
         "schemas/ai-skills.v1.schema.json",

@@ -17,8 +17,8 @@ import sys
 from pathlib import Path
 from string import ascii_letters, digits
 
-import yaml
-
+from ai_skills_engine.manifest.legacy import catalog_documents
+from ai_skills_engine.manifest.load import read_document
 from ai_skills_engine.paths import find_repo_root, resolve_repo_root
 
 SEMVER_IDENTIFIER_CHARS = frozenset(ascii_letters + digits + "-")
@@ -108,8 +108,6 @@ def rendered_files(version: str, *, repo_root: Path | None = None) -> dict[Path,
     data_root = package_root / "data"
     package_manifest = package_root / "package.json"
     source_data = {
-        project_root / "vendors.yaml": data_root / "vendors.yaml",
-        project_root / "bundles.yaml": data_root / "bundles.yaml",
         project_root / "NOTICE.md": package_root / "NOTICE.md",
     }
     manifest = json.loads(package_manifest.read_text(encoding="utf-8"))
@@ -137,24 +135,18 @@ def rendered_files(version: str, *, repo_root: Path | None = None) -> dict[Path,
         content = rules.read_text(encoding="utf-8")
         files[data_root / "schema" / rules.name] = content
         files[project_root / "src" / "ai_skills_engine" / "data" / rules.name] = content
-    files[package_root / "NOTICE.md"] = files[package_root / "NOTICE.md"].replace(
-        "`vendors.yaml`",
-        "`data/vendors.yaml`",
+    documents = (
+        catalog_documents(project_root)
+        if (project_root / "ai-skills.yaml").is_file()
+        else {
+            name: read_document(project_root / name)
+            for name in ("vendors.yaml", "bundles.yaml")
+        }
     )
-    files[data_root / "vendors.json"] = (
-        json.dumps(
-            yaml.safe_load((project_root / "vendors.yaml").read_text(encoding="utf-8")),
-            indent=2,
+    for name in ("vendors", "bundles"):
+        files[data_root / f"{name}.json"] = (
+            json.dumps(documents[f"{name}.yaml"], indent=2) + "\n"
         )
-        + "\n"
-    )
-    files[data_root / "bundles.json"] = (
-        json.dumps(
-            yaml.safe_load((project_root / "bundles.yaml").read_text(encoding="utf-8")),
-            indent=2,
-        )
-        + "\n"
-    )
     for index_path in sorted((project_root / "vendor-indexes").glob("*.json")):
         files[data_root / "vendor-indexes" / index_path.name] = index_path.read_text(
             encoding="utf-8",

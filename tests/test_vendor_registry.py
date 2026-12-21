@@ -429,7 +429,7 @@ def test_load_registry_rejects_invalid_moves_and_retirements(
 def test_committed_registry_declares_claude_code_move_and_retirement() -> None:
     """The claude-code vendor records its source move and the retired migration."""
     vendors = load_registry(
-        registry_path=Path(__file__).resolve().parents[1] / "vendors.yaml",
+        registry_path=Path(__file__).resolve().parents[1] / "ai-skills.yaml",
     )
     vendor = next(item for item in vendors if item.id == "anthropics-claude-code")
 
@@ -735,7 +735,7 @@ def test_load_registry_accepts_omitted_plugins(valid_registry_path: Path) -> Non
 def test_committed_registry_declares_five_vendor_plugin_slices() -> None:
     """The five registered vendors declare collision-resolved plugin slices."""
     vendors = load_registry(
-        registry_path=Path(__file__).resolve().parents[1] / "vendors.yaml",
+        registry_path=Path(__file__).resolve().parents[1] / "ai-skills.yaml",
     )
     plugins = [plugin.id for vendor in vendors for plugin in vendor.plugins]
     assert_that(plugins).is_equal_to(

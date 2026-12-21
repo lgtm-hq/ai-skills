@@ -49,6 +49,8 @@ export interface HostRegistration {
  * atomically is what makes a generation current.
  */
 export interface Receipt {
+  /** Exact source bytes adopted by the original lock migration. */
+  legacyLockHash?: string;
   version: typeof RECEIPT_VERSION;
   generation: number;
   scope: Scope;
@@ -443,6 +445,8 @@ function isValidReceipt(
   value: Record<string, unknown>,
 ): value is Receipt & Record<string, unknown> {
   return (
+    (value.legacyLockHash === undefined ||
+      (typeof value.legacyLockHash === "string" && /^[a-f0-9]{64}$/.test(value.legacyLockHash))) &&
     Number.isInteger(value.generation) &&
     (value.generation as number) >= 0 &&
     (value.scope === "global" || value.scope === "project") &&

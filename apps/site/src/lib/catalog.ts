@@ -4,16 +4,15 @@ import { z } from "astro/zod";
 export const UNGROUPED_ID = "other";
 
 const bundlesFileSchema = z.object({
-  groups: z.record(
-    z.string(),
+  packages: z.array(
     z.object({
       id: z.string().min(1),
-      name: z.string().min(1),
-      description: z.string().min(1),
-      skills: z.array(z.string().min(1)),
+      name: z.string().min(1).optional(),
+      description: z.string().min(1).optional(),
+      "x-legacy-ungrouped": z.boolean().optional(),
+      capabilities: z.array(z.object({ path: z.string().regex(/^skills\/[^/]+$/) })),
     }),
   ),
-  ungrouped: z.array(z.string().min(1)).default([]),
 });
 
 export const packageSchema = z.object({
@@ -31,37 +30,30 @@ export interface PackageEntry {
 }
 
 /**
- * Turn bundles.yaml into ordered package entries. Ungrouped skills become one
+ * Turn ai-skills.yaml into ordered package entries. Ungrouped skills become one
  * trailing `other` entry, matching the installer's "Other" bucket.
  */
 export function parseBundles(raw: unknown): PackageEntry[] {
   const file = bundlesFileSchema.parse(raw);
-  const entries: PackageEntry[] = Object.values(file.groups).map((group, order) => ({
-    id: group.id,
-    data: {
-      name: group.name,
-      description: group.description,
-      skills: group.skills,
-      order,
-      grouped: true,
-    },
-  }));
-  if (entries.some((entry) => entry.id === UNGROUPED_ID)) {
-    throw new Error(`bundles.yaml group id "${UNGROUPED_ID}" is reserved by the site`);
-  }
-  if (file.ungrouped.length > 0) {
-    entries.push({
-      id: UNGROUPED_ID,
+  return file.packages.map((group, order) => {
+    const grouped = !group["x-legacy-ungrouped"];
+    if (grouped === (group.id === UNGROUPED_ID)) {
+      throw new Error(`ai-skills.yaml group id "${UNGROUPED_ID}" is reserved by the site`);
+    }
+    if (grouped && (!group.name || !group.description)) {
+      throw new Error(`Missing metadata for ${group.id}`);
+    }
+    return {
+      id: group.id,
       data: {
-        name: "Other",
-        description: "Skills that ship outside the named packages.",
-        skills: file.ungrouped,
-        order: entries.length,
-        grouped: false,
+        name: group.name ?? "Other",
+        description: group.description ?? "Skills that ship outside the named packages.",
+        skills: group.capabilities.map(({ path }) => path.slice("skills/".length)),
+        order,
+        grouped,
       },
-    });
-  }
-  return entries;
+    };
+  });
 }
 
 const vendorsFileSchema = z.object({
@@ -72,15 +64,17 @@ const vendorsFileSchema = z.object({
       sha: z.string().regex(/^[0-9a-f]{40}$/),
       license: z.string().min(1),
       homepage: z.url(),
-      plugins: z
-        .array(
-          z.object({
-            id: z.string().min(1),
-            description: z.string().min(1),
-            skills: z.union([z.literal("*"), z.array(z.string())]).optional(),
-          }),
-        )
-        .default([]),
+      mapping: z.object({
+        packages: z
+          .array(
+            z.object({
+              id: z.string().min(1),
+              description: z.string().min(1),
+              skills: z.union([z.literal("*"), z.array(z.string())]).optional(),
+            }),
+          )
+          .default([]),
+      }),
     }),
   ),
 });
@@ -102,7 +96,7 @@ export const vendorSchema = z.object({
 
 export type VendorData = z.infer<typeof vendorSchema>;
 
-/** Turn vendors.yaml into ordered vendor entries with their pinned commits. */
+/** Turn ai-skills.yaml into ordered vendor entries with their pinned commits. */
 export function parseVendors(raw: unknown): { id: string; data: VendorData }[] {
   return vendorsFileSchema.parse(raw).vendors.map((vendor, order) => ({
     id: vendor.id,
@@ -112,7 +106,7 @@ export function parseVendors(raw: unknown): { id: string; data: VendorData }[] {
       license: vendor.license,
       homepage: vendor.homepage,
       order,
-      plugins: vendor.plugins.map((plugin) => ({
+      plugins: vendor.mapping.packages.map((plugin) => ({
         id: plugin.id,
         description: plugin.description.trim(),
         skills: plugin.skills ?? "*",

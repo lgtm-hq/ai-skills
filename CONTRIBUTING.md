@@ -15,7 +15,7 @@ document:
 
 - `skills/<name>/SKILL.md` holds each skill. `AGENTS.md` indexes them.
 - `ai-skills.yaml` declares packages and vendor imports. The engine generates
-  `bundles.yaml`, `vendors.yaml` and the Claude, Cursor and Codex marketplaces.
+  the Claude, Cursor and Codex marketplaces from the artifact index.
 - `src/ai_skills_engine/` owns builds and managed delivery. `npm/ai-skills/`
   contains the launcher and earlier TypeScript gateway code.
 - `vendor-indexes/` and `NOTICE.md` record vendor metadata and licenses.
@@ -31,11 +31,10 @@ and [agent documentation contract](docs/agent-native.md).
 - **Manifest:** `ai-skills.yaml` is the source of truth for publication and
   pinned imports. Run `uv run ai-skills-engine manifest validate --terminology`
   to validate it. The v1 JSON Schema is published at
-  `schemas/ai-skills.v1.schema.json`. `bundles.yaml` and `vendors.yaml` are derived
-  compatibility files; regenerate them with
-  `uv run ai-skills-engine manifest legacy`. CI uses the same writer with
-  `--check` to fail on byte drift. `manifest migrate` is a one-shot migration
-  from legacy registries and refuses to overwrite an existing manifest.
+  `schemas/ai-skills.v1.schema.json`. Convert a repository with
+  `uv run ai-skills-engine manifest migrate --from PATH --publisher SLUG`.
+  Migration refuses to overwrite an existing manifest. The optional
+  `manifest legacy` command reproduces earlier registries for external readers.
   The `x-legacy-format` extension retains original bytes as hexadecimal layout
   snapshots (short chunks avoid interpreting embedded YAML as prose), while
   every generated value comes from manifest declarations. The `other` package
@@ -191,7 +190,7 @@ and [agent documentation contract](docs/agent-native.md).
   from the artifact index (do not edit by hand); see
   [ADR 0002](docs/adr/0002-neutral-metadata-generated-adapters.md).
 - **README plugin table:** the `## Plugins` table in `README.md` is generated
-  from `bundles.yaml`. The host table uses managed destinations and
+  from `ai-skills.yaml`. The host table uses managed destinations and
   `docs/parity/evidence/`. Release-tag and registry pins come from
   `pyproject.toml`. Regenerate with `uv run python scripts/generate_readme.py`.
 - **Architecture decisions:** settled plugin-canonical _why_ lives in
@@ -344,7 +343,7 @@ the expected and measured hashes and exits nonzero; verification cannot be skipp
 
 ## Adding / updating a vendor
 
-Third-party vendors live in root **`vendors.yaml`** (SHA-pinned). Use
+Third-party vendors live in root **`ai-skills.yaml`** (SHA-pinned). Use
 `scripts/manage_vendors.py` to mutate the registry and regenerate every derived
 artifact (baked `vendor-indexes/`, `NOTICE.md`, a local `plugins-baked/` tree,
 and the embedded npm package data) in one step — never hand-edit the baked
@@ -363,7 +362,7 @@ uv run python scripts/manage_vendors.py add \
 uv run python scripts/manage_vendors.py update --id owner-skills \
   --sha 89abcdef0123456789abcdef0123456789abcdef
 
-# Rebake indexes + plugin trees + resync npm data without touching vendors.yaml
+# Rebake indexes + plugin trees + resync npm data without touching ai-skills.yaml
 # (this is the Renovate path for automated vendor SHA bumps)
 uv run python scripts/manage_vendors.py refresh
 
@@ -433,7 +432,7 @@ uv run ai-skills-engine add owner/repo[@ref] [--include ID]... [--exclude ID]...
 ### Vendor source moves and retired packages
 
 Two optional vendor fields keep installs working when upstream reorganizes
-(both carry through `vendors.yaml` and `npm/ai-skills/data/vendors.json`):
+(both carry through `ai-skills.yaml` and `npm/ai-skills/data/vendors.json`):
 
 - `movedFrom:` lists repositories (`owner/name`) the vendor used to be sourced
   from. When the vendor's `repo` changes (a real move, same vendor id), add the
@@ -504,7 +503,7 @@ exclude:
   excluded (with the exclusion and its reason), a fixed unusable-`SKILL.md`
   cause such as "SKILL.md frontmatter is not valid YAML", or not declared.
 - This catalog writes every exclusion as a path with a reason. The compatibility
-  output (`vendors.yaml`) carries path exclusions; a plain-string exclusion fails
+  output carries path exclusions. A plain-string exclusion fails
   compatibility publication, naming the vendor.
 - Preference exclusions do not rewrite links. An excluded file stays in the extracted
   vendor tree that link checks read; how links that leave the delivered payload
@@ -563,13 +562,12 @@ improvisation ([ADR-0005](docs/adr/0005-collision-doctrine.md),
 [ADR-0006](docs/adr/0006-vendor-bake-safety.md)). Omit the field or use
 `plugins: []` until a slice is declared; `plugins: null` is rejected.
 The five registered vendors declare collision-resolved slices here; this
-schema is validated whenever `vendors.yaml` loads.
+schema is validated whenever `ai-skills.yaml` loads.
 
 Per plugin:
 
 - `id` — kebab-case plugin id, unique across vendors and first-party
-  `bundles.yaml` group ids (skipped only when a sibling `bundles.yaml`
-  is absent, as in isolated tests)
+  package ids in the manifest
 - `description` — non-empty single-line string
 - `skillsRoot` — canonical relative POSIX path or glob (no whitespace,
   backslashes, `.` / `..` / empty components, not absolute)
@@ -618,7 +616,7 @@ not hand-edit baked indexes or a local `plugins-baked/` tree to encode a slice.
 plugin trees under **`plugins-baked/`**
 ([ADR-0006](docs/adr/0006-vendor-bake-safety.md),
 [ADR-0007](docs/adr/0007-publish-time-vendor-bake.md)). That directory is
-gitignored: CI and `publish-npm.yml` bake it; the pin SHA in `vendors.yaml`
+gitignored: CI and `publish-npm.yml` bake it; the pin SHA in `ai-skills.yaml`
 is the review point.
 
 - Ingest exactly the registry slice (`skillsRoot` + `"*"` or paths,
@@ -664,7 +662,7 @@ is the review point.
   `--check` validates a **local** tree: if `plugins-baked/` is absent it
   succeeds (no committed vendor tree to diff); if present it allowlists
   lock keys, re-derives ingested counts / explode names / collisions,
-  re-renders `COVERAGE.md`, compares the lock to `vendors.yaml` and the
+  re-renders `COVERAGE.md`, compares the lock to `ai-skills.yaml` and the
   local tree, and requires all four host manifests to match the
   pin-derived version. Relative Markdown links in baked plugin files
   must resolve to a file inside the plugin, except the dead links the bake
@@ -688,7 +686,7 @@ uv run python scripts/bake_vendor_plugins.py
 uv run python scripts/bake_vendor_plugins.py --check
 ```
 
-The five registered vendors declare plugin slices in `vendors.yaml`. A
+The five registered vendors declare plugin slices in `ai-skills.yaml`. A
 bake emits marketplace, coverage, and `BAKE.json` under gitignored
 `plugins-baked/`. CI runs the real bake (network fetch at pinned SHAs)
 rather than treating bake output as a committed drift gate. Retaining
@@ -703,7 +701,7 @@ otherwise `displayRef: latest` / missing / `HEAD` → default-branch HEAD; any o
 `displayRef` is that git ref), or takes `--revision SHA`. It then moves the pin in
 `ai-skills.yaml`, resolves `ai-skills.lock` through the source cache, builds every
 artifact in scratch space and diffs the old and new artifact indexes. Compatibility
-outputs (`vendors.yaml`, `bundles.yaml`, vendor indexes and npm data) are refreshed
+outputs (vendor indexes and npm data) are refreshed
 when the repository maintains them.
 
 ```bash
@@ -804,7 +802,7 @@ executable frontmatter trust classification (#762) and security exclusions (#755
 
 [`.github/workflows/vendor-pin-regen.yml`](.github/workflows/vendor-pin-regen.yml)
 refreshes generated data on same-repository `renovate/**` PRs authored by
-`renovate[bot]` that change `ai-skills.yaml` or `vendors.yaml`. Both jobs also
+`renovate[bot]` that change `ai-skills.yaml`. Both jobs also
 require the triggering actor to be `renovate[bot]` or `lgtm-release-bot[bot]`
 (including reruns). The read-only `regenerate` job checks out the exact PR head
 and runs `repin --all --keep-sha --no-manifest-rewrite` against

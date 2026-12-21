@@ -1067,7 +1067,7 @@ describe("multi-bundle preflight", () => {
     );
     const stderr = await new Response(child.stderr).text();
     expect(await child.exited).not.toBe(0);
-    expect(stderr).toContain("Run `sk remove --bundle review --scope project -a claude-code -y`");
+    expect(stderr).toContain('run "sk update" to migrate');
     expect(stderr).not.toContain("after completing: git-pr");
     expect(await exists(log)).toBe(false);
     expect(await exists(join(home, ".ai-skills/state"))).toBe(false);

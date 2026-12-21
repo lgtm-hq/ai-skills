@@ -26,7 +26,7 @@ export function countSentence(data: SiteData): string {
 function examplePackage(data: SiteData): string {
   const named = namedPackages(data);
   const preferred = named.find((entry) => entry.id === EXAMPLE_PACKAGE) ?? named[0];
-  if (!preferred) throw new Error("bundles.yaml has no named package");
+  if (!preferred) throw new Error("ai-skills.yaml has no named package");
   return preferred.id;
 }
 
@@ -38,9 +38,8 @@ function alwaysTrue(data: SiteData): string[] {
     "`--skill <id>` is an alias for `--bundle <id>`.",
     "Managed delivery (`sk install`) requires `--scope user` or `--global` and refuses project scope.",
     "Host marketplace commands bypass `sk`; Claude Code accepts a release tag, Copilot's shorthand tracks the default branch.",
-    `Each of the ${data.vendors.length} vendor catalogs is pinned to a full commit SHA in vendors.yaml.`,
+    `Each of the ${data.vendors.length} vendor catalogs is pinned to a full commit SHA in ai-skills.yaml.`,
     "A delivery mode that does not fit the scope is rejected; the scope never changes silently.",
-    "bundles.yaml and vendors.yaml are generated from ai-skills.yaml.",
   ];
 }
 
@@ -50,7 +49,6 @@ function doNot(data: SiteData): string[] {
     "Do not install first-party skills from `main` by package version: on `main` the npm version is `0.0.0-dev`, which is not a release tag.",
     `Do not give commands or flags from \`main\` for release ${version} when channel is main-unreleased; read that release's README instead.`,
     "Do not install the launcher without `--ignore-scripts`; it needs no install lifecycle scripts.",
-    "Do not hand-edit bundles.yaml or vendors.yaml; edit ai-skills.yaml and regenerate.",
     "Do not edit files a managed install wrote; missing or edited files stop the whole operation.",
     "Do not treat `sk list` as proof of installation; it lists packages even when installed=none. Use `sk doctor -a <host>`.",
     "Do not verify a native marketplace install with `sk`; use the host's own plugin list.",

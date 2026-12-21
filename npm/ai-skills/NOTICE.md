@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-This package catalogs third-party skills at the commit pins in `data/vendors.yaml`.
+This package catalogs third-party skills at the commit pins in `ai-skills.yaml`.
 
 ## Vendor repositories
 

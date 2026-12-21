@@ -241,7 +241,12 @@ def _load_bundles(*, repo_root: Path) -> BundlesDocument:
         TypeError: If the file structure is invalid.
     """
     bundles_path = repo_root / "bundles.yaml"
-    data = yaml.safe_load(bundles_path.read_text(encoding="utf-8"))
+    if (repo_root / "ai-skills.yaml").is_file():
+        from ai_skills_engine.manifest.legacy import catalog_documents
+
+        data = catalog_documents(repo_root)["bundles.yaml"]
+    else:
+        data = yaml.safe_load(bundles_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         msg = "bundles.yaml must be a mapping"
         raise TypeError(msg)

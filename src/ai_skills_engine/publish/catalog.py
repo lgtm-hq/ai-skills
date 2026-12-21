@@ -33,7 +33,7 @@ from ai_skills_engine.install.verify import (
 
 TARGETS = ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "windows-x64")
 PAYLOADS = ("launcher.tgz", *(f"ai-skills-{target}.tgz" for target in TARGETS))
-COMMON = ("index.json", "NOTICE.md", "LICENSE", "bundles.yaml")
+COMMON = ("index.json", "NOTICE.md", "LICENSE", "ai-skills.yaml")
 SUFFIXES = ("", ".sha256", ".sigstore.json")
 
 

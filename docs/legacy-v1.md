@@ -6,6 +6,27 @@ metadata. It has no optional platform runtime or signed catalog package.
 The [Engine v2 launcher](artifacts.md#installing-a-pinned-distribution)
 has a different command set.
 
+## Migrate a gateway install
+
+With the v2 launcher installed, preview the conversion with
+`sk install --dry-run --global`. Run `sk update --global` to record existing
+files and host registrations. Repeat with `--project` in each project.
+The plan identifies tracked project files as committed and other output as
+excluded. It does not grant permission to rewrite tracked files.
+
+The gateway archives an untracked lock beside the original with the suffix
+`.v2.migrated`. Tracked project locks stay in Git. Review the reported edits
+and unowned files, including the old doctor cache. The gateway keeps them.
+A second `sk update --global` can replace verified user skill files from the
+signed catalog. Host registrations and project output remain separate.
+Run `sk rollback` with the same scope to undo the last generation. If you
+already applied an artifact update, roll that back before undoing migration.
+
+To convert an author repository, run
+`uv run ai-skills-engine manifest migrate --from ./my-repo --publisher my-org`.
+It creates `ai-skills.yaml` once, preserves the input files and records skill
+renames under `overrides.collisions`.
+
 ## Install from a matching checkout
 
 Start in an empty directory with Git, Bun and Node.js 20 or later.

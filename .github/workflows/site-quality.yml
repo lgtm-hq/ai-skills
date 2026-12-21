@@ -1,7 +1,7 @@
 ---
 name: Quality - Documentation Site
 # The Astro + TurboThemes site in apps/site/ reads the repository in place:
-# bundles.yaml, vendors.yaml, skills/*/SKILL.md, docs/ and the parity evidence.
+# ai-skills.yaml, skills/*/SKILL.md, docs/ and the parity evidence.
 # Four layers gate it:
 #   * build: Astro build, Pagefind index, agent-artifact gate, then Lychee
 #     offline over the built HTML (internal links and fragments);
@@ -18,8 +18,7 @@ name: Quality - Documentation Site
       - 'apps/site/**'
       - 'docs/**'
       - 'skills/**'
-      - 'bundles.yaml'
-      - 'vendors.yaml'
+      - 'ai-skills.yaml'
       - 'pyproject.toml'
       - 'scripts/ci/site/**'
       - '.github/workflows/site-quality.yml'
@@ -30,8 +29,7 @@ name: Quality - Documentation Site
       - 'apps/site/**'
       - 'docs/**'
       - 'skills/**'
-      - 'bundles.yaml'
-      - 'vendors.yaml'
+      - 'ai-skills.yaml'
       - 'pyproject.toml'
       - 'scripts/ci/site/**'
       - '.github/workflows/site-quality.yml'
