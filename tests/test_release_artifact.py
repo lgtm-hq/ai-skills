@@ -39,7 +39,19 @@ def test_artifact_workflow_builds_and_attests_one_generation() -> None:
     build = named["Build once and verify committed digests"]
     sign = next(step for step in steps if step.get("id") == "provenance")
     publish = named["Verify and attach immutable assets"]
-    assert_that(steps.index(build)).is_less_than(steps.index(sign))
+    budget = next(
+        step for step in steps if "check_payload_budget.py" in step.get("run", "")
+    )
+    assert_that(steps.index(build)).is_less_than(steps.index(budget))
+    assert_that(steps.index(named["Assemble release subjects"])).is_less_than(
+        steps.index(budget)
+    )
+    assert_that(steps.index(budget)).is_less_than(steps.index(sign))
+    assert_that(budget["run"]).ends_with("check_payload_budget.py dist/artifacts")
+    compatibility = workflow["jobs"]["compatibility"]
+    assert_that(compatibility["steps"][-1]["run"]).contains(
+        "test-distribution.ts", "--https"
+    )
     assert_that(steps.index(sign)).is_less_than(steps.index(publish))
     assert_that(build["run"]).is_equal_to("bash scripts/ci/release_artifact.sh build")
     assert_that(sign["uses"]).starts_with("actions/attest-build-provenance@")

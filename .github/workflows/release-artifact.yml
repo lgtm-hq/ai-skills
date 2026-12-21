@@ -160,6 +160,10 @@ jobs:
       - name: Assemble release subjects
         run: bash scripts/ci/release_artifact.sh assemble
 
+      - name: Check compressed size and file count of all native payloads
+        run: >-
+          uv run --no-project python scripts/ci/check_payload_budget.py dist/artifacts
+
       - name: Attest the complete package set
         id: provenance
         # yamllint disable-line rule:line-length
@@ -246,8 +250,8 @@ jobs:
       - name: Install compatibility test dependencies
         working-directory: npm/ai-skills
         run: bun install --ignore-scripts --frozen-lockfile
-      - name: Check direct, local npm and private registry global installs
-        run: bun npm/ai-skills/scripts/test-distribution.ts dist/artifacts
+      - name: Check direct, local npm, private registry and HTTPS installs
+        run: bun npm/ai-skills/scripts/test-distribution.ts dist/artifacts --https
 
   npm:
     needs: [artifacts, compatibility]
