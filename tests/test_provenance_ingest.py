@@ -262,3 +262,40 @@ def test_index_cannot_erase_recursively_known_resource_ancestry(
     assert_that(
         {hop.origin for chain in result.resources[0].lineage for hop in chain.lineage}
     ).contains("github.com/fixture/x", "github.com/fixture/y")
+
+
+def test_strict_index_allows_only_declared_exclusions(provenance_repo: Path) -> None:
+    """An exclusion excuses its exact identity, even with another row at that path.
+
+    Args:
+        provenance_repo: Offline vendor snapshots with a lineage index.
+    """
+    root = provenance_repo
+    omit_shared_links(root)
+    change_policy(root=root / "z", mode="strict")
+    path = root / "z/ai-skills.yaml"
+    document = read_document(path)
+    document["packages"][0]["capabilities"].pop()
+    document["vendors"][0]["exclude"] = [
+        {"path": "skills/transformed", "reason": "Skip the transformed skill."}
+    ]
+    path.write_text(dump_document(document))
+    result = load_selection(root / "z", vendor_roots=vendor_roots(root))
+    assert_that(result.valid).described_as(str(result.diagnostics)).is_true()
+
+    index = root / "y/ai-skills.lineage.json"
+    records = json.loads(index.read_text())
+    missing = "y/tools:skill/missing"
+    records[1]["id"] = missing
+    records[1]["lineage"][-1]["id"] = missing
+    index.write_text(json.dumps(records))
+    result = load_selection(root / "z", vendor_roots=vendor_roots(root))
+    assert_that(result.valid).is_false()
+    assert_that(
+        [
+            item.location
+            for item in result.diagnostics
+            if item.message == "Index identity has no shipped payload"
+            and not item.warning
+        ]
+    ).is_equal_to([missing])

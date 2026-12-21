@@ -7,6 +7,7 @@ from typing import Any
 
 from ai_skills_engine.inventory.capability import Capability
 from ai_skills_engine.inventory.capability_id import CapabilityId
+from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.inventory.host_attribute import HostAttribute
 from ai_skills_engine.inventory.package_id import PackageId
 from ai_skills_engine.inventory.payload_file import PayloadFile
@@ -65,6 +66,8 @@ class Inventory:
     # Rejected identities have no payload and must never authorize projection.
     rejected: tuple[CapabilityId | ResourceId, ...] = ()
     unresolved_edges: tuple[UnresolvedEdge, ...] = ()
+    # Vendor items a path exclusion left undelivered, with their reasons.
+    excluded: tuple[ExcludedItem, ...] = ()
 
     def to_json(self) -> str:
         """Render deterministic JSON without absolute checkout paths.

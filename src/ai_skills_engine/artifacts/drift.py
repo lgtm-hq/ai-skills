@@ -13,13 +13,29 @@ from ai_skills_engine.registry.safe_tree import walk_files
 def manifest_digest(root: Path) -> str:
     """Digest the parsed manifest independently of key order and formatting.
 
+    Vendor path exclusions contribute their paths only. A reason is an
+    explanation for readers, so editing one never makes the lock stale.
+
     Args:
         root: Author repository.
 
     Returns:
         Qualified hash of the canonical JSON encoding of ``ai-skills.yaml``.
     """
-    return digest(canonical_json(read_document(root / "ai-skills.yaml")))
+    document = read_document(root / "ai-skills.yaml")
+    vendors = document.get("vendors")
+    # Leave malformed shapes untouched; schema validation reports them.
+    for vendor in vendors if isinstance(vendors, list) else ():
+        if isinstance(vendor, dict) and isinstance(vendor.get("exclude"), list):
+            vendor["exclude"] = [
+                (
+                    {key: value for key, value in item.items() if key != "reason"}
+                    if isinstance(item, dict)
+                    else item
+                )
+                for item in vendor["exclude"]
+            ]
+    return digest(canonical_json(document))
 
 
 def inputs_digest(root: Path) -> str:
