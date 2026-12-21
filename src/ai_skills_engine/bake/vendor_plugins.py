@@ -1405,7 +1405,10 @@ def _check_baked_output(*, repo_root: Path) -> None:
         restored = []
         for vendor, entry in zip(vendors, entries, strict=True):
             rows = _require_mapping(value=entry, label="vendor").get("security", [])
-            seeds = {rule.path for rule in vendor.exclude if rule.category}
+            # Index-only vendors have no plugin payload or saved closure.
+            seeds = {
+                rule.path for rule in vendor.exclude if vendor.plugins and rule.category
+            }
             if (
                 not isinstance(rows, list)
                 or not all(

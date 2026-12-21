@@ -8,7 +8,6 @@ from urllib.parse import quote
 
 from ai_skills_engine.artifacts.format import Files
 from ai_skills_engine.inventory.capability import Capability
-from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.inventory.payload import source_path
 from ai_skills_engine.inventory.resource_record import Resource
 from ai_skills_engine.provenance.context import origin_locator
@@ -63,7 +62,7 @@ def legal_files(
     *,
     records: tuple[Capability | Resource, ...],
     snapshots: Mapping[tuple[str, str | None], tuple[Path, dict[str, Any]]],
-    excluded: tuple[ExcludedItem, ...] = (),
+    security_paths: tuple[tuple[str, str, str], ...] = (),
     rewritten: frozenset[str] = frozenset(),
 ) -> tuple[Files, dict[str, str]]:
     """Propagate root and shipped-payload license/notice bytes across every hop.
@@ -71,7 +70,7 @@ def legal_files(
     Args:
         records: Exactly the capabilities and resources present in an artifact.
         snapshots: Bound local or pinned publication metadata.
-        excluded: Complete inventory decisions, including resource-only vendors.
+        security_paths: Blocked origin, revision and path triples across all pins.
         rewritten: Origins whose delivered Markdown has link destinations
             relocated locally or rewritten to pinned upstream URLs (ADR 0012 section 3).
 
@@ -106,12 +105,8 @@ def legal_files(
         (origin_locator(item["repo"]), item["sha"]): item
         for item in consumer.get("vendors", [])
     }
-    for pin, vendor in owned.items():
-        blocked.setdefault(pin, set()).update(
-            row.path
-            for row in excluded
-            if row.category == "security" and row.vendor == vendor["id"]
-        )
+    for origin, revision, path_name in security_paths:
+        blocked.setdefault((origin, revision), set()).add(path_name)
     for coordinate, shipped in sorted(
         paths.items(), key=lambda item: (item[0][0], item[0][1] or "")
     ):

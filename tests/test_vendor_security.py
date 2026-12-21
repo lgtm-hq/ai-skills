@@ -6,13 +6,16 @@ from pathlib import Path
 
 import pytest
 from assertpy import assert_that
+from provenance_helpers import vendor_roots
 from repin_helpers import load_case
+from test_bake_vendor_plugins import _write_registry
 from test_generate_readme import _write_fake_repo
 from test_vendor_exclusions import PIN, REPIN, _consumer, _errors, _skill
 
 from ai_skills_engine import cli
 from ai_skills_engine.artifacts.drift import manifest_digest
 from ai_skills_engine.artifacts.legal import legal_files
+from ai_skills_engine.artifacts.snapshot import publications
 from ai_skills_engine.artifacts.upstream_links import Upstream, rewrite_upstream_links
 from ai_skills_engine.bake import vendor_plugins
 from ai_skills_engine.generate import readme
@@ -1037,3 +1040,71 @@ def test_explicit_security_selector_under_glob_root(tmp_path: Path) -> None:
     assert_that(sorted(item.name for item in skills.iterdir())).is_equal_to(
         ["c", "safe-renamed"]
     )
+
+
+def test_security_without_plugin_slices(tmp_path: Path) -> None:
+    """An index-only vendor has no plugin closure to save or restore."""
+    _write_registry(repo_root=tmp_path, plugins_yaml="")
+    path = tmp_path / "vendors.yaml"
+    data = read_document(path)
+    data["vendors"][0]["exclude"] = [UNSAFE]
+    path.write_text(dump_document(data))
+    vendor_plugins.bake(repo_root=tmp_path)
+    assert_that(vendor_plugins.check(repo_root=tmp_path)).is_zero()
+
+
+def test_nested_resource_cannot_restore_excluded_license(provenance_repo: Path) -> None:
+    """Legal lookup must honor an intermediate publisher's decision at the same pin."""
+    root = provenance_repo
+    (root / "x/LICENSE").write_text("Excluded license")
+    path = root / "x/ai-skills.yaml"
+    data = read_document(path)
+    data["packages"][0]["resources"].append({"id": "license", "path": "LICENSE"})
+    path.write_text(dump_document(data))
+    path = root / "y/ai-skills.yaml"
+    data = read_document(path)
+    data["vendors"][0]["exclude"] = [dict(UNSAFE, path="LICENSE")]
+    path.write_text(dump_document(data))
+    roots = vendor_roots(root)
+    inventory = load_inventory(root / "z", vendor_roots=roots)
+    resource = next(
+        r for r in inventory.resources if str(r.id) == "x/tools:resource/script"
+    )
+    with pytest.raises(ValueError, match="required legal text"):
+        legal_files(
+            records=(resource,),
+            snapshots=publications(root=root / "z", vendor_roots=roots),
+            security_paths=inventory.security_paths,
+        )
+
+
+@pytest.mark.parametrize("migrated", [False, True])
+def test_security_preserves_publisher_dependencies(
+    provenance_repo: Path, migrated: bool
+) -> None:
+    """A local removal must allow nested resources and migrated local requirements."""
+    root = provenance_repo
+    path = root / "y/ai-skills.yaml"
+    data = read_document(path)
+    capabilities = data["packages"][0]["capabilities"]
+    if migrated:
+        capabilities[1]["requires"] = ["y/tools:skill/excel"]
+    _skill(root / "y/skills/unsafe", "unsafe")
+    capabilities.append({"id": "unsafe", "path": "skills/unsafe"})
+    path.write_text(dump_document(data))
+    path = root / "z/ai-skills.yaml"
+    data = read_document(path)
+    data["vendors"][0]["exclude"] = [dict(UNSAFE, path="skills/unsafe")]
+    path.write_text(dump_document(data))
+    inventory = load_inventory(root / "z", vendor_roots=vendor_roots(root))
+    assert_that([row.path for row in inventory.excluded]).is_equal_to(["skills/unsafe"])
+    kept = next(
+        c for c in inventory.capabilities if str(c.id) == "y/tools:skill/transformed"
+    )
+    assert_that([str(item) for item in kept.resources]).contains(
+        "x/tools:resource/script"
+    )
+    if migrated:
+        assert_that([str(item) for item in kept.requires]).contains(
+            "y/tools:skill/renamed"
+        )

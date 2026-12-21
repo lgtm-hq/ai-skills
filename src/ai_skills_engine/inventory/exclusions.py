@@ -1,6 +1,6 @@
 """Apply a vendor's path exclusions to its package declarations (ADR 0012)."""
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -200,6 +200,7 @@ def apply_exclusions(
     imported: bool,
     publisher: str | None = None,
     root: Path | None = None,
+    migrations: Mapping[str, str] | None = None,
 ) -> tuple[Declarations, tuple[ExcludedItem, ...], frozenset[str]]:
     """Drop every capability and resource that a path exclusion covers.
 
@@ -209,6 +210,7 @@ def apply_exclusions(
         imported: The packages come from the vendor's own manifest, so every
             item is excludable. Otherwise only discovered skills are.
         root: Pinned tree required for security analysis.
+        migrations: Validated identity moves used when resolving dependencies.
         publisher: Publisher id of the packages' identities; defaults to the
             vendor alias, as for a mapped vendor.
 
@@ -321,6 +323,8 @@ def apply_exclusions(
             publisher=publisher or vendor.id,
             declarations=filtered,
             root=root,
+            imported=imported,
+            migrations=migrations or {},
         )
         unsafe = {row.path for row in security}
         removed_ids |= frozenset(

@@ -260,6 +260,8 @@ def _collect(
     Returns:
         Inventory observations and identities excluded from this publication.
     """
+    from ai_skills_engine.provenance.publisher import metadata
+
     for snapshot_root in roots.values():
         source_path(root=snapshot_root, relative=".")
         if (snapshot_root / "ai-skills.yaml").exists():
@@ -267,6 +269,12 @@ def _collect(
     consumer, imports, findings = load_consumer(
         root / "ai-skills.yaml", vendor_roots=roots, ignore_authority=ignore_authority
     )
+
+    migrations = dict(identity_migrations)
+    if consumer.overrides:
+        migrations.update(
+            {item.from_: item.to for item in consumer.overrides.migrations}
+        )
     diagnostics = list(findings)
     pending: list[PendingCapability] = []
     resources: list[Resource] = []
@@ -279,6 +287,7 @@ def _collect(
         *(manifest.publisher.id for manifest in imports.values()),
     }
     blocked: dict[Path, tuple[str, ...]] = {}
+    security_paths: set[tuple[str, str, str]] = set()
     excluded_ids: frozenset[str] = frozenset()
     local: Declarations = tuple((package, {}) for package in consumer.packages)
     if ingest_vendor is not None and ingest_vendor.exclude_paths:
@@ -291,6 +300,7 @@ def _collect(
                 declarations=local,
                 imported=True,
                 publisher=consumer.publisher.id,
+                migrations=migrations,
             )
             blocked[root] = tuple(
                 row.path for row in hidden if row.category == "security"
@@ -339,6 +349,13 @@ def _collect(
             )
         imported = imports.get(vendor.id)
         try:
+            moves = migrations
+            if imported and any(rule.category for rule in vendor.exclude_paths):
+                owned, _ = metadata(
+                    document=read_document(vendor_root / "ai-skills.yaml"),
+                    publisher=imported.publisher.id,
+                )
+                moves = {**owned, **migrations}
             declarations, vendor_excluded, _ = apply_exclusions(
                 root=vendor_root,
                 vendor=vendor,
@@ -348,6 +365,7 @@ def _collect(
                     else mapped_packages(vendor=vendor, root=vendor_root)
                 ),
                 imported=imported is not None,
+                migrations=moves,
                 publisher=imported.publisher.id if imported else vendor.id,
             )
             excluded.extend(vendor_excluded)
@@ -355,6 +373,11 @@ def _collect(
                 sorted(
                     {row.path for row in vendor_excluded if row.category == "security"}
                 )
+            )
+            security_paths.update(
+                (origin_locator(vendor.repo), vendor.sha, row.path)
+                for row in vendor_excluded
+                if row.category == "security"
             )
             for package, aliases in declarations:
                 packages.append(
@@ -412,14 +435,7 @@ def _collect(
         resource_ids=tuple(item.id for item in resources),
         publishers=publishers,
         rejected=tuple(rejected),
-        migrations={
-            **identity_migrations,
-            **(
-                {item.from_: item.to for item in consumer.overrides.migrations}
-                if consumer.overrides
-                else {}
-            ),
-        },
+        migrations=migrations,
     )
     capabilities = tuple(
         (
@@ -454,6 +470,7 @@ def _collect(
         rejected=tuple(sorted(set(rejected), key=str)),
         unresolved_edges=unresolved_edges,
         excluded=tuple(excluded),
+        security_paths=tuple(sorted(security_paths)),
         diagnostics=tuple(
             sorted(
                 diagnostics,

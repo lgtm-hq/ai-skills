@@ -116,6 +116,7 @@ def build_inventory(
         )
         for item in inventory.resources
     }
+    security_paths = set(inventory.security_paths)
     rejected = set(inventory.rejected)
     unresolved = set(inventory.unresolved_edges)
     recursive_sources: set[str] = set()
@@ -219,6 +220,7 @@ def build_inventory(
             context=imported_context,
             ingest_vendor=vendor,
         )
+        security_paths.update(child.security_paths)
         child_doc = read_document(vendor_root / "ai-skills.yaml")
         publisher = child_doc["publisher"]["id"]
         exports = {
@@ -330,6 +332,7 @@ def build_inventory(
             inventory,
             capabilities=tuple(sorted(caps.values(), key=lambda item: str(item.id))),
             resources=tuple(sorted(resources.values(), key=lambda item: str(item.id))),
+            security_paths=tuple(sorted(security_paths)),
             rejected=tuple(sorted(rejected, key=str)),
             unresolved_edges=tuple(
                 sorted(

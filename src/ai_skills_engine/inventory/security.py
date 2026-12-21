@@ -3,7 +3,7 @@
 import posixpath
 import re
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
@@ -15,6 +15,7 @@ from ai_skills_engine.inventory.package_id import PackageId
 from ai_skills_engine.inventory.payload import source_path
 from ai_skills_engine.inventory.projection import project_package
 from ai_skills_engine.manifest.identity import matches
+from ai_skills_engine.manifest.migrations import migrate
 from ai_skills_engine.manifest.package import Package
 from ai_skills_engine.manifest.vendor import Vendor
 from ai_skills_engine.registry.ingest_checks import read_bounded
@@ -175,7 +176,12 @@ def _references(
 
 
 def _graph(
-    vendor: Vendor, publisher: str, declarations: Declarations, root: Path
+    vendor: Vendor,
+    publisher: str,
+    declarations: Declarations,
+    root: Path,
+    imported: bool,
+    migrations: Mapping[str, str],
 ) -> tuple[Index, Index, Index, Index]:
     """Index all item paths and file owners at the original pin.
 
@@ -184,6 +190,8 @@ def _graph(
         publisher: Qualified identity prefix.
         declarations: Slices after preference exclusions.
         root: Pinned tree.
+        imported: Whether the publisher has its own manifest and dependency pass.
+        migrations: Identity moves used by normal inventory resolution.
 
     Returns:
         Reverse edges, file owners, mentions by source file and the qualified
@@ -227,10 +235,19 @@ def _graph(
                 (cap.resources, resources),
             ):
                 for selector in selectors:
+                    target_id = migrate(
+                        selector=selector,
+                        migrations=migrations,
+                        identities=targets_by_id,
+                    )
+                    # Other publishers have separate path namespaces. The recursive
+                    # inventory pass validates and binds their exported identities.
+                    if imported and not target_id.startswith(publisher + "/"):
+                        continue
                     targets = {
                         path
                         for identity, path in targets_by_id.items()
-                        if matches(selector=selector, identity=identity)
+                        if matches(selector=target_id, identity=identity)
                     }
                     if not targets:
                         raise ValueError(f"Unresolved security dependency {selector!r}")
@@ -294,7 +311,13 @@ def _graph(
 
 
 def security_closures(
-    *, vendor: Vendor, publisher: str, declarations: Declarations, root: Path
+    *,
+    vendor: Vendor,
+    publisher: str,
+    declarations: Declarations,
+    root: Path,
+    imported: bool,
+    migrations: Mapping[str, str],
 ) -> tuple[ExcludedItem, ...]:
     """Compute each closure independently and enforce the union threshold.
 
@@ -303,6 +326,8 @@ def security_closures(
         publisher: Vendor identity prefix.
         declarations: Delivered packages after preference exclusions.
         root: Pinned source tree.
+        imported: Whether nested imports are resolved by the publisher.
+        migrations: Identity moves used by normal inventory resolution.
 
     Returns:
         One report row per cause and affected item.
@@ -310,7 +335,9 @@ def security_closures(
     Raises:
         ValueError: For unresolved items or mandatory retirement.
     """
-    reverse, files, mentions, identities = _graph(vendor, publisher, declarations, root)
+    reverse, files, mentions, identities = _graph(
+        vendor, publisher, declarations, root, imported, migrations
+    )
     removed: set[str] = set()
     rows: list[ExcludedItem] = []
     for rule in vendor.exclude_paths:

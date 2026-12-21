@@ -70,6 +70,8 @@ class Inventory:
     unresolved_edges: tuple[UnresolvedEdge, ...] = ()
     # Vendor items a path exclusion left undelivered, with their reasons.
     excluded: tuple[ExcludedItem, ...] = ()
+    # Internal decisions keyed by origin and revision survive recursive exports.
+    security_paths: tuple[tuple[str, str, str], ...] = ()
 
     def to_json(self) -> str:
         """Render deterministic JSON without absolute checkout paths.
