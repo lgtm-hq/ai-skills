@@ -7,7 +7,7 @@
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
     "digest": "sha256:260a421b03212a7859463db1378a591e89c2b98e3691037de58c89538dc6d5ee",
-    "inputsDigest": "sha256:ff8c2c37c6a602a0ceffaec33f1f8acda5e07ea17465e80876de49e5047a9208"
+    "inputsDigest": "sha256:75f66ed71e985f78ce4490352a3b38a3aa268e3d0b731fbd67e2d31300173b6a"
   },
   "packages": [
     {
