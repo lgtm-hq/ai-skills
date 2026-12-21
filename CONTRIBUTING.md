@@ -527,18 +527,21 @@ exclude:
 ```
 
 The graph follows declared requirements, resources and artifact bindings,
-local imports, script invocations, links and mentions of indexed item names
-and aliases. Declare computed dependencies explicitly. Binary assets have no
-outgoing edges. An unreadable script, broken selector or ambiguous reference
-to an excluded item blocks the build. Inspect the inventory and coverage
-before accepting the pin. Links to omitted files or their parent directories
-stay as written and are reported as `security-excluded`.
+local imports, script invocations, links and explicit references to indexed
+names and aliases. For example, `/state` and “use the state skill” count as
+calls. “Inspect current state” does not. Declare computed dependencies
+explicitly. Binary assets have no outgoing edges. An unreadable script, broken
+selector or ambiguous reference to an excluded item blocks the build.
+Inspect the inventory and coverage before accepting the pin. Links to omitted
+files or their parent directories stay as written and are reported as
+`security-excluded`.
 
 Retire a compromised or malicious vendor immediately. For accidental hazards,
 retire when the combined closures exceed half the distinct items or half the
-distinct files delivered after preference exclusions. Remove the import and
-its exports and add a top-level entry. Use `cause: threshold` for the percentage
-rule and `malicious` or `compromised` for immediate retirement.
+distinct files delivered after `include` and preference exclusions.
+Remove the import and its exports and add a top-level entry. Use
+`cause: threshold` for the percentage rule and `malicious` or `compromised`
+for immediate retirement.
 
 ```yaml
 retiredVendors:

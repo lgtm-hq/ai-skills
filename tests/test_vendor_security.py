@@ -507,26 +507,46 @@ def test_required_legal_text_cannot_restore_a_security_exclusion(
 @pytest.mark.parametrize(
     "mention",
     [
-        "Use the a skill to convert files.",
-        "Delegate to the a skill.",
-        "Requires a.",
-        "See the a skill for details.",
-        "Load a first.",
-        "First read ../a/reference.md",
-        "Related: `a`.",
-        "[manual](../%61/reference.md?q#details)",
+        "Use the convert-files skill",
+        "Delegate to the convert-files skill",
+        "Requires convert-files.",
+        "See the convert-files skill for details.",
+        "Load convert-files first.",
+        "First read ../convert-files/reference.md",
+        "`convert-files`",
+        "/convert-files",
+        "[manual](../%63onvert-files/reference.md?q#details)",
+        "[manual](convert-files)",
+        "Ask the convert-files agent.",
+        "Delegate to convert-files.",
+        "Use convert-files.",
     ],
 )
 def test_named_and_relative_mentions(tmp_path: Path, mention: str) -> None:
     """A retained file must never point to a removed skill or one of its files."""
-    tree = _tree(tmp_path / "source", "a", "b", "x", "y", "z")
-    (tree / "skills/a/reference.md").write_text("Notes")
-    _append(tree, "b", mention)
-    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/a")])
+    tree = _tree(tmp_path / "source", "convert-files", "caller", "x", "y", "z")
+    (tree / "skills/convert-files/reference.md").write_text("Notes")
+    _append(tree, "caller", mention)
+    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/convert-files")])
     result = load_inventory(root, vendor_roots={"vendor": tree})
     assert_that([item.path for item in result.excluded]).is_equal_to(
-        ["skills/a", "skills/b"]
+        ["skills/caller", "skills/convert-files"]
     )
+
+
+@pytest.mark.parametrize("body", ["Inspect current state:", "Record your decisions."])
+def test_plain_prose_is_not_a_dependency(tmp_path: Path, body: str) -> None:
+    """Neither an ordinary word nor an alias in prose is a call."""
+    tree = _tree(tmp_path / "source", "state", "caller", "x", "y")
+    _append(tree, "caller", body)
+    root = _consumer(
+        tmp_path / "consumer",
+        [dict(UNSAFE, path="skills/state")],
+        renameSkills={"state": "decisions"},
+    )
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([item.path for item in result.excluded]).is_equal_to(["skills/state"])
+    assert_that([cap.id.name for cap in result.capabilities]).contains("caller")
 
 
 @pytest.mark.parametrize(
@@ -540,7 +560,7 @@ def test_named_and_relative_mentions(tmp_path: Path, mention: str) -> None:
         ("run.md", "[converter](../../scripts/s.py)"),
     ],
 )
-def test_script_references(tmp_path: Path, filename: str, body: str) -> None:
+def test_root_script_references(tmp_path: Path, filename: str, body: str) -> None:
     """Module imports, invocations and Markdown destinations propagate removal."""
     tree = _tree(tmp_path / "source", "b", "x", "y", "z")
     (tree / "skills/b" / filename).write_text(body)
@@ -548,6 +568,60 @@ def test_script_references(tmp_path: Path, filename: str, body: str) -> None:
     result = load_inventory(root, vendor_roots={"vendor": tree})
     assert_that([item.path for item in result.excluded]).is_equal_to(
         ["scripts/s.py", "skills/b"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("filename", "body"),
+    [
+        ("run.py", "import os, unsafe_helper"),
+        ("run.py", "import os.path, unsafe_helper as u"),
+        ("run.py", "from pkg import (\n    unsafe_helper,\n)"),
+        ("run.py", "from pkg import (\n    other,\n    unsafe_helper,\n)"),
+        ("run.py", "importlib.import_module('unsafe_helper')"),
+        ("run.py", "__import__('unsafe_helper')"),
+        ("run.py", "runpy.run_module('unsafe_helper')"),
+        ("run.sh", "python -munsafe_helper"),
+        ("run.sh", "python -m unsafe_helper"),
+        ("run.sh", "bash ~/.claude/skills/unsafe/lib/tool.sh"),
+        ("run.md", "Read ~/.claude/skills/unsafe/SKILL.md first"),
+        ("run.sh", 'source "$(dirname "$0")/../unsafe/lib/tool.sh"'),
+        ("run.sh", 'source "$SKILL_DIR/../unsafe/lib/tool.sh"'),
+        ("run.sh", 'bash "$CLAUDE_PLUGIN_ROOT/skills/unsafe/lib/tool.sh"'),
+        ("run.js", "require(__dirname + '/../unsafe/index.js')"),
+        ("references/guide.md", "python ../unsafe/unsafe_helper.py"),
+    ],
+)
+def test_script_references(tmp_path: Path, filename: str, body: str) -> None:
+    """Literal script calls and paths with runtime prefixes reach the unsafe owner."""
+    tree = _tree(tmp_path / "source", "unsafe", "runner", *list("abcdef"))
+    unsafe = tree / "skills/unsafe"
+    (unsafe / "lib").mkdir()
+    (unsafe / "lib/tool.sh").write_text("exit 1")
+    (unsafe / "index.js").write_text("exit()")
+    (unsafe / "unsafe_helper.py").write_text("pass")
+    caller = tree / "skills/runner" / filename
+    caller.parent.mkdir(exist_ok=True)
+    caller.write_text(body)
+    root = _consumer(
+        tmp_path / "consumer", [dict(UNSAFE, path="skills/unsafe/unsafe_helper.py")]
+    )
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([item.path for item in result.excluded]).is_equal_to(
+        ["skills/runner", "skills/unsafe"]
+    )
+
+
+def test_local_script_cannot_hide_unsafe_root_script(tmp_path: Path) -> None:
+    """Changing directory makes the root target reachable despite a local match."""
+    tree = _tree(tmp_path / "source", "caller", "x", "y", "z")
+    local = tree / "skills/caller/scripts"
+    local.mkdir()
+    (local / "s.py").write_text("pass")
+    _append(tree, "caller", "cd ../..; python scripts/s.py")
+    root = _consumer(tmp_path / "consumer", [UNSAFE], extraFiles=[UNSAFE["path"]])
+    assert_that(_errors(root, tree)).contains(
+        "Cannot resolve security", "skills/caller/SKILL.md"
     )
 
 
@@ -609,6 +683,22 @@ def test_preference_does_not_inflate_threshold(
             ],
         ],
     )
+    assert_that(_errors(root, tree)).contains(
+        "3/4 items", "3/4 files", "retiredVendors"
+    )
+
+
+def test_include_limits_retirement_baseline(tmp_path: Path) -> None:
+    """Selecting four skills has the same baseline as excluding the other six."""
+    tree = _tree(tmp_path / "source", *list("abcdefghij"))
+    root = _consumer(
+        tmp_path / "consumer",
+        [dict(UNSAFE, path=f"skills/{name}") for name in "abc"],
+    )
+    path = root / "ai-skills.yaml"
+    data = read_document(path)
+    data["vendors"][0]["include"] = [f"vendor/skills:skill/{name}" for name in "abcd"]
+    path.write_text(dump_document(data))
     assert_that(_errors(root, tree)).contains(
         "3/4 items", "3/4 files", "retiredVendors"
     )

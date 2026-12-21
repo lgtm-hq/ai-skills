@@ -120,22 +120,24 @@ malicious or compromised vendor immediately, regardless of the affected share.
 For an accidental hazard, record the exact unsafe item or file and a reason
 with `category: security` and `cause: accidental`. Remove its owner and every
 transitive caller or dependent. A shared script called by A and B also removes
-C if C calls A. Follow declarations, local script imports, links and mentions
-of indexed items and aliases. Ignore unmatched prose and treat binary assets
-as leaves. Block publication if a kept file ambiguously refers to an excluded
-item. Declare computed dependencies explicitly.
+C if C calls A. Follow declarations, local script imports, links and explicit
+references to indexed items and aliases. In prose, require a signal such as
+a slash command, code span or skill invocation. Treat binary assets as leaves.
+Block publication if a kept file ambiguously refers to an excluded item.
+Declare computed dependencies explicitly.
 
 Never restore removed content through legal files or compatibility copies.
 Leave links to an excluded item or any of its parent directories as written
 and report them as `security-excluded`. This includes the repository root,
 which contains every excluded path whenever a security rule applies.
 
-Use the items delivered after preference exclusions and before security
-exclusions as the baseline for the union of all security closures at a pin.
-Count distinct source paths of capabilities and resources across
-the declared slices, including projected resources. Separately count distinct
-payload files under those paths. Repeated slices count once. Retire the vendor
-if the union exceeds 50% of **either** count. Exactly half is allowed.
+Apply `include` and preference exclusions before counting the items and files
+delivered at a pin. Use these counts as the baseline for the union of all
+security closures. Count distinct source paths of capabilities and resources
+across the declared slices, including projected resources. Separately count
+distinct payload files under those paths. Repeated slices count once.
+Retire the vendor if the union exceeds 50% of **either** count. Exactly half
+is allowed.
 
 To retire a vendor, remove it from active imports and exports and record the
 date, pin, cause and reason in `retiredVendors`. A build with a retired source

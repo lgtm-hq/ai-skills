@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 from ai_skills_engine.artifacts.references import destinations, markdown_body
+from ai_skills_engine.inventory.collect import included
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.inventory.package_id import PackageId
 from ai_skills_engine.inventory.payload import source_path
@@ -24,10 +25,20 @@ type Declarations = tuple[tuple[Package, dict[str, str]], ...]
 type Index = dict[str, set[str]]
 
 _MODULE = re.compile(
-    r"""(?:\b(?:from|import|source|require)\b\s*\(?\s*['"]?|"""
-    r"""(?<!\w)-m['"]?[,\s]+['"]?)([\w./-]+)"""
+    r"""(?:\b(?:from|import|source|require|import_module|__import__|run_module)"""
+    r"""\b\s*\(?\s*['"]?|(?<!\w)-m(?:['"]?[,\s]+['"]?)?)([\w./-]+)"""
 )
 _TOKEN = re.compile(r"[\w./-]+")
+_CALL = re.compile(
+    r"(?:\b(?:use|call|invoke|run|load|requires?|delegate\s+to)\s+(?:the\s+)?"
+    r"|\b(?:skill|agent)(?:\s*:\s*|\s+)|`)$",
+    re.IGNORECASE,
+)
+_ROLE = re.compile(r"\s+(?:skill|agent)\b", re.IGNORECASE)
+_FRONTMATTER_REFS = re.compile(
+    r"^(?:skills?|agents?|requires|resources|dependencies):([^\n]*(?:\n[ \t-][^\n]*)*)",
+    re.MULTILINE | re.IGNORECASE,
+)
 _SCRIPT_SUFFIXES = {
     ".py",
     ".sh",
@@ -55,19 +66,78 @@ def _tokens(text: str, file: str) -> Iterator[str]:
     Yields:
         Literal destinations and path, module or name tokens in the full text.
     """
-    if posixpath.splitext(file)[1].lower() in _DOCUMENT_SUFFIXES:
-        _, body = markdown_body(text)
+    suffix = posixpath.splitext(file)[1].lower()
+    if suffix in _DOCUMENT_SUFFIXES:
+        frontmatter, body = markdown_body(text)
+        for field in _FRONTMATTER_REFS.finditer(frontmatter):
+            yield from _TOKEN.findall(field[1])
         links, unmatched = destinations(body)
         for value in (*[link.value for link in links], *unmatched):
             yield unquote(value.split("#", 1)[0].split("?", 1)[0])
-    for match in _TOKEN.finditer(unquote(text)):
-        yield match[0].rstrip(".")
+    # Shell variables can stand for either the plugin or the skill directory.
+    decoded = re.sub(r"\$\w+(?=/)", "", unquote(text))
+    for match in _TOKEN.finditer(decoded):
+        token = match[0].rstrip(".")
+        if (
+            suffix in _SCRIPT_SUFFIXES
+            or "/" in token
+            or "." in token
+            or _CALL.search(decoded, max(0, match.start() - 64), match.start())
+            or _ROLE.match(decoded, match.end())
+        ):
+            yield token
+
+
+def _path_targets(token: str, bases: set[str], paths: Index, depth: int) -> set[str]:
+    """Collect all possible owners even when a local path shadows a root file.
+
+    Args:
+        token: Literal path, possibly prefixed by an installation directory.
+        bases: Containing file directory and item roots.
+        paths: Indexed vendor paths.
+        depth: Maximum indexed path depth, bounding the suffix search.
+
+    Returns:
+        Union of matching file, item and repository relative owners.
+    """
+    targets: set[str] = set()
+    relative = token.lstrip("/")
+    if not token.startswith("/") or relative.startswith("../"):
+        for base in bases:
+            local = posixpath.normpath(posixpath.join(base, relative))
+            targets.update(paths.get(local, ()))
+    parts = posixpath.normpath(relative).rsplit("/", depth)
+    for size in range(1, min(depth, len(parts)) + 1):
+        targets.update(paths.get("/".join(parts[-size:]), ()))
+    return targets
+
+
+def _module_targets(token: str, modules: Index) -> set[str] | None:
+    """Resolve a dotted module by qualified name or its final component.
+
+    Args:
+        token: Possible literal import name.
+        modules: Indexed module names and script stems.
+
+    Returns:
+        Candidate script owners, if any.
+    """
+    if "/" in token:
+        return None
+    module = token.strip(".")
+    return modules.get(module) or modules.get(module.rsplit(".", 1)[-1])
 
 
 def _references(
-    text: str, file: str, paths: Index, names: Index, modules: Index
+    text: str,
+    file: str,
+    paths: Index,
+    names: Index,
+    modules: Index,
+    owners: set[str],
+    depth: int,
 ) -> Iterator[set[str]]:
-    """Resolve paths before looking up bare mentions in the vendor index.
+    """Resolve literal paths, script imports and explicit item mentions.
 
     Args:
         text: Decoded payload.
@@ -75,33 +145,32 @@ def _references(
         paths: Indexed files, item roots and extensionless script paths.
         names: Item IDs, aliases and script filenames.
         modules: Extensionless import names to script owners.
+        owners: Item roots containing this file.
+        depth: Maximum indexed path depth.
 
     Yields:
         Candidate owners per reference. Unknown words have no candidates.
     """
-    directory = posixpath.dirname(file)
-    # Import statements and interpreter arguments can name modules without
-    # their extension. An ordinary word is never a nested script stem.
+    bases = {posixpath.dirname(file), *(owner for owner in owners if owner != file)}
+    script = posixpath.splitext(file)[1].lower() in _SCRIPT_SUFFIXES
+    # Match explicit imports in examples too, including compact python -m calls.
     for match in _MODULE.finditer(text):
-        module = match[1].strip(".")
-        if "/" not in module:
-            candidates = modules.get(module) or modules.get(module.rsplit(".", 1)[-1])
-            if candidates:
-                yield candidates
+        if candidates := _module_targets(match[1], modules):
+            yield candidates
     for token in _tokens(text, file):
         if not token:
             continue
-        if "/" in token or "." in token or " " in token:
-            local = posixpath.normpath(posixpath.join(directory, token)).lstrip("/")
-            target = paths.get(local) or paths.get(
-                posixpath.normpath(token.lstrip("/"))
-            )
-            if target:
-                yield target
-                continue
+        if ("/" in token or "." in token or " " in token) and (
+            targets := _path_targets(token, bases, paths, depth)
+        ):
+            yield targets
+            continue
         name = token.lstrip("./")
-        candidates = names.get(name)
-        if candidates:
+        # Script identifiers include later imports in lists, literal dynamic
+        # imports and bare module names in languages other than Python.
+        if script and (candidates := _module_targets(token, modules)):
+            yield candidates
+        if candidates := names.get(name):
             yield candidates
 
 
@@ -192,6 +261,7 @@ def _graph(
                 module = posixpath.splitext(relative)[0]
                 paths[module].add(path)
                 modules[module.replace("/", ".")].add(path)
+    depth = max((path.count("/") + 1 for path in paths), default=0)
     for file, owners in sorted(files.items()):
         for owner in owners:
             reverse[owner].update(owners)
@@ -212,7 +282,7 @@ def _graph(
             ):
                 raise ValueError(f"Unreadable security source: {file}") from None
             continue
-        for targets in _references(text, file, paths, names, modules):
+        for targets in _references(text, file, paths, names, modules, owners, depth):
             mentions[file].update(targets)
             if len(targets) == 1:
                 reverse[next(iter(targets))].update(owners)
@@ -272,18 +342,11 @@ def security_closures(
     for file, targets in mentions.items():
         if not files[file] <= removed and not targets.isdisjoint(removed):
             raise ValueError(f"Cannot resolve security dependencies in {file!r}")
-    # Selection applies string vetoes later. A path counts once if any
-    # identity for it survives the preference filters.
-    vetoes = vendor.exclude_selectors or ()
+    # Repeated slices count once if any identity passes the import boundary.
     delivered = {
         path
         for path, ids in identities.items()
-        if any(
-            not any(
-                matches(selector=selector, identity=identity) for selector in vetoes
-            )
-            for identity in ids
-        )
+        if any(included(identity=identity, vendor=vendor) for identity in ids)
     }
     affected = removed & delivered
     total_files = sum(not owners.isdisjoint(delivered) for owners in files.values())

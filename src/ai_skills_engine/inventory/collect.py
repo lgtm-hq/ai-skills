@@ -23,7 +23,7 @@ from ai_skills_engine.registry.ingest_scan_budget import IngestScanBudget
 from ai_skills_engine.registry.safe_tree import walk_files
 
 
-def _included(*, identity: str, vendor: Vendor | None) -> bool:
+def included(*, identity: str, vendor: Vendor | None) -> bool:
     """Apply only the declared direct import boundary, without dependency closure.
 
     Args:
@@ -104,7 +104,7 @@ def collect_package(
             resource_identity = ResourceId(
                 package=package_id, name=resource_declaration.id
             )
-            if not _included(identity=str(resource_identity), vendor=vendor):
+            if not included(identity=str(resource_identity), vendor=vendor):
                 continue
             if resource_identity in resource_paths or resource_identity in rejected:
                 previous = next(
@@ -154,7 +154,7 @@ def collect_package(
         identity = None
         try:
             identity = CapabilityId.parse(location)
-            if not _included(identity=location, vendor=vendor):
+            if not included(identity=location, vendor=vendor):
                 continue
             if identity in rejected or any(
                 item.capability.id == identity for item in pending
