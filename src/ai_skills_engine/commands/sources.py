@@ -21,7 +21,7 @@ from ai_skills_engine.lockmodel.locked_package import LockedPackage
 from ai_skills_engine.lockmodel.locked_resource import LockedResource
 from ai_skills_engine.lockmodel.locked_vendor import LockedVendor
 from ai_skills_engine.lockmodel.manifest_record import ManifestRecord
-from ai_skills_engine.manifest.load import read_document
+from ai_skills_engine.manifest.load import load_consumer, read_document
 from ai_skills_engine.registry.ingest_checks import parse_limits
 from ai_skills_engine.registry.ingest_limits import IngestLimits
 from ai_skills_engine.registry.vendor import Vendor
@@ -110,6 +110,13 @@ def materialize_sources(
     roots: dict[str, Path] = {}
     records: list[LockedVendor] = []
     pending: list[tuple[Path, str, tuple[tuple[str, str], ...]]] = [(root, "", ())]
+    manifest, _, _ = load_consumer(root / "ai-skills.yaml")
+    retired = {row.repo.casefold() for row in manifest.retired_vendors}
+    protected = {
+        row.repo.casefold(): row.id
+        for row in manifest.vendors
+        if any(rule.category for rule in row.exclude_paths)
+    }
     while pending:
         current, prefix, ancestors = pending.pop(0)
         for entry in read_document(current / "ai-skills.yaml").get("vendors", []):
@@ -117,6 +124,9 @@ def materialize_sources(
             if identity in ancestors or len(ancestors) >= _MAX_DEPTH:
                 raise ValueError("Recursive pinned artifact input")
             alias = prefix + entry["id"]
+            repo = str(entry["repo"]).casefold()
+            if repo in retired or protected.get(repo, alias) != alias:
+                raise ValueError(f"Vendor policy forbids importing {repo} as {alias}")
             excludes = tuple(entry.get("exclude", ()))
             filters = Filters(
                 include=tuple(entry.get("include", ())),

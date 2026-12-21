@@ -2,7 +2,9 @@
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
+from datetime import date
 from functools import cache
 
 # nosemgrep: python37-compatibility-importlib2 - pyproject.toml requires Python >=3.13
@@ -171,8 +173,34 @@ def validate_document(
     if findings:
         return findings
     data = cast(dict[str, Any], data)
-    for index, vendor in enumerate(data.get("vendors", [])):
+    active = data.get("vendors", [])
+    ids = {item["id"] for item in active}
+    repos = Counter(item["repo"].casefold() for item in active)
+    for index, entry in enumerate(data.get("retiredVendors", [])):
         try:
+            date.fromisoformat(entry["date"])
+            if entry["id"] in ids or entry["repo"].casefold() in repos:
+                raise ValueError(
+                    "Retired vendor must be unique and absent from vendors"
+                )
+        except ValueError as error:
+            findings.append(
+                Diagnostic("schema", f"/retiredVendors/{index}", str(error))
+            )
+        ids.add(entry["id"])
+        repos[entry["repo"].casefold()] += 1
+    for index, vendor in enumerate(active):
+        try:
+            for item in vendor.get("exclude", []):
+                if isinstance(item, dict):
+                    if item.get("category") and repos[vendor["repo"].casefold()] > 1:
+                        raise ValueError("Security exclusions require a unique source")
+                    check_exclusion(
+                        path=item["path"],
+                        reason=item["reason"],
+                        category=item.get("category"),
+                        label=vendor["id"],
+                    )
             parse_allow(vendor.get("ingestAllow", []), label=f"vendor {vendor['id']}")
             if "ingestLimits" in vendor:
                 parse_limits(vendor["ingestLimits"], label=f"vendor {vendor['id']}")

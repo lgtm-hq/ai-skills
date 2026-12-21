@@ -2,8 +2,14 @@
 
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
+from pathlib import Path
 
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
+from ai_skills_engine.inventory.security import (
+    Declarations,
+    secure_package,
+    security_closures,
+)
 from ai_skills_engine.manifest.capability import Capability
 from ai_skills_engine.manifest.identity import Role, matches
 from ai_skills_engine.manifest.package import Package
@@ -20,7 +26,7 @@ from ai_skills_engine.registry.exclusions import (
 )
 from ai_skills_engine.registry.path_exclusion import PathExclusion
 
-type Declarations = tuple[tuple[Package, dict[str, str]], ...]
+__all__ = ["Declarations", "apply_exclusions"]
 
 
 def _items(declarations: Declarations) -> Iterator[Capability | Resource]:
@@ -193,6 +199,7 @@ def apply_exclusions(
     declarations: Sequence[tuple[Package, dict[str, str]]],
     imported: bool,
     publisher: str | None = None,
+    root: Path | None = None,
 ) -> tuple[Declarations, tuple[ExcludedItem, ...], frozenset[str]]:
     """Drop every capability and resource that a path exclusion covers.
 
@@ -201,6 +208,7 @@ def apply_exclusions(
         declarations: Mapped or imported packages with their aliases.
         imported: The packages come from the vendor's own manifest, so every
             item is excludable. Otherwise only discovered skills are.
+        root: Pinned tree required for security analysis.
         publisher: Publisher id of the packages' identities; defaults to the
             vendor alias, as for a mapped vendor.
 
@@ -215,7 +223,12 @@ def apply_exclusions(
     """
     found = tuple(declarations)
     exclusions = tuple(
-        check_exclusion(path=item.path, reason=item.reason, label=f"vendor {vendor.id}")
+        check_exclusion(
+            path=item.path,
+            reason=item.reason,
+            category=item.category,
+            label=f"vendor {vendor.id}",
+        )
         for item in vendor.exclude_paths
     )
     if not exclusions:
@@ -225,6 +238,17 @@ def apply_exclusions(
         raise ValueError(
             f"vendor {vendor.id}: duplicate exclude path {duplicates[0]!r}"
         )
+    security: tuple[ExcludedItem, ...] = ()
+    if any(item.category for item in exclusions):
+        if root is None:
+            raise ValueError("Security exclusions require the pinned tree")
+        security = security_closures(
+            vendor=vendor,
+            publisher=publisher or vendor.id,
+            declarations=found,
+            root=root,
+        )
+        exclusions = tuple(item for item in exclusions if not item.category)
     if not imported:
         explicit, non_skills = _explicit_paths(vendor=vendor, declarations=found)
         for path in sorted(explicit):
@@ -296,4 +320,25 @@ def apply_exclusions(
         filtered=filtered,
         excluded=excluded,
     )
-    return filtered, removed, removed_ids
+    if security:
+        unsafe = {row.path for row in security}
+        prefix = publisher or vendor.id
+        for package, _ in found:
+            projected = package.artifact_resources
+            removed_ids |= frozenset(
+                f"{prefix}/{package.id}:{cap.role}/{cap.id}"
+                for cap in package.capabilities
+                if cap.path in unsafe
+            )
+            removed_ids |= frozenset(
+                f"{prefix}/{package.id}:resource/{res.id}"
+                for res in (
+                    *package.resources,
+                    *(projected.resources if projected else ()),
+                )
+                if res.path in unsafe
+            )
+        filtered = tuple(
+            (secure_package(package, unsafe), aliases) for package, aliases in filtered
+        )
+    return filtered, tuple(sorted((*removed, *security))), removed_ids

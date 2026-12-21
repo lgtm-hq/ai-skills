@@ -42,7 +42,14 @@ _PLUGIN_REQUIRED_FIELDS = frozenset(
     {"id", "description", "skillsRoot", "skills"},
 )
 _PLUGIN_OPTIONAL_FIELDS = frozenset(
-    {"extraSkills", "extraFiles", "renameSkills", "agents"},
+    {
+        "extraSkills",
+        "extraFiles",
+        "renameSkills",
+        "agents",
+        "artifactResources",
+        "capabilities",
+    },
 )
 _PLUGIN_FIELDS = _PLUGIN_REQUIRED_FIELDS | _PLUGIN_OPTIONAL_FIELDS
 GLOB_METACHARS = frozenset("*?[]{}")
@@ -176,6 +183,13 @@ def load_registry(*, registry_path: Path) -> tuple[Vendor, ...]:
     if len(ids) != len(set(ids)):
         msg = "vendors.yaml vendor ids must be unique"
         raise ValueError(msg)
+    sources = [vendor.repo.casefold() for vendor in vendors]
+    for vendor in vendors:
+        if (
+            any(rule.category for rule in vendor.exclude)
+            and sources.count(vendor.repo.casefold()) > 1
+        ):
+            raise ValueError("Security exclusions require a unique source")
     _validate_plugin_id_uniqueness(
         vendors=vendors,
         registry_path=registry_path,
@@ -274,6 +288,33 @@ def _parse_vendor(*, raw_vendor: object, position: int) -> Vendor:
         if "plugins" in raw_vendor
         else ()
     )
+    exclusions = parse_exclusions(
+        raw_vendor.get("exclude", []), label=f"vendor {vendor_id}"
+    )
+    security_mapping = None
+    if any(
+        "artifactResources" in item or "capabilities" in item
+        for item in raw_vendor.get("plugins", ())
+    ):
+        from ai_skills_engine.manifest.codec import decode
+        from ai_skills_engine.manifest.mapping import VendorMapping
+        from ai_skills_engine.manifest.validate import validate_document
+
+        if not any(item.category for item in exclusions):
+            raise ValueError("Dependency metadata requires a security exclusion")
+        mapping = {"skillRoots": list(skill_roots), "packages": raw_vendor["plugins"]}
+        findings = validate_document(
+            {
+                "apiVersion": "ai-skills.dev/v1",
+                "publisher": {"id": "registry"},
+                "vendors": [
+                    {"id": vendor_id, "repo": repo, "sha": sha, "mapping": mapping}
+                ],
+            }
+        )
+        if findings:
+            raise ValueError(findings[0].message)
+        security_mapping = decode(mapping, VendorMapping)
     moved_from = (
         _parse_moved_from(
             value=raw_vendor["movedFrom"],
@@ -312,9 +353,8 @@ def _parse_vendor(*, raw_vendor: object, position: int) -> Vendor:
             if "ingestLimits" in raw_vendor
             else IngestLimits()
         ),
-        exclude=parse_exclusions(
-            raw_vendor.get("exclude", []), label=f"vendor {vendor_id}"
-        ),
+        exclude=exclusions,
+        security_mapping=security_mapping,
     )
 
 

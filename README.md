@@ -60,6 +60,14 @@ Skills listed under `ungrouped` in `bundles.yaml` are not marketplace plugins. S
 <!-- plugins:end -->
 <!-- prettier-ignore-end -->
 
+<!-- retirements:start -->
+
+## Vendors not shipped
+
+No vendors have been retired.
+
+<!-- retirements:end -->
+
 ## Engine v2
 
 The launcher runs the bundled Python engine with a matching signed catalog.

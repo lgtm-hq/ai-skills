@@ -278,19 +278,24 @@ def _collect(
         *(vendor.id for vendor in consumer.vendors),
         *(manifest.publisher.id for manifest in imports.values()),
     }
+    blocked: dict[Path, tuple[str, ...]] = {}
     excluded_ids: frozenset[str] = frozenset()
     local: Declarations = tuple((package, {}) for package in consumer.packages)
     if ingest_vendor is not None and ingest_vendor.exclude_paths:
         # The provenance pass reloads this publisher from its own manifest.
         # Filter its local declarations before collecting any payloads.
         try:
-            local, _, excluded_ids = apply_exclusions(
+            local, hidden, excluded_ids = apply_exclusions(
+                root=root,
                 vendor=ingest_vendor,
                 declarations=local,
                 imported=True,
                 publisher=consumer.publisher.id,
             )
-        except ValueError:
+            blocked[root] = tuple(
+                row.path for row in hidden if row.category == "security"
+            )
+        except (OSError, TypeError, ValueError):
             # The direct pass already reported the invalid exclusion.
             local = ()
     packages: list[tuple[Path, str, str, Package, dict[str, str], Vendor | None]] = [
@@ -335,6 +340,7 @@ def _collect(
         imported = imports.get(vendor.id)
         try:
             declarations, vendor_excluded, _ = apply_exclusions(
+                root=vendor_root,
                 vendor=vendor,
                 declarations=(
                     tuple((package, {}) for package in imported.packages)
@@ -345,6 +351,11 @@ def _collect(
                 publisher=imported.publisher.id if imported else vendor.id,
             )
             excluded.extend(vendor_excluded)
+            blocked[vendor_root.resolve()] = tuple(
+                sorted(
+                    {row.path for row in vendor_excluded if row.category == "security"}
+                )
+            )
             for package, aliases in declarations:
                 packages.append(
                     (
@@ -388,7 +399,10 @@ def _collect(
         if import_vendor is not None:
             # ADR 0012: vendor payload links follow the pinned-upstream rule.
             upstream = Upstream(
-                root=source_root, origin=origin_locator(origin), sha=import_vendor.sha
+                root=source_root,
+                origin=origin_locator(origin),
+                sha=import_vendor.sha,
+                blocked=blocked.get(source_root, ()),
             )
             upstreams.update(
                 (item.capability.id, upstream) for item in pending[collected:]
@@ -406,6 +420,14 @@ def _collect(
                 else {}
             ),
         },
+    )
+    capabilities = tuple(
+        (
+            replace(item, security_paths=upstreams[item.id].blocked)
+            if item.id in upstreams and upstreams[item.id].blocked
+            else item
+        )
+        for item in capabilities
     )
     diagnostics.extend(edge_findings)
     diagnostics.extend(

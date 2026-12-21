@@ -63,6 +63,7 @@ class DeadReason(StrEnum):
     NO_PERMALINK = "no-permalink"
     OTHER_SCHEME = "other-scheme"
     UNREWRITABLE = auto()
+    SECURITY = "security-excluded"
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,7 @@ class Upstream:
         sha: Pinned commit.
         moved: Optional resolver from a target missing at the pin to where it
             moved, computed only from the pinned commit's history (#739).
+        blocked: Security-excluded source paths, including dependents.
         cache: Directory listings and target digests read from the tree.
     """
 
@@ -85,6 +87,19 @@ class Upstream:
     cache: dict[tuple[str, str], Any] = field(
         default_factory=dict, compare=False, repr=False
     )
+
+    blocked: tuple[str, ...] = ()
+
+    def forbidden(self, path: str) -> bool:
+        """Check the target against every security-excluded item tree.
+
+        Args:
+            path: Normalized source coordinate.
+
+        Returns:
+            Whether the destination must stay inert.
+        """
+        return any(path == item or path.startswith(item + "/") for item in self.blocked)
 
     def root_target(self, local: str) -> Path | None:
         """Locate a root-relative link without probing outside the pinned tree.
@@ -453,6 +468,10 @@ def classify(
             original=raw, target=None, reason=DeadReason.OUTSIDE_REPOSITORY
         )
     target = "" if target == "." else target
+    if upstream.forbidden(target):
+        return LinkOutcome(original=raw, target=target, reason=DeadReason.SECURITY)
+    if relocated == raw:
+        return None
     found = upstream.existing(target)
     if relocated is not None:
         if found is None:
@@ -468,6 +487,8 @@ def classify(
         )
     if found is None and upstream.moved is not None:
         moved = upstream.moved(target)
+        if moved is not None and upstream.forbidden(moved):
+            return LinkOutcome(original=raw, target=moved, reason=DeadReason.SECURITY)
         if moved is not None and upstream.existing(moved) is LinkKind.BLOB:
             target, found = moved, LinkKind.BLOB
     if found is LinkKind.BLOB and local.endswith("/"):
@@ -529,7 +550,7 @@ def rewrite_upstream_links(
             relocated = None if check_vendor_link(value) else inside(value)
             decided[value, image] = (
                 None
-                if relocated == value
+                if relocated == value and not upstream.blocked
                 else classify(
                     value,
                     source_file=source_file,

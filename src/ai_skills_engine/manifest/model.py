@@ -12,6 +12,18 @@ from ai_skills_engine.manifest.vendor import Vendor
 
 
 @dataclass(frozen=True)
+class RetiredVendor(Record):
+    """A pinned source withdrawn from every delivery plane."""
+
+    id: str
+    repo: str
+    sha: str
+    date: str
+    cause: Literal["compromised", "threshold"]
+    reason: str
+
+
+@dataclass(frozen=True)
 class Manifest(Record):
     """One repository's publication, imports, exports and consumer policy."""
 
@@ -19,6 +31,7 @@ class Manifest(Record):
     publisher: Publisher
     packages: tuple[Package, ...] = ()
     vendors: tuple[Vendor, ...] = ()
+    retired_vendors: tuple[RetiredVendor, ...] = ()
     exports: tuple[str, ...] = ()
     policy: Policy | None = None
     overrides: Overrides | None = None

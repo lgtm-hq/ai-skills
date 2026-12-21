@@ -11,6 +11,7 @@ class ExcludedItem:
         vendor: Consumer vendor alias.
         path: Item path relative to the vendor repository root.
         exclusion: The matching exclusion's path or glob.
+        category: Security for unsafe items and their dependents.
         reason: The exclusion's reason.
     """
 
@@ -18,3 +19,4 @@ class ExcludedItem:
     path: str
     exclusion: str
     reason: str
+    category: str = "preference"

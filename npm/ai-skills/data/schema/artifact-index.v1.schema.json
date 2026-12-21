@@ -158,6 +158,7 @@
                   "outside-repository",
                   "no-permalink",
                   "other-scheme",
+                  "security-excluded",
                   "unrewritable"
                 ]
               },

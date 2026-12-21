@@ -233,6 +233,11 @@ def _bake_lock_vendor(*, vendor: Vendor) -> dict[str, object]:
         "repo": vendor.repo,
         "sha": vendor.sha,
         "displayRef": vendor.display_ref,
+        **(
+            {"security": [list(pair) for pair in vendor.security]}
+            if vendor.security
+            else {}
+        ),
         "plugins": [_bake_lock_plugin(plugin=plugin) for plugin in vendor.plugins],
     }
 

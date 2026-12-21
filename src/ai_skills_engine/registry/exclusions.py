@@ -16,11 +16,10 @@ characters: ``{a,b}`` is not expanded and ``!`` does not negate. Matching is
 case-sensitive. Exclusions are a plain union evaluated once per vendor tree,
 with no negation or ordering.
 
-An exclusion never removes part of a delivered item. ai-skills wraps vendor
-items whole, and their files depend on each other (shared scripts, skills that
-call skills, commands quoted in prose), so dropping one file out of preference
-is unsafe. An exclusion also never removes an
-item the consumer's own mapping names explicitly: edit the mapping instead.
+A preference exclusion never removes part of a delivered item. ai-skills wraps
+vendor items whole. Their files often depend on shared scripts or other
+skills, so dropping one file out of preference is unsafe. Edit the mapping
+to change explicit selections. Security rules use the inventory graph instead.
 """
 
 import glob
@@ -347,11 +346,14 @@ def reject_explicit(
         )
 
 
-def check_exclusion(*, path: object, reason: object, label: str) -> PathExclusion:
+def check_exclusion(
+    *, path: object, reason: object, label: str, category: object = None
+) -> PathExclusion:
     """Validate one exclusion's path and reason.
 
     Args:
         path: Raw path or glob.
+        category: Optional security designation.
         reason: Raw reason, or None when the entry has none.
         label: Context for the diagnostic.
 
@@ -391,7 +393,9 @@ def check_exclusion(*, path: object, reason: object, label: str) -> PathExclusio
             f"{label}: exclude {path!r} reason must be one line without "
             "control characters"
         )
-    return PathExclusion(path=path, reason=reason)
+    if category is not None and (category != "security" or is_glob(path)):
+        raise ValueError(f"{label}: security exclusions require an exact path")
+    return PathExclusion(path=path, reason=reason, category=category)
 
 
 def parse_exclusions(value: object, *, label: str) -> tuple[PathExclusion, ...]:
@@ -413,10 +417,17 @@ def parse_exclusions(value: object, *, label: str) -> tuple[PathExclusion, ...]:
         raise TypeError(f"{label}: exclude must be a list")
     result: list[PathExclusion] = []
     for item in value:
-        if not isinstance(item, dict) or not set(item) <= {"path", "reason"}:
+        if (
+            not isinstance(item, dict)
+            or not set(item) <= {"path", "reason", "category"}
+            or ("category" in item and item["category"] != "security")
+        ):
             raise ValueError(f"{label}: exclude entries need exactly path and reason")
         exclusion = check_exclusion(
-            path=item.get("path"), reason=item.get("reason"), label=label
+            path=item.get("path"),
+            reason=item.get("reason"),
+            label=label,
+            category=item.get("category"),
         )
         if any(previous.path == exclusion.path for previous in result):
             raise ValueError(f"{label}: duplicate exclude path {exclusion.path!r}")

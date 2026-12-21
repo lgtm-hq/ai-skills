@@ -130,7 +130,12 @@ def record_upstream(
     _source, root, hop = _authenticated(record=record, snapshots=snapshots)
     if hop.rev is None:
         return None
-    return Upstream(root=root, origin=hop.origin, sha=hop.rev)
+    return Upstream(
+        root=root,
+        origin=hop.origin,
+        sha=hop.rev,
+        blocked=record.security_paths if isinstance(record, Capability) else (),
+    )
 
 
 def identity_assertion(

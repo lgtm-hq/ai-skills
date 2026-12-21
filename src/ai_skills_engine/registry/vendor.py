@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ai_skills_engine.manifest.mapping import VendorMapping
 from ai_skills_engine.registry.ingest_allow import IngestAllow
 from ai_skills_engine.registry.ingest_limits import IngestLimits
 from ai_skills_engine.registry.path_exclusion import PathExclusion
@@ -39,3 +40,15 @@ class Vendor:
     ingest_allow: tuple[IngestAllow, ...] = ()
     ingest_limits: IngestLimits = field(default_factory=IngestLimits)
     exclude: tuple[PathExclusion, ...] = ()
+    security_mapping: VendorMapping | None = None
+    security: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def blocked(self) -> tuple[str, ...]:
+        """Source paths excluded for security across all slices."""
+        return tuple(sorted({path for _, path in self.security}))
+
+    @property
+    def preferences(self) -> tuple[PathExclusion, ...]:
+        """Whole-item preference filters."""
+        return tuple(rule for rule in self.exclude if not rule.category)

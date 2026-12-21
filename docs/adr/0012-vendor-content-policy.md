@@ -19,8 +19,8 @@ of 2026-12-11 required a person to review every vendor pin update; nobody is
 assigned to do that, so pins stall.
 
 The owner's position: ai-skills distributes what vendors publish. It does not
-edit their content or pick parts of it. If a vendor is unsafe, the vendor goes,
-whole.
+edit their content or pick parts of it. A compromised vendor is retired whole.
+Section 5 covers accidental hazards.
 
 ## Decision
 
@@ -103,24 +103,38 @@ records all of them.
 
 ### 4. Exclusions and skips
 
-A skill is delivered whole or excluded whole. A preference exclusion may
+For preference exclusions a skill is delivered whole or excluded whole. A rule may
 select a whole skill, but it may never remove individual files or directories
 inside a delivered skill. This keeps scripts, documentation and other files
 their callers depend on together.
 
-An item that cannot be parsed or ingested safely is skipped by rule.
-[Issue #742](https://github.com/lgtm-hq/ai-skills/issues/742) tracks the
-implementation of item-level exclusions. Each exclusion in this catalog must
-give a short reason. An exact file, directory or glob may select only whole
-items. The coverage report must list every omitted item and explain why.
-[Security exclusions](https://github.com/lgtm-hq/ai-skills/issues/755)
-are tracked separately and required before repins resume.
+A preference rule may select whole items by path or glob. The coverage report
+names each omission and its reason. Items that cannot be ingested safely are
+skipped by rule. Only section 5 permits naming an unsafe file within a skill.
 
 ### 5. Unsafe revisions
 
-Retire a malicious or compromised vendor whole, regardless of the share of
-content affected. No percentage threshold applies in that case. For other
-seriously unsafe revisions, keep the last good pin or retire the vendor whole.
+Hold the pin at the last good revision while preparing an exclusion. Retire a
+malicious or compromised vendor immediately, regardless of the affected share.
+
+For an accidental hazard, record the exact unsafe item or file and a reason
+with `category: security`. Remove every item containing that file and every
+transitive caller or dependent. A shared script called by A and B also removes
+C if C calls A. Unrelated items remain eligible. If dependencies cannot be
+resolved statically, block publication. Never turn links to removed content
+into pinned URLs or restore that content through compatibility copies.
+
+Compute the union of all security closures on the same pin before applying any
+exclusions. Count distinct source paths of capabilities and resources across
+the declared slices, including projected resources. Separately count distinct
+payload files under those paths. Repeated slices count once. Retire the vendor
+if the union exceeds 50% of **either** count. Exactly half is allowed.
+
+To retire a vendor, remove it from active imports and exports and record the
+date, pin, cause and reason in `retiredVendors`. A build with a retired source
+still active or with either limit exceeded fails. The README and documentation
+index publish the retirement list. Inventory, coverage and re-pin reports name
+each partial exclusion and the dependents it removes.
 
 ### 6. Review of vendor updates
 

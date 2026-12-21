@@ -79,11 +79,15 @@ def legal_files(
         ValueError: If an ancestry hop has no supplied publication or a legal
             file is unsafe. Missing license text is recorded as NOASSERTION.
     """
+    blocked: dict[tuple[str, str | None], set[str]] = {}
     paths: dict[tuple[str, str | None], set[str]] = {}
     for record in records:
         for chain in record.lineage:
             for hop in chain.lineage:
-                paths.setdefault((hop.origin, hop.rev), set()).add(hop.path)
+                coordinate = (hop.origin, hop.rev)
+                paths.setdefault(coordinate, set()).add(hop.path)
+                if isinstance(record, Capability) and record.security_paths:
+                    blocked.setdefault(coordinate, set()).update(record.security_paths)
     sections: dict[str, list[str]] = {}
     licenses: dict[str, str] = {}
     consumer = next(
@@ -141,6 +145,11 @@ def legal_files(
                 if child.is_symlink():
                     raise ValueError("Symlink rejected in license/notice source")
                 if child.is_file():
+                    relative = child.relative_to(root).as_posix()
+                    if relative in blocked.get(coordinate, set()):
+                        raise ValueError(
+                            "Security exclusion covers required legal text"
+                        )
                     data = read_bounded(path=child, vendor=coordinate[0], limits=limits)
                     inspect_bytes(
                         data=data,
