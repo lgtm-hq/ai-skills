@@ -157,7 +157,37 @@ def _privileged(value: object) -> bool:
     return any(name.casefold() not in _READ_ONLY for name in names)
 
 
-def _servers(value: object) -> dict[str, Any]:
+def _direct(item: dict[str, Any]) -> bool:
+    """Return whether a sequence entry is a direct server definition.
+
+    A direct definition sets a server field such as ``command`` to a scalar
+    or list. An entry whose values are all mappings names inline servers,
+    even when a name matches a field (``{type: {command: ...}}``).
+
+    Args:
+        item: Non-empty mapping from an ``mcpServers`` sequence.
+
+    Returns:
+        Whether ``item`` is one direct definition rather than named servers.
+
+    Raises:
+        ValueError: For an entry that mixes both shapes, so neither reading
+            can hide a launcher.
+    """
+    if all(isinstance(field, dict) for field in item.values()):
+        return False
+    nested = [
+        key
+        for key, field in item.items()
+        if isinstance(field, dict)
+        and (key in _SERVER_KEYS or _SERVER_KEYS & field.keys())
+    ]
+    if nested or not _SERVER_KEYS & item.keys():
+        raise ValueError("mcpServers entries must be one definition or named servers")
+    return True
+
+
+def _servers(value: object) -> list[Any]:
     """Return the inline MCP server definitions an ``mcpServers`` value holds.
 
     Agents accept a mapping of named servers or a sequence mixing server
@@ -168,33 +198,37 @@ def _servers(value: object) -> dict[str, Any]:
         value: ``mcpServers`` value.
 
     Returns:
-        Definitions keyed by name, or by list position for direct ones.
+        Every definition, named and direct, in document order. Direct ones
+        carry no name, so none can collide with or replace a named server.
 
     Raises:
-        ValueError: For any entry that is not one of these shapes.
+        ValueError: For any entry that is not one of these shapes, an
+            ambiguous entry, or a server name used twice.
     """
     items = value if isinstance(value, list) else None
     if isinstance(value, dict):
-        named = value
+        servers = list(value.values())
     elif items is None:
         raise ValueError("mcpServers must be a mapping or a list")
     else:
-        named = {}
-        for position, item in enumerate(items):
+        servers = []
+        names: set[str] = set()
+        for item in items:
             if isinstance(item, str) and item.strip():
                 continue
             if not isinstance(item, dict) or not item:
                 raise ValueError("mcpServers entries must be names or mappings")
-            if _SERVER_KEYS & item.keys():
-                named[f"#{position}"] = item
+            if _direct(item):
+                servers.append(item)
                 continue
             for name, server in item.items():
-                if name in named:
+                if name in names:
                     raise ValueError(f"duplicate MCP server: {name!r}")
-                named[name] = server
-    if not all(isinstance(server, dict) for server in named.values()):
+                names.add(name)
+                servers.append(server)
+    if not all(isinstance(server, dict) for server in servers):
         raise ValueError("MCP server definitions must be mappings")
-    return named
+    return servers
 
 
 def frontmatter_surface(metadata: dict[str, Any]) -> dict[str, Any] | None:
@@ -227,9 +261,8 @@ def frontmatter_surface(metadata: dict[str, Any]) -> dict[str, Any] | None:
         entries.append(f"{key}={encoded}")
         if name == "mcpservers":
             # Malformed servers fail closed so a launcher cannot escape its pin check.
-            found = extract_surface(
-                role="integration", data={"mcpServers": _servers(value)}
-            )
+            servers = dict(enumerate(_servers(value)))
+            found = extract_surface(role="integration", data={"mcpServers": servers})
         elif name == "hooks" and isinstance(value, dict):
             try:
                 found = extract_surface(role="lifecycle", data={"hooks": value})

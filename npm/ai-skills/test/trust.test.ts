@@ -20,6 +20,9 @@ const golden = await Bun.file(
 const mcpSequence = await Bun.file(
   join(import.meta.dir, "../../../tests/fixtures/trust/frontmatter-mcp-sequence.json"),
 ).json();
+const mcpCollision = await Bun.file(
+  join(import.meta.dir, "../../../tests/fixtures/trust/frontmatter-mcp-collision.json"),
+).json();
 const record = base.packages[0].capabilities[0];
 const origin = record.lineage[0].lineage[0].origin;
 const digest = record.treeDigest;
@@ -287,20 +290,27 @@ test("agents with executable frontmatter need a grant and clean agents are not e
   expect(decide([], {}, index)).toBeUndefined();
 });
 
-test("an agent's inline server list obeys launcher pins despite an exact grant", () => {
+test.each([
   // Python classifies `mcpServers: [existing-server, {local: {command: npx, args: [floating]}}]`.
-  const agent = "fixture/tools:specialist/reviewer";
-  const index = catalog({
-    id: agent,
-    role: "specialist",
-    dialect: "claude-code-agent",
-    execSurface: mcpSequence,
-  });
-  const { launchers: _launchers, ...surface } = mcpSequence;
-  const approval: Grant = { capability: agent, origin, digest, ...surface };
-  expect(decide([approval], {}, index)).toEqual({ id: agent, state: "granted" });
-  expect(decide([approval], { trust: { forbidUnpinnedLaunchers: true } }, index)).toMatchObject({
-    state: "policy-blocked",
-    reason: "unpinned-launcher",
-  });
-});
+  ["named server", mcpSequence],
+  // Python keeps `{"#1": {command: npx}}` beside a direct `{command: node}` definition.
+  ["named server beside a direct one", mcpCollision],
+])(
+  "an agent's inline server list obeys launcher pins despite an exact grant (%s)",
+  (_name, execSurface) => {
+    const agent = "fixture/tools:specialist/reviewer";
+    const index = catalog({
+      id: agent,
+      role: "specialist",
+      dialect: "claude-code-agent",
+      execSurface,
+    });
+    const { launchers: _launchers, ...surface } = execSurface;
+    const approval: Grant = { capability: agent, origin, digest, ...surface };
+    expect(decide([approval], {}, index)).toEqual({ id: agent, state: "granted" });
+    expect(decide([approval], { trust: { forbidUnpinnedLaunchers: true } }, index)).toMatchObject({
+      state: "policy-blocked",
+      reason: "unpinned-launcher",
+    });
+  },
+);

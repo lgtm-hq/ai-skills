@@ -84,12 +84,34 @@ MALFORMED = {
     "mcp-number": "---\n" + HEAD + "mcpServers: [1]\n---\n",
     "mcp-scalar-server": "---\n" + HEAD + "mcpServers: {local: npx}\n---\n",
     "mcp-named-scalar": "---\n" + HEAD + "mcpServers: [{local: npx}]\n---\n",
+    # A repeated name cannot overwrite an earlier server in either order (#764).
+    "mcp-duplicate-named": "---\n"
+    + HEAD
+    + "mcpServers:\n  - local: {command: npx, args: [floating]}\n"
+    + "  - local: {command: node, args: [server.js]}\n---\n",
+    # A scalar server field beside a nested server config is ambiguous.
+    "mcp-mixed-shape": "---\n"
+    + HEAD
+    + "mcpServers: [{type: stdio, local: {command: npx}}]\n---\n",
+    "mcp-mixed-fields": "---\n"
+    + HEAD
+    + "mcpServers: [{type: {command: npx}, command: node}]\n---\n",
     "dots-fence": "---\n" + HEAD + "hooks: {}\n...\n",
     "merge-key": "---\n" + HEAD + "x: &b {tools: Bash}\n<<: *b\n---\n",
 }
 MIXED = (
     "mcpServers:\n  - existing-server\n" "  - local: {command: npx, args: [floating]}\n"
 )
+# A server named like a list position next to a direct definition (#764).
+FLOATING = "  - {'#1': {command: npx, args: [floating]}}\n"
+DIRECT = "  - {command: node, args: [server.js]}\n"
+COLLIDING = {
+    "named-first": "mcpServers:\n" + FLOATING + DIRECT,
+    "direct-first": "mcpServers:\n" + DIRECT + FLOATING,
+    "direct-at-name": "mcpServers:\n  - existing-server\n" + DIRECT + FLOATING,
+}
+# A server named like a definition field stays a named server (#764).
+TYPE_NAMED = "mcpServers: [{type: {command: npx, args: [floating]}}]\n"
 
 
 def _surface(text: str) -> dict[str, Any]:
@@ -148,6 +170,34 @@ def test_inline_server_sequences_are_extracted() -> None:
     )
     assert_that(_surface(_document(direct))["commands"]).is_equal_to([["uvx", "tool"]])
     assert_that(_surface(_document("mcpServers: [github]\n"))["commands"]).is_empty()
+
+
+@pytest.mark.parametrize("extra", COLLIDING.values(), ids=COLLIDING.keys())
+def test_direct_servers_never_overwrite_named_ones(extra: str) -> None:
+    """A direct definition keeps every named server's launcher in the surface."""
+    # The TypeScript evaluator test reads the same surface.
+    shared = Path(__file__).parent / "fixtures/trust/frontmatter-mcp-collision.json"
+    expected = json.loads(shared.read_text())
+    surface = _surface(_document(extra))
+    assert_that(surface["commands"]).is_equal_to(expected["commands"])
+    assert_that(surface["launchers"]).is_equal_to(expected["launchers"])
+    if extra == COLLIDING["named-first"]:
+        assert_that(surface).is_equal_to(expected)
+
+
+def test_field_named_servers_are_extracted() -> None:
+    """A server named ``type`` is a named server, not a direct definition."""
+    surface = _surface(_document(TYPE_NAMED))
+    assert_that(surface["commands"]).is_equal_to([["npx", "floating"]])
+    assert_that(surface["launchers"]).is_equal_to([{"tool": "npx", "pinned": False}])
+
+
+def test_direct_servers_keep_mapping_fields() -> None:
+    """Environment and header mappings do not make a definition a named server."""
+    extra = (
+        "mcpServers:\n  - {command: uvx, args: [tool], env: {TOKEN: '${env:TOKEN}'}}\n"
+    )
+    assert_that(_surface(_document(extra))["commands"]).is_equal_to([["uvx", "tool"]])
 
 
 @pytest.mark.parametrize("newline", ["\r\n", "\r"])
@@ -216,11 +266,17 @@ def _grant(
     )
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [MIXED, TYPE_NAMED, *COLLIDING.values()],
+    ids=["mixed", "type-named", *COLLIDING.keys()],
+)
 def test_inline_server_sequence_obeys_launcher_pins(
     artifact_repo: Path,
     consumer: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    extra: str,
 ) -> None:
     """An exact grant cannot admit a floating launcher from a server list."""
     _add(
@@ -228,7 +284,7 @@ def test_inline_server_sequence_obeys_launcher_pins(
         role="specialist",
         name="reviewer",
         path="agents/reviewer.md",
-        text=_document(MIXED),
+        text=_document(extra),
     )
     directory = tmp_path / "artifacts"
     bake_fixture(root=artifact_repo, destination=directory)
