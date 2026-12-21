@@ -245,7 +245,8 @@ def render_legacy(repo_root: Path) -> dict[Path, bytes]:
     data = read_document(path)
     templates = data.get("x-legacy-format", {})
     files = {
-        repo_root / name: (
+        repo_root
+        / name: (
             GENERATED_HEADER
             + (
                 patch_document(
