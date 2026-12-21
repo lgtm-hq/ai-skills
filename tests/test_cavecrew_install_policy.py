@@ -33,6 +33,7 @@ def _cavecrew_artifact(
     destination: Path,
     agents: bool = True,
     restriction: str = "",
+    other: bool = False,
 ) -> Path:
     """Build a caveman-shaped artifact: cavecrew requires three agents.
 
@@ -44,11 +45,12 @@ def _cavecrew_artifact(
         agents: Whether to publish the agents; without them, as before the
             crew arrived, cavecrew requires nothing.
         restriction: Extra frontmatter line for the reviewer agent.
+        other: Also publish an unrelated ``tools`` package with one skill.
 
     Returns:
         Artifact directory.
     """
-    for name in ("cavecrew", "caveman"):
+    for name in ("cavecrew", "caveman", *(("tools",) if other else ())):
         skill = source / "skills" / name
         skill.mkdir(parents=True)
         (skill / "SKILL.md").write_text(
@@ -75,8 +77,20 @@ def _cavecrew_artifact(
     document = {
         "apiVersion": "ai-skills.dev/v1",
         "publisher": {"id": "caveman", "repo": "fixture/caveman"},
-        "packages": [{"id": "caveman", "capabilities": capabilities}],
-        "exports": ["caveman"],
+        "packages": [
+            {"id": "caveman", "capabilities": capabilities},
+            *(
+                [
+                    {
+                        "id": "tools",
+                        "capabilities": [{"id": "tools", "path": "skills/tools"}],
+                    }
+                ]
+                if other
+                else []
+            ),
+        ],
+        "exports": ["caveman", *(["tools"] if other else [])],
     }
     (source / "ai-skills.yaml").write_text(dump_document(document))
     bake_fixture(root=source, destination=destination)
@@ -146,7 +160,11 @@ _CREW = "caveman/caveman:skill/cavecrew"
 
 
 def _managed(
-    capsys: pytest.CaptureFixture[str], command: str, artifacts: Path, *hosts: str
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+    artifacts: Path,
+    *hosts: str,
+    bundle: str | None = None,
 ) -> dict[str, Any]:
     """Run a managed user install or update with no role policy.
 
@@ -155,11 +173,14 @@ def _managed(
         command: ``install`` or ``update``.
         artifacts: Artifact directory.
         *hosts: Agents to select.
+        bundle: Optional bundle to select.
 
     Returns:
         The JSON report; the run must succeed.
     """
     agents = [flag for host in hosts for flag in ("-a", host)]
+    if bundle:
+        agents += ["--bundle", bundle]
     status, report, error = run(
         capsys, command, "--global", "--artifacts", str(artifacts), *agents, "-y"
     )
@@ -338,3 +359,21 @@ def test_managed_restricted_agent_omitted_where_restriction_is_lost(
             ".cursor/agents/cavecrew-investigator.md",
         ]
     )
+
+
+def test_managed_update_omits_nothing_on_a_host_without_caveman(
+    tmp_path: Path, consumer: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Caveman on Cursor and an unrelated bundle on Codex: Codex omits nothing."""
+    artifacts = _cavecrew_artifact(
+        source=tmp_path / "src", destination=tmp_path / "out", other=True
+    )
+    for bundle, host in (("caveman/caveman", "cursor"), ("caveman/tools", "codex")):
+        _managed(capsys, "install", artifacts, host, bundle=bundle)
+
+    report = _managed(capsys, "update", artifacts)
+
+    assert_that(report["omitted"]).is_empty()
+    assert_that((consumer / ".codex/skills/tools/SKILL.md").is_file()).is_true()
+    assert_that([item for item in _crew_files(consumer) if "codex" in item]).is_empty()
+    assert_that(_crew_files(consumer)).contains(".cursor/agents/cavecrew-builder.md")

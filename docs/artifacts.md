@@ -349,9 +349,13 @@ adoption, repair and unsupported modes.
 
 Managed delivery writes skills on every host. Specialists land only where the
 host's `user-explode` specialist cell is supported, today Cursor, as
-`~/.cursor/agents/<name>.md` with name, description and body. Other roles have
-no managed target. On a host without a target, the capability and every kept
-capability whose closure requires it are left out on that host. The report
+`~/.cursor/agents/<name>.md` with name, description and body, where `<name>`
+is the last segment of the capability ID whatever the source file was called.
+Every installed package whose artifact carries a specialist claims its file on
+that package's hosts, so the file stays until the last claiming package is
+removed. Other roles have no managed target. On a host without a target, the
+capability and every kept capability whose closure requires it are left out on
+that host. A host only reports omissions from the packages installed on it. The report
 lists them under `omitted` (`omit` lines in text output) with the reason, and
 the rest of the package still installs or updates. Cursor also omits a
 specialist with tool restrictions or an execution surface, since its agent

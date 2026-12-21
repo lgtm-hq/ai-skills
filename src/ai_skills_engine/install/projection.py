@@ -172,7 +172,10 @@ def project_specialist(
     """
     if record.get("dialect") != "claude-code-agent":
         return f"unsupported projection: specialist dialect {record.get('dialect')}"
-    if "execSurface" in record:
+    # ``execSurface`` is the digest-bound frontmatter surface the builder adds
+    # to a gated document (artifact.py ``executable``). ``executionSurface`` is
+    # the delivered JSON every record carries, ``{}`` for documents. Refuse both.
+    if "execSurface" in record or record.get("executionSurface"):
         return (
             "unsupported projection: cursor-agent cannot carry the "
             "specialist's execution surface"

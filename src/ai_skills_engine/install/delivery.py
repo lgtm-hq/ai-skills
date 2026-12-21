@@ -38,6 +38,7 @@ from ai_skills_engine.install.projection import (
     role_directory,
 )
 from ai_skills_engine.install.strict_json import load_object
+from ai_skills_engine.install.verify import VerifiedPackage
 
 
 @dataclass(frozen=True)
@@ -297,27 +298,48 @@ def _changes(
     return changes
 
 
-def _specialists(request: Request, result: Plan) -> dict[str, tuple[str, bytes | str]]:
-    """Project every kept specialist once: its host file, or why it cannot be.
+def _specialists(request: Request, result: Plan) -> dict[str, dict[str, bytes | str]]:
+    """Project the kept specialists each artifact carries: bytes or a refusal.
+
+    Every artifact embeds the specialists its closure requires, so one
+    specialist may appear in several artifacts. Each keeps its own copy so
+    each containing package claims the file on its own hosts.
 
     Args:
         request: Verified selection request.
         result: Completed subtraction and verification.
 
     Returns:
-        Capability ID to its artifact package and the projected bytes or the
+        Artifact package ID to capability ID to the projected bytes or the
         refusal reason.
     """
     kept = frozenset(result.result.capabilities)
     return {
-        key: (
-            package.id,
-            project_specialist(text=text, name=key.rsplit("/", 1)[1], record=item),
-        )
+        package.id: {
+            key: project_specialist(text=text, name=key.rsplit("/", 1)[1], record=item)
+            for key, item, text in role_documents(
+                request.artifacts, package, kept, role="specialist"
+            )
+        }
         for package in result.packages
-        for key, item, text in role_documents(
-            request.artifacts, package, kept, role="specialist"
-        )
+    }
+
+
+def _carried(package: VerifiedPackage, kept: frozenset[str]) -> set[str]:
+    """List the kept capabilities one artifact delivers, dependencies included.
+
+    Args:
+        package: Verified root and embedded index.
+        kept: Filtered capability IDs.
+
+    Returns:
+        Kept capability IDs in the artifact.
+    """
+    return {
+        item["id"]
+        for record in package.index["packages"]
+        for item in record["capabilities"]
+        if item["id"] in kept
     }
 
 
@@ -337,17 +359,23 @@ def _project(
     everything that requires it, and reported, instead of failing the run.
     """
     inventory = merge_indexes(item.index for item in result.packages)
+    kept = frozenset(result.result.capabilities)
     specialists = _specialists(request, result)
     refused = {
-        key: item for key, (_, item) in specialists.items() if isinstance(item, str)
+        key: item
+        for projected in specialists.values()
+        for key, item in projected.items()
+        if isinstance(item, str)
     }
-    omitted: dict[str, dict[str, str]] = {}
     receipts = dict(result.profile.receipts)
     modes = dict(profile.modes)
     previous = dict(profile.receipts)
     payloads: dict[str, _Image] = {}
     touched: set[str] = set()
     legacy, links = ownership(gateway, {item.id for item in result.packages})
+    targets: list[tuple[VerifiedPackage, list[str]]] = []
+    # Each host omits only from what the artifacts targeting it deliver.
+    delivered: dict[str, set[str]] = {}
     for package in result.packages:
         old = previous.get(package.id, {})
         if package.id in legacy:
@@ -362,26 +390,27 @@ def _project(
             modes[host] = "user-explode"
         if old.get("attestation") == "verified" and package.attestation != "verified":
             raise InstallError("refusing to downgrade an attested install")
+        carried = _carried(package, kept)
+        for host in hosts:
+            delivered.setdefault(host, set()).update(carried)
+        targets.append((package, hosts))
+    omitted = {
+        host: omissions(inventory=inventory, kept=ids, host=host, refused=refused)
+        for host, ids in sorted(delivered.items())
+    }
+    for package, hosts in targets:
         files: dict[str, str] = {}
         path_modes: dict[str, int] = {}
-        for host in hosts:
-            if host not in omitted:
-                omitted[host] = omissions(
-                    inventory=inventory,
-                    kept=result.result.capabilities,
-                    host=host,
-                    refused=refused,
-                )
         entries = [
             (key, "skill", name, data, mode)
-            for key, name, data, mode in skills(
-                request.artifacts, package, frozenset(result.result.capabilities)
-            )
+            for key, name, data, mode in skills(request.artifacts, package, kept)
         ]
+        # A specialist several artifacts carry is claimed by each of them on
+        # its own hosts; identical bytes coalesce and differing bytes collide.
         entries += [
             (key, "specialist", key.rsplit("/", 1)[1] + ".md", data, 0o644)
-            for key, (owner, data) in sorted(specialists.items())
-            if owner == package.id and isinstance(data, bytes)
+            for key, data in sorted(specialists[package.id].items())
+            if isinstance(data, bytes)
         ]
         for key, role, name, data, mode in entries:
             image = _Image(data, mode)

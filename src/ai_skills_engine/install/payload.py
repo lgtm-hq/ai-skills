@@ -104,11 +104,19 @@ def role_documents(
                 key = item["id"]
                 if key not in kept or item["role"] != role:
                     continue
-                name = checked_path(item["path"]) + "/"
-                name += checked_path(key.rsplit("/", 1)[1]) + ".md"
-                found = [member for member in members if member.name == name]
+                # The builder keeps the source basename, which may differ from
+                # the ID: take the one Markdown entry directly under the root.
+                prefix = checked_path(item["path"]) + "/"
+                found = [
+                    member
+                    for member in members
+                    if member.name.startswith(prefix)
+                    and member.name.endswith(".md")
+                    and "/" not in member.name[len(prefix) :]
+                ]
                 if len(found) != 1 or not found[0].isfile():
-                    raise InstallError(f"missing or duplicate document for {key}")
+                    raise InstallError(f"missing or ambiguous document for {key}")
+                name = prefix + checked_path(found[0].name[len(prefix) :])
                 stream = archive.extractfile(found[0])
                 if stream is None:
                     raise InstallError(f"unreadable payload: {name}")
