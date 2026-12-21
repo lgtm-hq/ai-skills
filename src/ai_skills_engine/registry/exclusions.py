@@ -28,6 +28,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import PurePosixPath
 
 from ai_skills_engine.registry.path_exclusion import PathExclusion
 
@@ -295,6 +296,29 @@ def require_matched(
         "it must name a whole skill, file or directory that the vendor "
         "slice would otherwise deliver"
     )
+
+
+def reject_nested(
+    *, vendor: str, path: str, exclusion: str, kept: Mapping[str, str]
+) -> None:
+    """Reject an excluded item that still ships inside a delivered directory.
+
+    Args:
+        vendor: Vendor alias for the diagnostic.
+        path: Excluded item path relative to the vendor root.
+        exclusion: Pattern that removed the item.
+        kept: Delivered paths mapped to their diagnostic nouns.
+
+    Raises:
+        ValueError: If a delivered directory contains the excluded item.
+    """
+    for parent in PurePosixPath(path).parents:
+        if noun := kept.get(str(parent)):
+            raise ValueError(
+                f"vendor {vendor}: exclusion {exclusion!r} covers "
+                f"{path!r} inside the delivered {noun} {str(parent)!r}; "
+                f"exclude the whole {noun} or drop the exclusion"
+            )
 
 
 def reject_explicit(

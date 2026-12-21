@@ -2,11 +2,10 @@
 
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
-from pathlib import PurePosixPath
 
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.manifest.capability import Capability
-from ai_skills_engine.manifest.identity import Role
+from ai_skills_engine.manifest.identity import Role, matches
 from ai_skills_engine.manifest.package import Package
 from ai_skills_engine.manifest.resource_record import Resource
 from ai_skills_engine.manifest.vendor import Vendor
@@ -16,6 +15,7 @@ from ai_skills_engine.registry.exclusions import (
     check_exclusion,
     exclusion_for,
     reject_explicit,
+    reject_nested,
     require_matched,
 )
 from ai_skills_engine.registry.path_exclusion import PathExclusion
@@ -135,19 +135,22 @@ def _reject_broken_dependencies(
             or the ``artifactResources`` binding.
     """
     by_path = {item.path: item.exclusion for item in excluded}
-    removed: dict[str, str] = {}
+    removed_resources: dict[str, str] = {}
+    removed_capabilities: dict[str, str] = {}
     for (package, _), (kept, _) in zip(found, filtered, strict=True):
         kept_resources = {item.path for item in kept.resources}
         for resource in package.resources:
             if resource.path not in kept_resources:
-                removed[f"{publisher}/{package.id}:resource/{resource.id}"] = (
-                    resource.path
-                )
+                removed_resources[
+                    f"{publisher}/{package.id}:resource/{resource.id}"
+                ] = resource.path
         kept_paths = {item.path for item in kept.capabilities}
         for item in package.capabilities:
             if item.path in kept_paths:
                 continue
-            removed[f"{publisher}/{package.id}:{item.role}/{item.id}"] = item.path
+            removed_capabilities[f"{publisher}/{package.id}:{item.role}/{item.id}"] = (
+                item.path
+            )
             projection = package.artifact_resources
             if (
                 projection is not None
@@ -160,8 +163,18 @@ def _reject_broken_dependencies(
                 )
     for kept, _ in filtered:
         for item in kept.capabilities:
-            for target in (*item.requires, *item.resources):
-                if (path := removed.get(target)) is not None:
+            for selectors, removed in (
+                (item.requires, removed_capabilities),
+                (item.resources, removed_resources),
+            ):
+                if not selectors:
+                    continue
+                for target, path in removed.items():
+                    if not any(
+                        matches(selector=selector, identity=target)
+                        for selector in selectors
+                    ):
+                        continue
                     raise ValueError(
                         f"vendor {vendor.id}: exclusion {by_path[path]!r} removes "
                         f"{target!r}, which the kept "
@@ -260,19 +273,18 @@ def apply_exclusions(
         for package, aliases in found
     )
     # Directory payloads also ship items declared by other packages.
-    kept = {
-        item.path: "skill" if _marker(item) == SKILL_MARKER else "item"
-        for item in _items(filtered)
-    }
+    kept = dict.fromkeys((path for path, _ in artifact_files), "item")
+    kept.update(
+        {
+            item.path: "skill" if _marker(item) == SKILL_MARKER else "item"
+            for item in _items(filtered)
+        }
+    )
     removed = tuple(sorted(excluded))
     for entry in removed:
-        for parent in PurePosixPath(entry.path).parents:
-            if noun := kept.get(str(parent)):
-                raise ValueError(
-                    f"vendor {vendor.id}: exclusion {entry.exclusion!r} covers "
-                    f"{entry.path!r} inside the delivered {noun} {str(parent)!r}; "
-                    f"exclude the whole {noun} or drop the exclusion"
-                )
+        reject_nested(
+            vendor=vendor.id, path=entry.path, exclusion=entry.exclusion, kept=kept
+        )
     _reject_broken_dependencies(
         vendor=vendor,
         publisher=publisher or vendor.id,

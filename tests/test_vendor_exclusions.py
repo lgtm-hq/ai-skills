@@ -25,6 +25,7 @@ from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.inventory.exclusions import Declarations, apply_exclusions
 from ai_skills_engine.lockfile import dumps, loads, read_lock
 from ai_skills_engine.lockmodel.filters import Filters
+from ai_skills_engine.manifest.artifact_resources import ArtifactResources
 from ai_skills_engine.manifest.capability import Capability
 from ai_skills_engine.manifest.edit import dump_document
 from ai_skills_engine.manifest.identity import Role
@@ -42,6 +43,7 @@ from ai_skills_engine.registry.exclusions import (
     require_matched,
 )
 from ai_skills_engine.registry.path_exclusion import PathExclusion
+from ai_skills_engine.registry.plugin_bake import bake_vendor_plugins as bake_slices
 from ai_skills_engine.registry.registry import load_registry
 from ai_skills_engine.registry.vendor import Vendor
 from ai_skills_engine.repin.compare import compare
@@ -1168,3 +1170,65 @@ def test_matching_5000_items_against_51_exclusions_is_fast() -> None:
     assert_that(excluded).is_length(51)
     assert_that(kept[0][0].capabilities).is_length(4949)
     assert_that(elapsed).is_less_than(1.5)
+
+
+def test_exclusion_inside_artifact_directory() -> None:
+    """An artifact directory still delivers a separately declared file."""
+    nested = Resource(id="input", path="shared/data/input.txt")
+    vendor = ManifestVendor(
+        id="vendor",
+        repo="owner/example",
+        sha=PIN,
+        exclude=(PathExclusion(path=nested.path, reason="Unused."),),
+    )
+    package = Package(
+        id="data",
+        resources=(nested,),
+        artifact_resources=ArtifactResources(
+            version=1, resources=(Resource(id="data", path="shared/data"),)
+        ),
+    )
+    with pytest.raises(ValueError, match="delivered item 'shared/data'"):
+        apply_exclusions(vendor=vendor, declarations=((package, {}),), imported=True)
+
+
+@pytest.mark.parametrize("selector", ["vendor/data:resource/*", "vendor/data"])
+def test_partial_selector_exclusion(selector: str) -> None:
+    """One remaining resource cannot satisfy a dependency on both."""
+    vendor = ManifestVendor(
+        id="vendor",
+        repo="owner/example",
+        sha=PIN,
+        exclude=(PathExclusion(path="input.txt", reason="Unused."),),
+    )
+    package = Package(
+        id="data",
+        capabilities=(Capability(id="run", path="skills/run", resources=(selector,)),),
+        resources=(
+            Resource(id="input", path="input.txt"),
+            Resource(id="other", path="other.txt"),
+        ),
+    )
+    with pytest.raises(ValueError, match="vendor/data:resource/input.*depends on"):
+        apply_exclusions(vendor=vendor, declarations=((package, {}),), imported=True)
+
+
+def test_overlapping_slices_reject_excluded_nested_skill(tmp_path: Path) -> None:
+    """The parent slice would copy the excluded child before installation."""
+    root = tmp_path / "vendor"
+    children = "skills/parent/children"
+    _skill(root / "skills/parent", "parent")
+    _skill(root / children / "nested", "nested")
+    _skill(root / children / "other", "other")
+    _registry(tmp_path, _exclude_yaml({"path": f"{children}/nested", "reason": "Old."}))
+    (vendor,) = load_registry(registry_path=tmp_path / "vendors.yaml")
+    (parent,) = vendor.plugins
+    child = replace(parent, id="children", skills_root=children)
+    output = tmp_path / "plugins-baked"
+    with pytest.raises(ValueError, match="delivered skill 'skills/parent'"):
+        bake_slices(
+            vendor=replace(vendor, plugins=(parent, child)),
+            vendor_root=root,
+            output_root=output,
+        )
+    assert_that(output.exists()).is_false()

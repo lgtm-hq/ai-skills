@@ -24,6 +24,7 @@ from ai_skills_engine.registry.exclusions import (
     SKILL_MARKER,
     exclusion_for,
     reject_explicit,
+    reject_nested,
     require_matched,
 )
 from ai_skills_engine.registry.ingest_budget import IngestBudget
@@ -100,16 +101,17 @@ def bake_vendor_plugins(
             )
             for plugin in vendor.plugins
         )
+        kept = {
+            PurePosixPath(path).parent.as_posix(): "skill"
+            for result in results
+            for path in result.ingested_skill_md
+        }
         require_matched(
             vendor=vendor.id,
             exclusions=vendor.exclude,
             items=((path, SKILL_MARKER) for path in discovered),
             delivered=(
-                *(
-                    (PurePosixPath(path).parent.as_posix(), SKILL_MARKER)
-                    for result in results
-                    for path in result.ingested_skill_md
-                ),
+                *((path, SKILL_MARKER) for path in kept),
                 *(
                     (f"{_AGENTS_DIRECTORY}/{stem}.md", None)
                     for result in results
@@ -117,6 +119,14 @@ def bake_vendor_plugins(
                 ),
             ),
         )
+        for path in discovered:
+            match = exclusion_for(
+                path=path, exclusions=vendor.exclude, marker=SKILL_MARKER
+            )
+            if match is not None:
+                reject_nested(
+                    vendor=vendor.id, path=path, exclusion=match.path, kept=kept
+                )
         output_root.mkdir(parents=True, exist_ok=True)
         for plugin in vendor.plugins:
             install_directory(
