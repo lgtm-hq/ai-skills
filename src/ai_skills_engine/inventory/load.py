@@ -229,6 +229,7 @@ def _load_inventory(
         return build_inventory(
             inventory=inventory,
             excluded_ids=excluded_ids,
+            ingest_vendor=ingest_vendor,
             root=root,
             roots=roots,
             manifest=manifest,

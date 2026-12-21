@@ -1,10 +1,14 @@
 """Internal recursion state, always carrying the final consumer's policy."""
 
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from ai_skills_engine.manifest.policy import Policy
 from ai_skills_engine.manifest.vendor import Vendor
 from ai_skills_engine.provenance.authorship import Authorship
+
+if TYPE_CHECKING:
+    from ai_skills_engine.inventory.excluded_item import ExcludedItem
 
 
 @dataclass(frozen=True)
@@ -19,6 +23,7 @@ class Context:
     migrations: tuple[tuple[str, str], ...] = ()
     retired: frozenset[str] = frozenset()
     protected: tuple[Vendor, ...] = ()
+    blocked: tuple[tuple[tuple[str, str, str], "ExcludedItem"], ...] = ()
 
     def secure_import(self, vendor: Vendor) -> Vendor:
         """Apply ancestor security rules to the same pin on every import route.

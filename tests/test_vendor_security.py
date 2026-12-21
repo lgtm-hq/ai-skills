@@ -676,6 +676,29 @@ def test_plain_prose_is_not_a_dependency(tmp_path: Path, body: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "example",
+    [
+        "```python\nfrom state import helper\n```",
+        "~~~python\nimport state\n~~~",
+        "```js\nrequire('state')\n```",
+    ],
+)
+def test_markdown_imports_only_in_fences(tmp_path: Path, example: str) -> None:
+    """Only the fenced example depends on the excluded skill's state module."""
+    tree = _tree(tmp_path / "source", "unsafe", "reader", "caller", *list("wxyz"))
+    (tree / "skills/unsafe/state.py").write_text("helper = 1")
+    _append(tree, "reader", "Read the value from state before continuing.")
+    _append(tree, "reader", "To import state, choose a backup.")
+    _append(tree, "caller", example)
+    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/unsafe")])
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([item.path for item in result.excluded]).is_equal_to(
+        ["skills/caller", "skills/unsafe"]
+    )
+    assert_that([cap.id.name for cap in result.capabilities]).contains("reader")
+
+
+@pytest.mark.parametrize(
     ("filename", "body"),
     [
         ("run.py", "import s"),
@@ -1562,3 +1585,55 @@ def test_reexport_cannot_rename_a_security_exclusion(provenance_repo: Path) -> N
     assert_that(ids).contains("x/tools:skill/safe").does_not_contain(
         "y/tools:skill/renamed", "y/tools:skill/transformed"
     )
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_renamed_exclusion_removes_local_callers(
+    provenance_repo: Path, direct: bool
+) -> None:
+    """Y's callers cannot publish a link to a copy of X excluded by Y or Z."""
+    root = provenance_repo
+    path = root / "x/ai-skills.yaml"
+    data = read_document(path)
+    _skill(root / "x/skills/safe", "safe")
+    data["packages"][0]["capabilities"].append({"id": "safe", "path": "skills/safe"})
+    path.write_text(dump_document(data))
+    path = root / "y/ai-skills.yaml"
+    data = read_document(path)
+    caps = data["packages"][0]["capabilities"]
+    for name in ("caller", "outer", "keep"):
+        _skill(root / "y/skills" / name, name)
+        caps.append({"id": name, "path": f"skills/{name}"})
+    _append(root / "y", "caller", "[Run](../renamed/SKILL.md)")
+    caps[-2]["requires"] = ["y/tools:skill/caller"]
+    protected = dict(data["vendors"][0], exclude=[dict(UNSAFE, path="skills/plain")])
+    roots = vendor_roots(root)
+    if direct:
+        # Y can publish local copies without importing X again.
+        del data["vendors"], roots["y/x"]
+        data["exports"] = ["tools"]
+    else:
+        data["vendors"][0] = protected
+    path.write_text(dump_document(data))
+    path = root / "z/ai-skills.yaml"
+    data = read_document(path)
+    del data["packages"], data["exports"], data["policy"]
+    if direct:
+        data["vendors"].append(protected)
+        roots["x"] = root / "x"
+    path.write_text(dump_document(data))
+    inventory = load_inventory(root / "z", vendor_roots=roots)
+    kept = [item for item in inventory.capabilities if item.id.package.publisher == "y"]
+    assert_that([item.id.name for item in kept]).is_equal_to(["keep"])
+    for name in ("renamed", "transformed", "caller", "outer"):
+        blocked = f"skills/{name}"
+        assert_that(kept[0].security_paths).contains(blocked)
+        assert_that(inventory.security_paths).contains(
+            ("github.com/fixture/y", "b" * 40, blocked)
+        )
+    output = root / "offline"
+    artifact.build(root=root / "z", vendor_roots=roots, destination=output)
+    with tarfile.open(output / "y--tools.tar") as archive:
+        assert_that(
+            [path for path in archive.getnames() if path.endswith("/SKILL.md")]
+        ).is_equal_to(["packages/y/tools/skill/keep/SKILL.md"])

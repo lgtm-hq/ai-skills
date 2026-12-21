@@ -9,6 +9,8 @@ from importlib.util import resolve_name
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
+from markdown_it import MarkdownIt
+
 from ai_skills_engine.artifacts.references import destinations, markdown_body
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.inventory.package_id import PackageId
@@ -28,6 +30,7 @@ from ai_skills_engine.selection.selectors import resolve_selectors
 type Declarations = tuple[tuple[Package, dict[str, str]], ...]
 type Index = dict[str, set[str]]
 
+_BLOCKS = MarkdownIt("commonmark").disable("inline")
 _MODULE = re.compile(
     r"""(?:\b(?:from|source|require|import_module|__import__|run_module)"""
     r"""\b\s*\(?\s*(?:(?:name|mod_name)\s*=\s*)?['"]?"""
@@ -171,6 +174,51 @@ def _module_targets(
                 yield owners
 
 
+def _import_sources(text: str, file: str) -> Iterator[str]:
+    """Restrict import matching to scripts and individual Markdown fences.
+
+    Args:
+        text: Decoded payload.
+        file: Source path.
+
+    Yields:
+        Code blocks without surrounding prose or frontmatter.
+    """
+    suffix = posixpath.splitext(file)[1].lower()
+    if suffix in _SCRIPT_SUFFIXES:
+        yield text
+    elif suffix in _DOCUMENT_SUFFIXES:
+        _, body = markdown_body(text)
+        for token in _BLOCKS.parse(body):
+            if token.type == "fence":
+                yield token.content
+
+
+def _imports(text: str) -> Iterator[str]:
+    """Read module references from one script or fenced example.
+
+    Args:
+        text: Source code.
+
+    Yields:
+        Literal module names, including compact python -m calls.
+    """
+    for match in _MODULE.finditer(text):
+        yield match[1]
+    # Follow the import list through aliases, comments and line continuations.
+    # An unrelated identifier such as def __init__ is never a module lookup.
+    for statement in _IMPORT.finditer(text):
+        prefix = statement[1] or ""
+        if prefix and not prefix.endswith("."):
+            prefix += "."
+        position = statement.end()
+        while item := _IMPORT_NAME.match(text, position):
+            yield prefix + item[1]
+            if not item[2]:
+                break
+            position = item.end()
+
+
 def _references(
     text: str,
     file: str,
@@ -196,21 +244,9 @@ def _references(
     """
     bases = {posixpath.dirname(file), *(owner for owner in owners if owner != file)}
     directory = posixpath.dirname(file).replace("/", ".")
-    # Match explicit imports in examples too, including compact python -m calls.
-    for match in _MODULE.finditer(text):
-        yield from _module_targets(match[1], modules, directory, depth)
-    # Follow the import list through aliases, comments and line continuations.
-    # An unrelated identifier such as def __init__ is never a module lookup.
-    for statement in _IMPORT.finditer(text):
-        prefix = statement[1] or ""
-        if prefix and not prefix.endswith("."):
-            prefix += "."
-        position = statement.end()
-        while item := _IMPORT_NAME.match(text, position):
-            yield from _module_targets(prefix + item[1], modules, directory, depth)
-            if not item[2]:
-                break
-            position = item.end()
+    for source in _import_sources(text, file):
+        for module in _imports(source):
+            yield from _module_targets(module, modules, directory, depth)
     for token in _tokens(text, file):
         if not token:
             continue
@@ -225,7 +261,7 @@ def _references(
 
 
 def _graph(
-    vendor: Vendor,
+    vendor: Vendor | None,
     publisher: str,
     declarations: Declarations,
     root: Path,
@@ -342,8 +378,12 @@ def _graph(
             reverse[owner].update(owners)
         data = read_bounded(
             path=root / file,
-            vendor=vendor.id,
-            limits=vendor.ingest_limits or DEFAULT_LIMITS,
+            vendor=vendor.id if vendor else publisher,
+            limits=(
+                vendor.ingest_limits
+                if vendor and vendor.ingest_limits
+                else DEFAULT_LIMITS
+            ),
         )
         # Binary assets still count toward retirement and can be targets.
         try:
@@ -366,6 +406,85 @@ def _graph(
         for identity, path in items.items():
             identities[path].add(identity)
     return reverse, files, mentions, identities, dependencies
+
+
+def _expand(
+    seeds: tuple[ExcludedItem, ...],
+    reverse: Index,
+    files: Index,
+    mentions: Index,
+    identities: Index,
+) -> tuple[ExcludedItem, ...]:
+    """Follow callers from excluded paths, preserving each original cause.
+
+    Args:
+        seeds: Direct exclusions or local copies of excluded ancestors.
+        reverse: Callers by item path.
+        files: Item owners by file.
+        mentions: Possible targets by referring file.
+        identities: Qualified identities by item path.
+
+    Returns:
+        Removed items and callers in deterministic order.
+
+    Raises:
+        ValueError: For an unknown path or ambiguous surviving reference.
+    """
+    rows: set[ExcludedItem] = set()
+    for seed in seeds:
+        pending = {seed.path} if seed.path in reverse else set(files.get(seed.path, ()))
+        if not pending:
+            raise ValueError(f"Unknown security exclusion: {seed.path!r}")
+        closure: set[str] = set()
+        while pending:
+            path = pending.pop()
+            closure.add(path)
+            pending.update(reverse[path] - closure)
+            rows.add(
+                replace(seed, path=path, identities=tuple(sorted(identities[path])))
+            )
+    # Recheck the complete mention index against the final union. This
+    # catches ambiguous names without rejecting unrelated duplicate names.
+    removed = {row.path for row in rows}
+    for file, targets in mentions.items():
+        if not files[file] <= removed and not targets.isdisjoint(removed):
+            raise ValueError(f"Cannot resolve security dependencies in {file!r}")
+    return tuple(sorted(rows))
+
+
+def copy_closures(
+    *,
+    copies: tuple[ExcludedItem, ...],
+    vendor: Vendor | None,
+    publisher: str,
+    packages: tuple[Package, ...],
+    root: Path,
+    migrations: Mapping[str, str],
+) -> tuple[ExcludedItem, ...]:
+    """Trace materialized copies in the publisher's own path namespace.
+
+    The retirement threshold belongs to the pin with the original rule.
+
+    Args:
+        copies: Excluded ancestors translated to local paths.
+        vendor: Import policy for this publisher, if pinned.
+        publisher: Local identity prefix.
+        packages: Local declarations.
+        root: Publisher snapshot.
+        migrations: Local identity moves.
+
+    Returns:
+        Excluded copies and their transitive local callers.
+    """
+    reverse, files, mentions, identities, _ = _graph(
+        vendor,
+        publisher,
+        tuple((package, {}) for package in packages),
+        root,
+        True,
+        migrations,
+    )
+    return _expand(copies, reverse, files, mentions, identities)
 
 
 def security_closures(
@@ -396,37 +515,15 @@ def security_closures(
     reverse, files, mentions, identities, dependencies = _graph(
         vendor, publisher, declarations, root, imported, migrations
     )
-    removed: set[str] = set()
-    rows: list[ExcludedItem] = []
-    for rule in vendor.exclude_paths:
-        if rule.category != "security":
-            continue
-        pending = {rule.path} if rule.path in reverse else set(files.get(rule.path, ()))
-        if not pending:
-            raise ValueError(f"Unknown security exclusion: {rule.path!r}")
-        closure: set[str] = set()
-        while pending:
-            path = pending.pop()
-            closure.add(path)
-            pending.update(reverse[path] - closure)
-        removed.update(closure)
-        rows.extend(
-            ExcludedItem(
-                vendor.id,
-                path,
-                rule.path,
-                rule.reason,
-                "security",
-                rule.cause,
-                tuple(sorted(identities[path])),
-            )
-            for path in closure
+    seeds = tuple(
+        ExcludedItem(
+            vendor.id, rule.path, rule.path, rule.reason, "security", rule.cause
         )
-    # Recheck the complete mention index against the final union. This
-    # catches ambiguous names without rejecting unrelated duplicate names.
-    for file, targets in mentions.items():
-        if not files[file] <= removed and not targets.isdisjoint(removed):
-            raise ValueError(f"Cannot resolve security dependencies in {file!r}")
+        for rule in vendor.exclude_paths
+        if rule.category == "security"
+    )
+    rows = _expand(seeds, reverse, files, mentions, identities)
+    removed = {row.path for row in rows}
     # Resolve before removal so an existing identity still wins over a migration.
     known = {identity for ids in identities.values() for identity in ids}
 
@@ -466,7 +563,7 @@ def security_closures(
             f"Retire vendor {vendor.id} in retiredVendors: closure exceeds 50% "
             f"({len(affected)}/{len(delivered)} items, {count}/{total_files} files)"
         )
-    return tuple(sorted(rows))
+    return rows
 
 
 def secure_package(package: Package, removed: set[str]) -> Package:
