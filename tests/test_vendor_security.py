@@ -684,7 +684,7 @@ def test_plain_prose_is_not_a_dependency(tmp_path: Path, body: str) -> None:
         "source state",
         "python ../state/state.py",
         "run('/state')",
-        "Skill(state)",
+        'Skill("state")',
         'Skill(skill="state")',
         'invoke("state")',
         'invoke_skill("state")',
@@ -692,9 +692,10 @@ def test_plain_prose_is_not_a_dependency(tmp_path: Path, body: str) -> None:
         'Skill("fixture:state")',
         'Skill(skill="fixture:state")',
         'subprocess.run(["skill", "state"])',
+        'subprocess.Popen(["agent", "state"])',
     ],
 )
-def test_script_identifiers_need_a_reference(tmp_path: Path, call: str) -> None:
+def test_explicit_script_references_remove_callers(tmp_path: Path, call: str) -> None:
     """The variable and data key stay delivered alongside a real excluded call."""
     tree = _tree(tmp_path / "source", "state", "reader", "caller", "other", "safe")
     (tree / "skills/state/state.py").write_text("def main(): pass")
@@ -714,17 +715,50 @@ def test_script_identifiers_need_a_reference(tmp_path: Path, call: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("filename", "body"),
+    [
+        ("run.py", "# runs state machine"),
+        ("run.py", "agent = state"),
+        ("run.py", "return cache.get('k')  # uses the state cache"),
+        ("run.py", "Skill(state)"),
+        ("run.py", "# state agent"),
+        ("run.py", '# invoke("state")'),
+        ("run.py", 'agent = "state"'),
+        ("run.py", """print('invoke("state")')"""),
+        ("run.js", '// invoke("state")'),
+        ("run.ts", '/* Skill("state") */'),
+        ("run.sh", '# if skill "state"; then exit 1; fi'),
+        ("run.sh", 'echo skill "state"'),
+    ],
+)
+def test_script_identifiers_need_a_reference(
+    tmp_path: Path, filename: str, body: str
+) -> None:
+    """Comments, variables and assignments cannot name a skill by accident."""
+    tree = _tree(tmp_path / "source", "state", "reader", "x", "y", "z")
+    (tree / "skills/reader" / filename).write_text(body)
+    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/state")])
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([item.path for item in result.excluded]).is_equal_to(["skills/state"])
+    assert_that([cap.id.name for cap in result.capabilities]).contains("reader")
+
+
+@pytest.mark.parametrize(
     "example",
     [
         "```python\nfrom state import helper\n```",
         "~~~python\nimport state\n~~~",
         "```js\nrequire('state')\n```",
+        "Run `python -m helper` first.",
+        "Run `uv run python -m unsafe.helper` first.",
+        "\n    from helper import main",
     ],
 )
-def test_markdown_imports_only_in_fences(tmp_path: Path, example: str) -> None:
-    """Only the fenced example depends on the excluded skill's state module."""
+def test_markdown_imports_only_in_code(tmp_path: Path, example: str) -> None:
+    """Only the code example depends on a module in the excluded skill."""
     tree = _tree(tmp_path / "source", "unsafe", "reader", "caller", *list("wxyz"))
     (tree / "skills/unsafe/state.py").write_text("helper = 1")
+    (tree / "skills/unsafe/helper.py").write_text("def main(): pass")
     _append(tree, "reader", "Read the value from state before continuing.")
     _append(tree, "reader", "To import state, choose a backup.")
     _append(tree, "caller", example)
@@ -768,6 +802,11 @@ def test_root_script_references(tmp_path: Path, filename: str, body: str) -> Non
         ("run.py", "importlib.import_module('unsafe_helper')"),
         ("run.py", "__import__('unsafe_helper')"),
         ("run.py", "runpy.run_module('unsafe_helper')"),
+        ("run.sh", 'skill "unsafe"'),
+        ("run.sh", 'out=$(skill "unsafe")'),
+        ("run.sh", 'if skill "unsafe"; then echo ok; fi'),
+        ("run.sh", 'while read line; do agent "unsafe"; done'),
+        ("run.sh", 'out=`skill "unsafe"`'),
         ("run.sh", "python -munsafe_helper"),
         ("run.sh", "python -m unsafe_helper"),
         ("run.sh", "bash ~/.claude/skills/unsafe/lib/tool.sh"),
@@ -1784,6 +1823,55 @@ def test_first_party_requirements_in_retirement_baseline(
     assert_that(
         [item.id for package in lock.packages for item in package.resources]
     ).is_equal_to(["vendor/skills:resource/s"])
+
+
+@pytest.mark.parametrize("projected", [False, True])
+def test_local_resource_shadows_stale_migration_in_retirement(
+    tmp_path: Path, projected: bool
+) -> None:
+    """A live local resource keeps the vendor baseline at one unsafe skill."""
+    tree = _tree(tmp_path / "source", "unsafe", "unused")
+    root = _consumer(tmp_path / "consumer", [], extraFiles=["scripts/s.py"])
+    _skill(root / "skills/local", "local")
+    (root / "notes.md").write_text("Local notes.")
+    path = root / "ai-skills.yaml"
+    data = read_document(path)
+    data["vendors"][0]["include"] = ["vendor/skills:skill/unsafe"]
+    local = "consumer/local:resource/notes"
+    data["packages"] = [
+        {
+            "id": "local",
+            "capabilities": [
+                {"id": "local", "path": "skills/local", "resources": [local]}
+            ],
+            "resources": [{"id": "notes", "path": "notes.md"}],
+        }
+    ]
+    if projected:
+        package = data["packages"][0]
+        package["artifactResources"] = {
+            "version": 1,
+            "resources": package.pop("resources"),
+            "bindings": {"skill/local": ["notes"]},
+        }
+    data["exports"] = ["local"]
+    data["overrides"] = {
+        "migrations": [{"from": local, "to": "vendor/skills:resource/s"}]
+    }
+    path.write_text(dump_document(data))
+    assert_that(
+        cli.main(["--repo-root", str(root), "lock", "--vendor-root", f"vendor={tree}"])
+    ).is_zero()
+    lock = read_lock(root / "ai-skills.lock")
+    assert_that(
+        [item.id for package in lock.packages for item in package.resources]
+    ).is_equal_to([local])
+
+    data["vendors"][0]["exclude"] = [dict(UNSAFE, path="skills/unsafe")]
+    path.write_text(dump_document(data))
+    assert_that(_errors(root, tree)).contains(
+        "retiredVendors", "1/1 items", "1/1 files"
+    )
 
 
 @pytest.mark.parametrize("order", ["yw", "wy"])

@@ -32,7 +32,7 @@ from ai_skills_engine.selection.selectors import resolve_selectors
 type Declarations = tuple[tuple[Package, dict[str, str]], ...]
 type Index = dict[str, set[str]]
 
-_BLOCKS = MarkdownIt("commonmark").disable("inline")
+_MARKDOWN = MarkdownIt("commonmark")
 _MODULE = re.compile(
     r"""(?:\b(?:from|source|require|import_module|__import__|run_module)"""
     r"""\b\s*\(?\s*(?:(?:name|mod_name)\s*=\s*)?['"]?"""
@@ -50,6 +50,29 @@ _CALL = re.compile(
     r"""(?:\s*[:(=]\s*|['"]\s*[:,]\s*|\s+)"""
     r"""|\bskill\s+tool\s+with\s+|/[\w.-]+:|`)[\[(]*['"]?(?:[\w.-]+:)?$""",
     re.IGNORECASE,
+)
+# Match the entire quoted argument, optionally qualified by a publisher.
+# Skip comments and unrelated strings so examples inside them are inert.
+_STRING = r""""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'"""
+_VERB = r"(?:call|invoke|run|use|load|spawn)"
+_ARGUMENT = r"""(?P<quote>['"])(?:[\w.-]+:)?(?P<name>[\w-]+)(?P=quote)"""
+_SCRIPT_CALL = (
+    rf"\b(?:(?:(?:{_VERB}_?)?(?:skill|agent)|{_VERB})\s*\(\s*"
+    r"(?:(?:skill|agent)\s*=\s*)?"
+    # Command arrays such as subprocess.run(["skill", "name"]).
+    r"""|\w+\s*\(\s*\[\s*['"](?:skill|agent)['"]\s*,\s*)"""
+)
+_SHELL_CALL = (
+    r"(?:^|[;&|(`])[ \t]*(?:(?:if|elif|then|else|while|until|do|!)[ \t]+)*"
+    r"(?:skill|agent|invoke)[ \t]+"
+)
+_SCRIPT = re.compile(rf"#.*|{_STRING}|{_SCRIPT_CALL}{_ARGUMENT}", re.IGNORECASE)
+_JS = re.compile(
+    rf"//.*|/\*(?s:.*?)\*/|{_STRING}|{_SCRIPT_CALL}{_ARGUMENT}", re.IGNORECASE
+)
+_SHELL = re.compile(
+    rf"#.*|{_STRING}|(?:{_SCRIPT_CALL}|{_SHELL_CALL}){_ARGUMENT}",
+    re.IGNORECASE | re.MULTILINE,
 )
 _MARKERS = ('"', "'", "**")
 _ROLE = re.compile(r"\s+(?:skill|agent)\b", re.IGNORECASE)
@@ -94,17 +117,26 @@ def _tokens(text: str, file: str) -> Iterator[str]:
             yield unquote(value.split("#", 1)[0].split("?", 1)[0])
     # Shell variables can stand for either the plugin or the skill directory.
     decoded = re.sub(r"\$\w+(?=/)", "", unquote(text))
+    script = suffix in _SCRIPT_SUFFIXES
+    if script:
+        syntax = _SCRIPT
+        if suffix in {".js", ".mjs", ".cjs", ".ts"}:
+            syntax = _JS
+        elif suffix in {".sh", ".bash", ".zsh", ".fish", ".ps1"}:
+            syntax = _SHELL
+        for match in syntax.finditer(decoded):
+            if match["name"]:
+                yield match["name"]
     for match in _TOKEN.finditer(decoded):
         token = match[0].rstrip(".")
         if (
             "/" in token
             or "." in token
-            or _CALL.search(decoded, max(0, match.start() - 64), match.start())
-            or _ROLE.match(decoded, match.end())
-            # A quoted data key in a script needs call context too.
-            or (
-                suffix not in _SCRIPT_SUFFIXES
-                and any(
+            or not script
+            and (
+                _CALL.search(decoded, max(0, match.start() - 64), match.start())
+                or _ROLE.match(decoded, match.end())
+                or any(
                     decoded.endswith(marker, 0, match.start())
                     and decoded.startswith(marker, match.end())
                     for marker in _MARKERS
@@ -182,27 +214,31 @@ def _module_targets(
 
 
 def _import_sources(text: str, file: str) -> Iterator[str]:
-    """Restrict import matching to scripts and individual Markdown fences.
+    """Restrict import matching to scripts and Markdown code.
 
     Args:
         text: Decoded payload.
         file: Source path.
 
     Yields:
-        Code blocks without surrounding prose or frontmatter.
+        Source code without surrounding prose or frontmatter.
     """
     suffix = posixpath.splitext(file)[1].lower()
     if suffix in _SCRIPT_SUFFIXES:
         yield text
     elif suffix in _DOCUMENT_SUFFIXES:
         _, body = markdown_body(text)
-        for token in _BLOCKS.parse(body):
-            if token.type == "fence":
+        for token in _MARKDOWN.parse(body):
+            if token.type in {"fence", "code_block"}:
                 yield token.content
+            elif token.type == "inline":
+                for child in token.children or ():
+                    if child.type == "code_inline":
+                        yield child.content
 
 
 def _imports(text: str) -> Iterator[str]:
-    """Read module references from one script or fenced example.
+    """Read module references from one script or Markdown code example.
 
     Args:
         text: Source code.
@@ -513,22 +549,23 @@ def _consumer_scopes(
     """
     scopes = []
     edges: dict[str, Capability] = {}
-    for package in consumer.packages:
-        key = f"{consumer.publisher.id}/{package.id}"
-        members = []
+    for declaration in consumer.packages:
+        key = PackageId(publisher=consumer.publisher.id, name=declaration.id)
+        package = project_package(package=declaration, package_id=key)
+        members = [f"{key}:resource/{item.id}" for item in package.resources]
         for cap in package.capabilities:
             identity = f"{key}:{cap.role}/{cap.id}"
             members.append(identity)
             edges[identity] = cap
+        known.update(members)
         scopes.append(
             SelectionScope(
-                location=key,
+                location=str(key),
                 members=tuple(members),
                 include=package.include,
                 exclude=package.exclude,
             )
         )
-    known.update(edges)
     capabilities = dependencies.keys() | edges.keys()
     resources = known - capabilities
     for identity, cap in edges.items():
