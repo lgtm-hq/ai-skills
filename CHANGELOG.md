@@ -21,6 +21,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.36.0] - 2026-12-21
+
+### Added
+
+- **engine**: rewrite outside-payload vendor links to pinned upstream URLs and report
+  them (#752) (0e5fb67)
+
+### Changed
+
+- **adr**: add ADR 0012 vendor content policy (#751) (46766fa)
+- document installation by release and set documentation standards (#714) (7e33296)
+- **deps**: catch up on all Renovate updates (#750) (0001d33)
+- **deps**: catch up on all Renovate updates (#747) (9e8febd)
+- **deps**: run site jobs on Node 26 and keep TypeScript 6 for astro check (#724)
+  (beb7362)
+
+### Fixed
+
+- **engine**: reject unsafe vendor links and resolve paths from the pinned root (#763)
+  (58d2e01)
+
 ## [0.35.1] - 2026-12-17
 
 ### Changed
@@ -1300,7 +1321,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI with py-lintro image, `scripts/validate.sh`, and pytest coverage ([#3])
 - Pin `lgtm-hq/lgtm-ci` reusable release workflows to commits present on GitHub ([#7])
 
-[Unreleased]: https://github.com/lgtm-hq/ai-skills/compare/v0.35.1...HEAD
+[Unreleased]: https://github.com/lgtm-hq/ai-skills/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.35.1...v0.36.0
 [0.35.1]: https://github.com/lgtm-hq/ai-skills/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.34.1...v0.35.0
 [0.34.1]: https://github.com/lgtm-hq/ai-skills/compare/v0.34.0...v0.34.1
