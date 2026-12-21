@@ -1456,9 +1456,12 @@ def test_security_preserves_publisher_dependencies(
         )
 
 
-@pytest.mark.parametrize("route", ["xy", "yx", "include", "exclude"])
+@pytest.mark.parametrize("route", ["xy", "yx", "include", "exclude", "different-pin"])
 def test_security_through_reexports(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A second route cannot restore X's closure or invalidate exact selectors."""
 
@@ -1494,6 +1497,8 @@ def test_security_through_reexports(
         **x_pin,
         "exclude": [dict(UNSAFE, path="skills/unsafe")],
     }
+    if route == "different-pin":
+        x_pin["sha"] = "c" * 40
     nested = route in ("include", "exclude")
     publish("y", vendors=[protected if nested else x_pin], exports=["x/tools"])
     roots = vendor_roots(tmp_path)
@@ -1506,6 +1511,21 @@ def test_security_through_reexports(
         roots["x"] = x
         vendors.insert(0 if route == "xy" else 1, protected)
     z = publish("z", vendors=vendors)
+
+    def fetch(*, vendor: Vendor, dest: Path) -> None:
+        """Serve the same pins through the online lock path."""
+        shutil.copytree(roots[vendor.id], dest)
+
+    monkeypatch.setattr(vendor_plugins, "_fetch_vendor_tree", fetch)
+    args = ["--repo-root", str(z)]
+    if route == "different-pin":
+        message = "Vendor policy forbids importing fixture/x"
+        with pytest.raises(ValueError, match=message):
+            load_inventory(z, vendor_roots=roots)
+        assert_that(cli.main([*args, "lock"])).is_not_zero()
+        assert_that(capsys.readouterr().err).contains(message)
+        return
+
     output = z / "offline"
     artifact.build(root=z, vendor_roots=roots, destination=output)
     with tarfile.open(output / "x--tools.tar") as archive:
@@ -1517,12 +1537,6 @@ def test_security_through_reexports(
     expected = ["safe"] if route == "include" else ["other", "plain", "safe"]
     assert_that(skills).is_equal_to(expected)
 
-    def fetch(*, vendor: Vendor, dest: Path) -> None:
-        """Serve the same pins through the online lock path."""
-        shutil.copytree(roots[vendor.id], dest)
-
-    monkeypatch.setattr(vendor_plugins, "_fetch_vendor_tree", fetch)
-    args = ["--repo-root", str(z)]
     assert_that(cli.main([*args, "lock"])).is_zero()
     lock = read_lock(z / "ai-skills.lock")
     assert_that(
