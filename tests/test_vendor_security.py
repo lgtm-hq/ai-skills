@@ -127,8 +127,12 @@ def test_security_closure_in_both_planes_and_reports(tmp_path: Path) -> None:
     assert_that(
         sorted(path.name for path in (baked / "skills/skills").iterdir())
     ).is_equal_to(["keep", "x", "y", "z"])
-    for file in root.rglob("**/keep/SKILL.md"):
-        assert_that(file.read_text()).does_not_contain("https://")
+    copies = list(root.rglob("keep/SKILL.md"))
+    assert_that(copies).contains(baked / "skills/skills/keep/SKILL.md")
+    for file in copies:
+        assert_that(file.read_text()).contains("[scripts](/scripts)").does_not_contain(
+            "https://"
+        )
     assert_that((baked / "BAKE.json").read_text()).contains("security-excluded")
 
 
@@ -462,6 +466,24 @@ def test_security_schema_requires_exact_paths(
     root = _consumer(tmp_path, [rule])
     with pytest.raises(ValueError, match="schema"):
         load_manifest(root / "ai-skills.yaml")
+
+
+@pytest.mark.parametrize(
+    ("metadata", "message"),
+    [
+        ({"category": "other"}, "category must be security"),
+        ({"category": None}, "category must be security"),
+        ({"cause": "accidental"}, "cause requires category"),
+        ({"unknown": True}, "path and reason"),
+    ],
+)
+def test_registry_explains_invalid_security_fields(
+    metadata: dict[str, object], message: str
+) -> None:
+    """Invalid security metadata must not be reported as a path or glob error."""
+    rule = {"path": "skills/unsafe", "reason": "Unsafe.", **metadata}
+    with pytest.raises(ValueError, match=message):
+        parse_exclusions([rule], label="vendor")
 
 
 def test_frontmatter_and_inline_slash_calls(tmp_path: Path) -> None:
