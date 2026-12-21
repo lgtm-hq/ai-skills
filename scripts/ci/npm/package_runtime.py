@@ -22,6 +22,99 @@ ROOT = Path.cwd()
 GATEWAY = ROOT / "npm/ai-skills"
 RELEASE = version("ai-skills")
 
+_IGNORE = shutil.ignore_patterns(
+    "__pycache__", "*.pyc", ".venv", "pip", "pip-*", "pip3*"
+)
+_STDLIB = shutil.ignore_patterns(
+    "_pyrepl",
+    "curses",
+    "dbm",
+    "doctest.py",
+    "ensurepip",
+    "idlelib",
+    "pdb.py",
+    "pydoc*",
+    "sqlite3",
+    "test",
+    "tkinter",
+    "turtle*",
+    "unittest",
+    "venv",
+    "config-3.*",
+)
+_EXTENSIONS = shutil.ignore_patterns(
+    "_ctypes_test.*",
+    "_curses*",
+    "_dbm.*",
+    "_gdbm.*",
+    "_sqlite3.*",
+    "_test*",
+    "_tkinter.*",
+    "_xxtestfuzz.*",
+    "xx*",
+)
+
+
+def _copy_python(source: Path, destination: Path, *, windows: bool) -> None:
+    """Dereference the selected interpreter and prune only known CPython paths."""
+    stdlib = Path("Lib" if windows else "lib/python3.14")
+    extensions = Path("DLLs") if windows else stdlib / "lib-dynload"
+
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        """Keep Python runtime DLLs and the full TLS, codec and network stack."""
+        relative = Path(directory).relative_to(source)
+        skip = _IGNORE(directory, names)
+        if relative == Path("."):
+            skip.update({"include", "share"})
+            if windows:
+                skip.update({"libs", "pythonw.exe", "tcl"})
+        elif relative == stdlib:
+            skip.update(_STDLIB(directory, names))
+        elif relative == extensions:
+            skip.update(_EXTENSIONS(directory, names))
+            if windows:
+                skip.update(
+                    {"sqlite3.dll", "tcl90.dll", "tcl9tk90.dll", "libtommath.dll"}
+                )
+        elif not windows and relative == Path("bin"):
+            skip.update(
+                shutil.ignore_patterns("python*", "idle*", "pydoc*")(directory, names)
+            )
+            skip.discard("python3")
+        elif not windows and relative == Path("lib"):
+            # Only the standalone POSIX interpreters link CPython statically.
+            skip.update(
+                shutil.ignore_patterns(
+                    "libpython3.*",
+                    "pkgconfig",
+                    "libtcl*",
+                    "libtk*",
+                    "itcl[0-9]*",
+                    "tcl[0-9]*",
+                    "tk[0-9]*",
+                    "thread[0-9]*",
+                )(directory, names)
+            )
+        return skip
+
+    shutil.copytree(src=source, dst=destination, ignore=ignore)
+    if windows and not (destination / "python314.dll").is_file():
+        raise ValueError("missing Windows runtime dependency: python314.dll")
+
+
+def _trace(interpreter: Path, stage: Path) -> set[str]:
+    """Collect successful stdlib imports, including optional imports with fallbacks."""
+    probe = Path(__file__).with_name("trace_runtime.py").resolve()
+    result = subprocess.run(  # nosec B603 - repository probe, no shell
+        [str(interpreter), "-I", "-B", str(probe)],
+        env={**os.environ, "PATH": ""},
+        cwd=stage,
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    return set(result.stdout.splitlines())
+
 
 def _runtime(stage: Path, manifest: dict[str, Any]) -> str:
     """Copy the standalone interpreter and locked runtime closure, without links."""
@@ -37,12 +130,11 @@ def _runtime(stage: Path, manifest: dict[str, Any]) -> str:
         cpu=[cpu],
         files=["python", "engine", "NOTICE.md", "LICENSE"],
     )
-    ignore = shutil.ignore_patterns(
-        "__pycache__", "*.pyc", ".venv", "pip", "pip-*", "pip3*"
-    )
-    shutil.copytree(src=Path(sys.base_prefix), dst=stage / "python", ignore=ignore)
+    _copy_python(Path(sys.base_prefix), stage / "python", windows=os.name == "nt")
     shutil.copytree(
-        src=Path(sysconfig.get_path("purelib")), dst=stage / "engine/lib", ignore=ignore
+        src=Path(sysconfig.get_path("purelib")),
+        dst=stage / "engine/lib",
+        ignore=_IGNORE,
     )
     shutil.copyfile(Path(__file__).with_name("entry.py"), stage / "engine/__main__.py")
     interpreter = (
@@ -73,6 +165,9 @@ def _runtime(stage: Path, manifest: dict[str, Any]) -> str:
     )
     if result.stdout.strip() != RELEASE:
         raise ValueError("unexpected bundled engine version")
+    missing = _trace(Path(sys.executable), stage) - _trace(interpreter, stage)
+    if missing:
+        raise ValueError(f"missing bundled imports: {sorted(missing)}")
     return f"ai-skills-{target}.tgz"
 
 

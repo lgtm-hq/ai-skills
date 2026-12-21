@@ -11,3 +11,6 @@ export UV_PROJECT_ENVIRONMENT="$PWD/dist/build/.venv"
 # A source-only change need not change the version or pyproject timestamp.
 uv run --locked --python 3.14 --managed-python --no-dev --no-editable --reinstall-package ai-skills \
   python scripts/ci/npm/package_runtime.py "$1"
+if [[ "$1" == native ]]; then
+  uv run --no-project python scripts/ci/check_payload_budget.py --native dist/runtime/ai-skills-*.tgz
+fi

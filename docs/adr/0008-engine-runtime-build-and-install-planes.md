@@ -76,10 +76,10 @@ hashes before/during rules: native Winsock SO_ERROR 10013 for A, actual WinError
 Unreachable IPv6 is informational and supplies no denial proof.
 
 **Apply the Python-first tie branch:** B is equally deployable under the required
-restrictions, so accept this revised single-engine decision. No size, file-count
-or timing threshold was specified. A's smaller POSIX footprint and B's smaller
-Windows footprint do not override that rule. Unknowns remain unknown; equality
-rests on the required native passes.
+restrictions, so accept this revised single-engine decision. The original comparison
+specified no size, file-count or timing threshold. A's smaller POSIX footprint and
+B's smaller Windows footprint do not override that rule. Equality rests on the
+required native passes.
 
 The report records the source diff proving prototype, collector, build and pin
 bytes unchanged from `fb4d21b` through `7909883621f726eb26806f23ab075b91c6153064`
@@ -88,6 +88,41 @@ change workflow triggers. Historical R11/R12 artifacts are never relabeled.
 [Dispatch 41335569949](https://github.com/lgtm-hq/ai-skills/actions/runs/41335569949)
 completed successfully at `7909883`. The report records its separately inspected
 twelve schema-3 JSONs; they are never assigned the older run identity.
+
+## Native payload budgets
+
+[Issue #728](https://github.com/lgtm-hq/ai-skills/issues/728) adds release limits.
+We verified the v0.36.0 platform archive digests, applied the packaging denylist
+to each extracted Python tree and repacked with Bun 1.4.5. The first trimmed
+builds below include the unchanged engine, dependencies and offline verifier.
+Each limit is the measured value plus 15 percent, rounded down to whole units.
+File counts include regular files only.
+
+| Target       | Original bytes | Original files | Trimmed bytes | Trimmed files | Byte limit | File limit |
+| ------------ | -------------: | -------------: | ------------: | ------------: | ---------: | ---------: |
+| darwin-arm64 |     71,676,357 |          1,765 |    50,458,682 |         1,053 | 58,027,484 |      1,210 |
+| darwin-x64   |     74,582,923 |          1,765 |    53,567,293 |         1,053 | 61,602,386 |      1,210 |
+| linux-arm64  |     93,538,375 |          4,635 |    62,698,646 |         1,053 | 72,103,442 |      1,210 |
+| linux-x64    |    103,906,800 |          4,635 |    65,675,651 |         1,053 | 75,526,998 |      1,210 |
+| windows-x64  |     70,380,703 |          1,632 |    63,657,239 |         1,026 | 73,205,824 |      1,179 |
+
+The package keeps one regular interpreter at `python/bin/python3` or
+`python/python.exe`. The POSIX interpreters and retained extensions do not
+link libpython. Windows requires `python314.dll` and the runtime DLLs used by
+its extensions. The build drops development files, GUI libraries, interactive
+tools, unused databases and test modules by name. It keeps source, all codecs,
+HTTPS support and the original Linux executable. Links and bytecode are excluded.
+
+The builder runs the entry point with `-I -B` and an empty `PATH`, imports every
+engine module and compares standard library imports with the full interpreter.
+A trace can miss lazy imports, so it only guards the denylist. Each platform
+also installs a signed catalog over HTTPS through the release-asset transport.
+
+The native build checks its archive against `scripts/ci/payload_budgets.json`.
+Before attestation, the release job checks the complete set again with
+`uv run --no-project python scripts/ci/check_payload_budget.py dist/artifacts`.
+Missing or unknown targets and either exceeded limit stop the release.
+Every archive must stay below 100,000,000 bytes.
 
 ## Security policy and limits
 

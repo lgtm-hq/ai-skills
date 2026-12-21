@@ -1,0 +1,22 @@
+{
+  "darwin-arm64": {
+    "bytes": 58027484,
+    "files": 1210
+  },
+  "darwin-x64": {
+    "bytes": 61602386,
+    "files": 1210
+  },
+  "linux-arm64": {
+    "bytes": 72103442,
+    "files": 1210
+  },
+  "linux-x64": {
+    "bytes": 75526998,
+    "files": 1210
+  },
+  "windows-x64": {
+    "bytes": 73205824,
+    "files": 1179
+  }
+}

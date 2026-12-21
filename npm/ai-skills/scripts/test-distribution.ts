@@ -10,11 +10,8 @@ import { runTar } from "./package-tar.ts";
 
 const assets = resolve(process.argv[2]!);
 const target = `${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`;
-const files = [
-  "catalog.tgz",
-  "launcher.tgz",
-  ...RUNTIME_TARGETS.map((id) => `ai-skills-${id}.tgz`),
-];
+const targets = process.argv.includes("--native") ? [target] : RUNTIME_TARGETS;
+const files = ["catalog.tgz", "launcher.tgz", ...targets.map((id) => `ai-skills-${id}.tgz`)];
 const packages = new Map<
   string,
   { file: string; version: string; metadata: Record<string, unknown> }
@@ -193,6 +190,11 @@ try {
     }
   } else {
     for (const client of ["direct", "offline", "npm", "bun"] as const) await scenario(client);
+    if (process.argv.includes("--https")) {
+      const repository = process.env.GITHUB_REPOSITORY;
+      assert(repository);
+      await scenario("direct", { transport: "release-asset", ref: `${repository}@v${version}` });
+    }
   }
 } finally {
   mirror.stop(true);
