@@ -345,7 +345,17 @@ It leaves the shared store and gateway records intact. The profile records
 completed imports in `gatewayImports` so removal cannot revive a stale claim.
 If a hash differs, save local edits and restore the recorded bytes before
 retrying. Use the previous gateway for native registration, project delivery,
-adoption, repair and unsupported modes. Non-skill roles are unavailable.
+adoption, repair and unsupported modes.
+
+Managed delivery writes skills on every host. Specialists land only where the
+host's `user-explode` specialist cell is supported, today Cursor, as
+`~/.cursor/agents/<name>.md` with name, description and body. Other roles have
+no managed target. On a host without a target, the capability and every kept
+capability whose closure requires it are left out on that host. The report
+lists them under `omitted` (`omit` lines in text output) with the reason, and
+the rest of the package still installs or updates. Cursor also omits a
+specialist with tool restrictions or an execution surface, since its agent
+format cannot carry them.
 
 Use `sk remove --global -a cursor --bundle git-pr --dry-run` to preview a
 removal. Omit `--dry-run` to commit. Omitting the package selects all managed

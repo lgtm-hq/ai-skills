@@ -74,8 +74,7 @@ def resolve_selectors(
                             code="selection.selector-unmatched",
                             location=scope.location,
                             message=(
-                                f"{field}: {selector} matches no "
-                                "pinned inventory item"
+                                f"{field}: {selector} matches no pinned inventory item"
                             ),
                             chain=(),
                             fix=(

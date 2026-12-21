@@ -40,6 +40,8 @@ _DEFAULT_MCP = ".mcp.json"
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _MAX_MATCHER = 200
 _MAX_PATH = 512
+# ``_load`` result for an absent file, distinct from a JSON ``null``.
+_MISSING = object()
 # Caps keep one hostile vendor from failing the whole bake (ADR 0012 sec. 4).
 _MAX_DECLARATION_BYTES = 256 * 1024
 _MAX_DEPTH = 64
@@ -73,6 +75,7 @@ class Cause(StrEnum):
     MISSING_REFERENCE = "missing-reference"
     OUTSIDE_REFERENCE = "outside-reference"
     PATH_TOO_LONG = "path-too-long"
+    INVALID_PATH = "invalid-path"
     NOT_A_FILE = "not-a-file"
 
 
@@ -98,12 +101,16 @@ _CAUSES = {
         "(letters, digits, '.', '_' or '-', at most 64)"
     ),
     Cause.INVALID_MATCHER: (
-        f"a hook matcher is not a string of at most {_MAX_MATCHER} characters"
+        f"a hook matcher is not a string of at most {_MAX_MATCHER} characters "
+        "that encodes as UTF-8"
     ),
     Cause.MISSING_REFERENCE: "a referenced declaration file is missing",
     Cause.PATH_TOO_LONG: (
         f"a declaration path is longer than {_MAX_PATH} characters, so it is "
         "not followed or named"
+    ),
+    Cause.INVALID_PATH: (
+        "a declaration path does not encode as UTF-8, so it is not followed or named"
     ),
     Cause.OUTSIDE_REFERENCE: (
         "a declaration reference leaves the vendor tree and is not followed"
@@ -211,7 +218,7 @@ class UpstreamSurface:
             )
         return (
             _IDENTIFIER.fullmatch(self.name) is not None
-            and len(self.matcher) <= _MAX_MATCHER
+            and valid_matcher(self.matcher)
             and not self.cause
             and (self.kind is SurfaceKind.HOOK or not self.matcher)
         )
@@ -252,6 +259,22 @@ def _unreadable(path: str, cause: Cause) -> UpstreamSurface:
     return UpstreamSurface(path=path, kind=SurfaceKind.UNREADABLE, cause=str(cause))
 
 
+def _encodable(value: str) -> bool:
+    """Check that a string can be written to UTF-8 ``BAKE.json``.
+
+    A JSON escape of a lone surrogate (U+D800 to U+DFFF) or an undecodable
+    file name (``surrogateescape``) leaves an unpaired surrogate, which UTF-8
+    cannot encode.
+
+    Args:
+        value: Candidate string.
+
+    Returns:
+        Whether it holds no unpaired surrogate.
+    """
+    return not any(0xD800 <= ord(char) <= 0xDFFF for char in value)
+
+
 def valid_path(path: str) -> bool:
     """Check a recorded declaration path; bake and ``--check`` share it.
 
@@ -259,9 +282,25 @@ def valid_path(path: str) -> bool:
         path: Vendor-root-relative path.
 
     Returns:
-        Whether it is non-empty and within the length cap.
+        Whether it is non-empty, within the length cap and UTF-8 encodable.
     """
-    return 0 < len(path) <= _MAX_PATH
+    return 0 < len(path) <= _MAX_PATH and _encodable(path)
+
+
+def valid_matcher(matcher: object) -> bool:
+    """Check a hook matcher; bake and ``--check`` share it.
+
+    Args:
+        matcher: Declared matcher.
+
+    Returns:
+        Whether it is a UTF-8 encodable string within the length cap.
+    """
+    return (
+        isinstance(matcher, str)
+        and len(matcher) <= _MAX_MATCHER
+        and _encodable(matcher)
+    )
 
 
 def _checked(surface: UpstreamSurface) -> UpstreamSurface:
@@ -271,10 +310,13 @@ def _checked(surface: UpstreamSurface) -> UpstreamSurface:
         surface: Detected surface.
 
     Returns:
-        The surface, or an unreadable entry for a path over the cap.
+        The surface, or an unreadable entry for a path over the cap or one
+        that does not encode as UTF-8.
     """
     if surface.valid():
         return surface
+    if not _encodable(surface.path):
+        return _unreadable(".", Cause.INVALID_PATH)
     if not valid_path(surface.path):
         return _unreadable(".", Cause.PATH_TOO_LONG)
     return _unreadable(surface.path, Cause.MALFORMED_ENTRY)
@@ -369,7 +411,7 @@ def _root_surfaces(
     for manifest in _PLUGIN_MANIFESTS:
         path = posixpath.normpath(posixpath.join(root, manifest))
         data = _load(vendor=vendor, vendor_root=vendor_root, relative=path)
-        if data is None:
+        if data is _MISSING:
             continue
         if isinstance(data, Cause):
             found.append(_unreadable(path, data))
@@ -469,7 +511,7 @@ def _referenced(
     if isinstance(path, Cause):
         return [_unreadable(declaring or root or ".", path)]
     data = _load(vendor=vendor, vendor_root=vendor_root, relative=path)
-    if data is None:
+    if data is _MISSING:
         # A missing default file is normal; a missing named file is reported.
         return [_unreadable(path, Cause.MISSING_REFERENCE)] if declaring else []
     if isinstance(data, Cause):
@@ -527,7 +569,7 @@ def _hooks(*, path: str, events: Mapping[object, object]) -> list[UpstreamSurfac
                 found.append(_unreadable(path, Cause.MALFORMED_ENTRY))
                 continue
             matcher = group.get("matcher", "")
-            if not isinstance(matcher, str) or len(matcher) > _MAX_MATCHER:
+            if not valid_matcher(matcher):
                 found.append(_unreadable(path, Cause.INVALID_MATCHER))
                 continue
             found.append(
@@ -578,11 +620,14 @@ def _resolve(*, root: str, reference: str) -> str | Cause:
 
     Returns:
         Normalized vendor-root-relative path; ``PATH_TOO_LONG`` when the
-        reference or the joined path is over the cap; ``OUTSIDE_REFERENCE``
-        when it is absolute or leaves the vendor tree.
+        reference or the joined path is over the cap; ``INVALID_PATH`` when
+        it does not encode as UTF-8; ``OUTSIDE_REFERENCE`` when it is
+        absolute or leaves the vendor tree.
     """
     if len(reference) > _MAX_PATH:
         return Cause.PATH_TOO_LONG
+    if not _encodable(reference):
+        return Cause.INVALID_PATH
     if (
         not reference
         or "\x00" in reference
@@ -596,7 +641,7 @@ def _resolve(*, root: str, reference: str) -> str | Cause:
     return path if valid_path(path) else Cause.PATH_TOO_LONG
 
 
-def _load(*, vendor: Vendor, vendor_root: Path, relative: str) -> object | None:
+def _load(*, vendor: Vendor, vendor_root: Path, relative: str) -> object:
     """Read one declaration as bounded JSON data.
 
     Args:
@@ -605,12 +650,13 @@ def _load(*, vendor: Vendor, vendor_root: Path, relative: str) -> object | None:
         relative: Normalized vendor-root-relative path.
 
     Returns:
-        Parsed JSON; ``None`` when the file is absent; a :class:`Cause` when it
-        cannot be read within the caps.
+        Parsed JSON, including ``None`` for a JSON ``null``; ``_MISSING`` when
+        the file is absent; a :class:`Cause` when it cannot be read within
+        the caps.
     """
     path = vendor_root / relative
     if not path.exists() and not path.is_symlink():
-        return None
+        return _MISSING
     if path.is_symlink() or not path.is_file():
         return Cause.NOT_A_FILE
     if path.stat().st_size > _MAX_DECLARATION_BYTES:

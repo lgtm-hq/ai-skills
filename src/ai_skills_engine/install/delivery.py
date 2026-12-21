@@ -19,8 +19,9 @@ from ai_skills_engine.install.gateway import (
     pending_imports,
     unlinked,
 )
+from ai_skills_engine.install.inventory import merge_indexes
 from ai_skills_engine.install.legacy import select_packages
-from ai_skills_engine.install.payload import skills
+from ai_skills_engine.install.payload import role_documents, skills
 from ai_skills_engine.install.plan import Plan, Request
 from ai_skills_engine.install.policy import Policy
 from ai_skills_engine.install.profile import (
@@ -28,6 +29,13 @@ from ai_skills_engine.install.profile import (
     dump_profile,
     load_profile,
     profile_lock,
+)
+from ai_skills_engine.install.projection import (
+    host_prefixes,
+    managed_prefixes,
+    omissions,
+    project_specialist,
+    role_directory,
 )
 from ai_skills_engine.install.strict_json import load_object
 
@@ -48,7 +56,7 @@ def _path(profile: Path, name: str) -> Path:
     """Confine journal entries to host directories and the profile."""
     if name == "@profile":
         return profile
-    if not any(name.startswith(prefix + "/") for prefix in DIRECTORIES.values()):
+    if not any(name.startswith(prefix + "/") for prefix in managed_prefixes()):
         raise InstallError(f"invalid managed path: {name}")
     return unlinked(Path.home(), name)
 
@@ -197,8 +205,9 @@ def _commit(
     if pending.exists():
         raise InstallError("interrupted transaction: run sk rollback before retrying")
     previous = _read(path)
-    changes["@profile"] = previous, _Image(
-        dump_profile(profile), previous.mode if previous else 0o644
+    changes["@profile"] = (
+        previous,
+        _Image(dump_profile(profile), previous.mode if previous else 0o644),
     )
     records = {
         name: {
@@ -288,6 +297,30 @@ def _changes(
     return changes
 
 
+def _specialists(request: Request, result: Plan) -> dict[str, tuple[str, bytes | str]]:
+    """Project every kept specialist once: its host file, or why it cannot be.
+
+    Args:
+        request: Verified selection request.
+        result: Completed subtraction and verification.
+
+    Returns:
+        Capability ID to its artifact package and the projected bytes or the
+        refusal reason.
+    """
+    kept = frozenset(result.result.capabilities)
+    return {
+        key: (
+            package.id,
+            project_specialist(text=text, name=key.rsplit("/", 1)[1], record=item),
+        )
+        for package in result.packages
+        for key, item, text in role_documents(
+            request.artifacts, package, kept, role="specialist"
+        )
+    }
+
+
 def _project(
     request: Request,
     result: Plan,
@@ -297,8 +330,18 @@ def _project(
     gateway: Gateway,
     *,
     default: bool,
-) -> tuple[Profile, Changes, Links]:
-    """Build the complete operation set without mutating destinations."""
+) -> tuple[Profile, Changes, Links, dict[str, dict[str, str]]]:
+    """Build the complete operation set without mutating destinations.
+
+    A kept capability a host cannot receive is omitted on that host with
+    everything that requires it, and reported, instead of failing the run.
+    """
+    inventory = merge_indexes(item.index for item in result.packages)
+    specialists = _specialists(request, result)
+    refused = {
+        key: item for key, (_, item) in specialists.items() if isinstance(item, str)
+    }
+    omitted: dict[str, dict[str, str]] = {}
     receipts = dict(result.profile.receipts)
     modes = dict(profile.modes)
     previous = dict(profile.receipts)
@@ -321,13 +364,33 @@ def _project(
             raise InstallError("refusing to downgrade an attested install")
         files: dict[str, str] = {}
         path_modes: dict[str, int] = {}
-        for _, name, data, mode in skills(
-            request.artifacts, package, frozenset(result.result.capabilities)
-        ):
+        for host in hosts:
+            if host not in omitted:
+                omitted[host] = omissions(
+                    inventory=inventory,
+                    kept=result.result.capabilities,
+                    host=host,
+                    refused=refused,
+                )
+        entries = [
+            (key, "skill", name, data, mode)
+            for key, name, data, mode in skills(
+                request.artifacts, package, frozenset(result.result.capabilities)
+            )
+        ]
+        entries += [
+            (key, "specialist", key.rsplit("/", 1)[1] + ".md", data, 0o644)
+            for key, (owner, data) in sorted(specialists.items())
+            if owner == package.id and isinstance(data, bytes)
+        ]
+        for key, role, name, data, mode in entries:
             image = _Image(data, mode)
             digest = "sha256:" + hashlib.sha256(data).hexdigest()
             for host in hosts:
-                relative = DIRECTORIES[host] + "/" + name
+                directory = role_directory(role=role, host=host)
+                if key in omitted[host] or directory is None:
+                    continue
+                relative = directory + "/" + name
                 if payloads.setdefault(relative, image) != image:
                     raise InstallError(f"destination collision: {relative}")
                 files[relative] = digest
@@ -360,7 +423,12 @@ def _project(
         modes=modes,
         gateway_imports=profile.gateway_imports.union(legacy),
     )
-    return following, changes, links
+    return (
+        following,
+        changes,
+        links,
+        {key: item for key, item in omitted.items() if item},
+    )
 
 
 def deliver(
@@ -396,7 +464,7 @@ def deliver(
         raise InstallError(
             "managed artifact delivery requires --scope user --mode user-explode"
         )
-    following, changes, links = _project(
+    following, changes, links, omitted = _project(
         request, result, profile, policy, source, gateway, default=default
     )
     if not dry_run:
@@ -406,7 +474,9 @@ def deliver(
             if gateway != pending_imports(profile):
                 raise InstallError("gateway ownership changed during install, retry")
             _commit(request.profile_path, following, changes, links)
-    return replace(result, profile=following, changed=following != profile)
+    return replace(
+        result, profile=following, changed=following != profile, omitted=omitted
+    )
 
 
 def remove(
@@ -451,7 +521,11 @@ def remove(
         remaining = sorted(set(record["hosts"]) - selected)
         retained = {}
         for name, expected in record["paths"].items():
-            if not any(name.startswith(DIRECTORIES[host] + "/") for host in selected):
+            if not any(
+                name.startswith(prefix + "/")
+                for host in selected
+                for prefix in host_prefixes(host)
+            ):
                 retained[name] = expected
                 continue
             touched.add(name)

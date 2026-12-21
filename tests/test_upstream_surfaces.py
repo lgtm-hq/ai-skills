@@ -567,3 +567,96 @@ def test_long_manifest_path_is_skipped_and_check_accepts_the_bake(
         repo_root=tmp_path, vendor_trees={"example-vendor": vendor_root}
     )
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_equal_to(0)
+
+
+@pytest.mark.parametrize(
+    ("manifest", "expected"),
+    [
+        pytest.param(
+            '{"hooks": {"Stop": [{"matcher": "\\ud800"}]}}',
+            _unreadable(".claude-plugin/plugin.json", Cause.INVALID_MATCHER),
+            id="matcher",
+        ),
+        pytest.param(
+            '{"hooks": "./\\udc80.json"}',
+            _unreadable(".claude-plugin/plugin.json", Cause.INVALID_PATH),
+            id="reference",
+        ),
+    ],
+)
+def test_unpaired_surrogate_is_skipped_and_bake_json_writes(
+    tmp_path: Path, manifest: str, expected: UpstreamSurface
+) -> None:
+    """A lone surrogate escape is a skipped entry, not a bake-stopping crash."""
+    vendor_root = _vendor(tmp_path=tmp_path)
+    _write(vendor_root / ".claude-plugin" / "plugin.json", manifest)
+    _registry(repo_root=tmp_path)
+
+    surfaces = _find(repo_root=tmp_path, vendor_root=vendor_root)
+
+    assert_that(surfaces).is_equal_to((expected,))
+    bake_vendor_plugins.bake(
+        repo_root=tmp_path, vendor_trees={"example-vendor": vendor_root}
+    )
+    lock = json.loads(
+        (tmp_path / "plugins-baked" / "BAKE.json").read_text(encoding="utf-8")
+    )
+    assert_that(lock["coverageInputs"]["upstreamSurfaces"]).is_equal_to(
+        {"example-vendor": [expected.to_json()]}
+    )
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_equal_to(0)
+
+
+def test_recorded_surrogate_matcher_fails_check() -> None:
+    """--check refuses a recorded matcher that UTF-8 cannot encode."""
+    record = {
+        "path": "hooks/hooks.json",
+        "kind": "hook",
+        "name": "Stop",
+        "matcher": "\ud800",
+        "cause": "",
+    }
+    with pytest.raises(ValueError, match="invalid path, name, matcher or cause"):
+        UpstreamSurface.from_json(record, label="surface")
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        pytest.param(
+            {".claude-plugin/plugin.json": "null"},
+            _unreadable(".claude-plugin/plugin.json", Cause.NOT_AN_OBJECT),
+            id="manifest",
+        ),
+        pytest.param(
+            {"hooks/hooks.json": "null"},
+            _unreadable("hooks/hooks.json", Cause.NOT_AN_OBJECT),
+            id="default-hooks",
+        ),
+        pytest.param(
+            {".mcp.json": "null"},
+            _unreadable(".mcp.json", Cause.NOT_AN_OBJECT),
+            id="default-mcp",
+        ),
+        pytest.param(
+            {
+                ".claude-plugin/plugin.json": {"hooks": "./named.json"},
+                "named.json": "null",
+            },
+            _unreadable("named.json", Cause.NOT_AN_OBJECT),
+            id="named-reference",
+        ),
+    ],
+)
+def test_json_null_declaration_is_not_an_object_not_missing(
+    tmp_path: Path, files: dict[str, object], expected: UpstreamSurface
+) -> None:
+    """A present file holding JSON null is malformed, never dropped or missing."""
+    vendor_root = _vendor(tmp_path=tmp_path)
+    for relative, data in files.items():
+        _write(vendor_root / relative, data)
+    _registry(repo_root=tmp_path)
+
+    surfaces = _find(repo_root=tmp_path, vendor_root=vendor_root)
+
+    assert_that(surfaces).is_equal_to((expected,))
