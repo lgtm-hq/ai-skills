@@ -545,6 +545,19 @@ def test_required_legal_text_cannot_restore_a_security_exclusion(
         "Ask the convert-files agent.",
         "Delegate to convert-files.",
         "Use convert-files.",
+        'Call the Skill tool with "convert-files".',
+        'Call the Skill tool twice, for "other" and "convert-files".',
+        "Invoke Skill(convert-files).",
+        'Skill(skill="convert-files")',
+        "Run /skills:convert-files before this.",
+        "Run `/vendor:convert-files` first.",
+        "Use the **convert-files** skill.",
+        'Use the "convert-files" skill.',
+        "See 'convert-files'.",
+        "Invoke [convert-files].",
+        "Then invokes convert-files.",
+        "This skill uses convert-files.",
+        "Spawn convert-files.",
     ],
 )
 def test_named_and_relative_mentions(tmp_path: Path, mention: str) -> None:
@@ -555,6 +568,37 @@ def test_named_and_relative_mentions(tmp_path: Path, mention: str) -> None:
     root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/convert-files")])
     result = load_inventory(root, vendor_roots={"vendor": tree})
     assert_that([item.path for item in result.excluded]).is_equal_to(
+        ["skills/caller", "skills/convert-files"]
+    )
+
+
+def test_grill_me_invokes_grilling(tmp_path: Path) -> None:
+    """The mattpocock wrapper at 0cf239c must leave with its only dependency."""
+    tree = _tree(tmp_path / "source", "grilling", "grill-me", "caller", "x", "y", "z")
+    (tree / "skills/grill-me/SKILL.md").write_text(
+        "---\nname: grill-me\n"
+        "description: A relentless interview to sharpen a plan or design.\n"
+        "disable-model-invocation: true\n---\n\n"
+        'Call the Skill tool with "grilling".\n'
+    )
+    _append(tree, "caller", "Run /grill-me.")
+    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/grilling")])
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([row.path for row in result.excluded]).is_equal_to(
+        ["skills/caller", "skills/grill-me", "skills/grilling"]
+    )
+
+
+def test_allowed_tools_skill_call(tmp_path: Path) -> None:
+    """A Skill restriction in frontmatter names a dependency."""
+    tree = _tree(tmp_path / "source", "convert-files", "caller", "x", "y")
+    (tree / "skills/caller/SKILL.md").write_text(
+        "---\nname: caller\ndescription: Fixture.\n"
+        "allowed-tools: Skill(convert-files)\n---\nBody."
+    )
+    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/convert-files")])
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([row.path for row in result.excluded]).is_equal_to(
         ["skills/caller", "skills/convert-files"]
     )
 
@@ -635,6 +679,21 @@ def test_script_references(tmp_path: Path, filename: str, body: str) -> None:
     assert_that([item.path for item in result.excluded]).is_equal_to(
         ["skills/runner", "skills/unsafe"]
     )
+
+
+@pytest.mark.parametrize("stem", ["__init__", "__main__", "clean"])
+def test_method_names_are_not_imports(tmp_path: Path, stem: str) -> None:
+    """Method definitions must not resolve to same-named files in other skills."""
+    tree = _tree(tmp_path / "source", "unsafe", "other", "caller", "keep")
+    for package in ("unsafe", "other"):
+        (tree / "skills" / package / f"{stem}.py").write_text("pass")
+    (tree / "skills/caller/tool.py").write_text(
+        f"class Tool:\n    def {stem}(self): pass\n"
+    )
+    root = _consumer(tmp_path / "consumer", [dict(UNSAFE, path="skills/unsafe")])
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([row.path for row in result.excluded]).is_equal_to(["skills/unsafe"])
+    assert_that([cap.id.name for cap in result.capabilities]).contains("caller")
 
 
 def test_local_script_cannot_hide_unsafe_root_script(tmp_path: Path) -> None:
@@ -727,6 +786,43 @@ def test_include_limits_retirement_baseline(tmp_path: Path) -> None:
     assert_that(_errors(root, tree)).contains(
         "3/4 items", "3/4 files", "retiredVendors"
     )
+
+
+@pytest.mark.parametrize(
+    "selector", ["vendor/old", "vendor/old:skill/*", "ids", "exclude"]
+)
+def test_migrated_retirement_baseline(tmp_path: Path, selector: str) -> None:
+    """Both kinds of migrated selector leave four items before security removal."""
+    tree = _tree(
+        tmp_path / "source", *("abcdefghij" if selector == "exclude" else "abcd")
+    )
+    root = _consumer(
+        tmp_path / "consumer",
+        [dict(UNSAFE, path=f"skills/{name}") for name in "abc"],
+    )
+    path = root / "ai-skills.yaml"
+    data = read_document(path)
+    data["overrides"] = {"migrations": [{"from": "vendor/old", "to": "vendor/skills"}]}
+    vendor = data["vendors"][0]
+    if selector == "exclude":
+        vendor["exclude"].extend(f"vendor/old:skill/{name}" for name in "efghij")
+    elif selector == "ids":
+        vendor["include"] = [f"vendor/old:skill/{name}" for name in "abcd"]
+    else:
+        vendor["include"] = [selector]
+    path.write_text(dump_document(data))
+    assert_that(_errors(root, tree)).contains(
+        "3/4 items", "3/4 files", "retiredVendors"
+    )
+
+
+def test_empty_retirement_baseline_fails_closed(tmp_path: Path) -> None:
+    """An empty selection cannot establish a safe removal fraction."""
+    tree = _tree(tmp_path / "source", "unsafe", "other")
+    root = _consumer(
+        tmp_path / "consumer", [dict(UNSAFE, path="skills/unsafe"), "vendor/skills"]
+    )
+    assert_that(_errors(root, tree)).contains("empty retirement baseline")
 
 
 @pytest.mark.parametrize("cause", [None, "malicious", "compromised"])

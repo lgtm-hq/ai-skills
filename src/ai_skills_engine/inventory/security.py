@@ -26,15 +26,22 @@ type Declarations = tuple[tuple[Package, dict[str, str]], ...]
 type Index = dict[str, set[str]]
 
 _MODULE = re.compile(
-    r"""(?:\b(?:from|import|source|require|import_module|__import__|run_module)"""
-    r"""\b\s*\(?\s*['"]?|(?<!\w)-m(?:['"]?[,\s]+['"]?)?)([\w./-]+)"""
+    r"""(?:\b(?:from|source|require|import_module|__import__|run_module)"""
+    r"""\b\s*\(?\s*(?:(?:name|mod_name)\s*=\s*)?['"]?"""
+    r"""|(?<!\w)-m(?:['"]?[,\s]+['"]?)?)([\w./-]+)"""
+)
+_IMPORT = re.compile(r"\bimport\b\s*\(?")
+_IMPORT_NAME = re.compile(
+    r"""(?:\s|\\\r?\n|#[^\n]*\n)*['"]?([\w./-]+)(?:\s+as\s+\w+)?\s*(,?)"""
 )
 _TOKEN = re.compile(r"[\w./-]+")
 _CALL = re.compile(
-    r"(?:\b(?:use|call|invoke|run|load|requires?|delegate\s+to)\s+(?:the\s+)?"
-    r"|\b(?:skill|agent)(?:\s*:\s*|\s+)|`)$",
+    r"(?:\b(?:uses?|calls?|invokes?|runs?|loads?|requires?|spawns?|delegates?\s+to)"
+    r"\s+(?:the\s+)?|\b(?:skill|agent)(?:\s*[:(=]\s*|\s+)"
+    r"|\bskill\s+tool\s+with\s+|/[\w.-]+:|`)[\[(]*$",
     re.IGNORECASE,
 )
+_MARKERS = ('"', "'", "**")
 _ROLE = re.compile(r"\s+(?:skill|agent)\b", re.IGNORECASE)
 _FRONTMATTER_REFS = re.compile(
     r"^(?:skills?|agents?|requires|resources|dependencies):([^\n]*(?:\n[ \t-][^\n]*)*)",
@@ -85,6 +92,11 @@ def _tokens(text: str, file: str) -> Iterator[str]:
             or "." in token
             or _CALL.search(decoded, max(0, match.start() - 64), match.start())
             or _ROLE.match(decoded, match.end())
+            or any(
+                decoded.endswith(marker, 0, match.start())
+                and decoded.startswith(marker, match.end())
+                for marker in _MARKERS
+            )
         ):
             yield token
 
@@ -153,11 +165,20 @@ def _references(
         Candidate owners per reference. Unknown words have no candidates.
     """
     bases = {posixpath.dirname(file), *(owner for owner in owners if owner != file)}
-    script = posixpath.splitext(file)[1].lower() in _SCRIPT_SUFFIXES
     # Match explicit imports in examples too, including compact python -m calls.
     for match in _MODULE.finditer(text):
         if candidates := _module_targets(match[1], modules):
             yield candidates
+    # Follow the import list through aliases, comments and line continuations.
+    # An unrelated identifier such as def __init__ is never a module lookup.
+    for statement in _IMPORT.finditer(text):
+        position = statement.end()
+        while item := _IMPORT_NAME.match(text, position):
+            if candidates := _module_targets(item[1], modules):
+                yield candidates
+            if not item[2]:
+                break
+            position = item.end()
     for token in _tokens(text, file):
         if not token:
             continue
@@ -167,10 +188,6 @@ def _references(
             yield targets
             continue
         name = token.lstrip("./")
-        # Script identifiers include later imports in lists, literal dynamic
-        # imports and bare module names in languages other than Python.
-        if script and (candidates := _module_targets(token, modules)):
-            yield candidates
         if candidates := names.get(name):
             yield candidates
 
@@ -369,12 +386,33 @@ def security_closures(
     for file, targets in mentions.items():
         if not files[file] <= removed and not targets.isdisjoint(removed):
             raise ValueError(f"Cannot resolve security dependencies in {file!r}")
+    # Resolve before removal so an existing identity still wins over a migration.
+    known = {identity for ids in identities.values() for identity in ids}
+
+    def resolve(selectors: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        """Preserve the distinction between an absent and an empty include."""
+        if selectors is None:
+            return None
+        return tuple(
+            migrate(selector=selector, migrations=migrations, identities=known)
+            for selector in selectors
+        )
+
+    boundary = replace(
+        vendor,
+        include=resolve(vendor.include),
+        exclude=resolve(vendor.exclude_selectors),
+    )
     # Repeated slices count once if any identity passes the import boundary.
     delivered = {
         path
         for path, ids in identities.items()
-        if any(included(identity=identity, vendor=vendor) for identity in ids)
+        if any(included(identity=identity, vendor=boundary) for identity in ids)
     }
+    # An explicit include: [] selects no roots by design (ADR 0001).
+    # First-party capabilities can still pull in a vendor resource.
+    if removed and not delivered and vendor.include != ():
+        raise ValueError(f"Vendor {vendor.id} has an empty retirement baseline")
     affected = removed & delivered
     total_files = sum(not owners.isdisjoint(delivered) for owners in files.values())
     count = sum(not owners.isdisjoint(affected) for owners in files.values())
