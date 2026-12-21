@@ -180,7 +180,7 @@ def _load_inventory(
                         else IngestLimits()
                     ),
                 )
-        inventory = _collect(
+        inventory, excluded_ids = _collect(
             root=root,
             roots=roots,
             supplied=set(vendor_roots or {}),
@@ -226,6 +226,7 @@ def _load_inventory(
         )
         return build_inventory(
             inventory=inventory,
+            excluded_ids=excluded_ids,
             root=root,
             roots=roots,
             manifest=manifest,
@@ -244,7 +245,7 @@ def _collect(
     identity_migrations: Mapping[str, str],
     ignore_authority: bool,
     ingest_vendor: Vendor | None,
-) -> Inventory:
+) -> tuple[Inventory, frozenset[str]]:
     """Collect local declarations and imports inside the input lifetime.
 
     Args:
@@ -257,7 +258,7 @@ def _collect(
         ingest_vendor: Consumer ingestion policy for local imported declarations.
 
     Returns:
-        Complete inventory observations.
+        Inventory observations and identities excluded from this publication.
     """
     for snapshot_root in roots.values():
         source_path(root=snapshot_root, relative=".")
@@ -277,12 +278,13 @@ def _collect(
         *(vendor.id for vendor in consumer.vendors),
         *(manifest.publisher.id for manifest in imports.values()),
     }
+    excluded_ids: frozenset[str] = frozenset()
     local: Declarations = tuple((package, {}) for package in consumer.packages)
     if ingest_vendor is not None and ingest_vendor.exclude_paths:
         # The provenance pass reloads this publisher from its own manifest.
         # Filter its local declarations before collecting any payloads.
         try:
-            local, _ = apply_exclusions(
+            local, _, excluded_ids = apply_exclusions(
                 vendor=ingest_vendor,
                 declarations=local,
                 imported=True,
@@ -332,7 +334,7 @@ def _collect(
             )
         imported = imports.get(vendor.id)
         try:
-            declarations, vendor_excluded = apply_exclusions(
+            declarations, vendor_excluded, _ = apply_exclusions(
                 vendor=vendor,
                 declarations=(
                     tuple((package, {}) for package in imported.packages)
@@ -424,7 +426,7 @@ def _collect(
             ),
         )
     )
-    return Inventory(
+    inventory = Inventory(
         capabilities=tuple(sorted(capabilities, key=lambda item: str(item.id))),
         resources=tuple(sorted(resources, key=lambda item: str(item.id))),
         rejected=tuple(sorted(set(rejected), key=str)),
@@ -437,3 +439,4 @@ def _collect(
             )
         ),
     )
+    return inventory, excluded_ids

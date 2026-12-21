@@ -1075,7 +1075,7 @@ def test_imported_resource_inside_kept_skill_cannot_be_excluded(pattern: str) ->
         apply_exclusions(vendor=vendor, declarations=declarations, imported=True)
 
     whole = replace(vendor, exclude=(PathExclusion(path="skills/foo", reason="Old."),))
-    _, excluded = apply_exclusions(
+    _, excluded, _ = apply_exclusions(
         vendor=whole, declarations=declarations, imported=True
     )
     assert_that([item.path for item in excluded]).is_equal_to(
@@ -1127,7 +1127,7 @@ def test_exclusion_of_directory_sibling_with_common_prefix() -> None:
             Resource(id="other", path="shared-other"),
         ),
     )
-    _, excluded = apply_exclusions(
+    _, excluded, _ = apply_exclusions(
         vendor=vendor, declarations=((package, {}),), imported=True
     )
     assert_that([entry.path for entry in excluded]).is_equal_to(["shared-other"])
@@ -1163,7 +1163,7 @@ def test_matching_5000_items_against_51_exclusions_is_fast() -> None:
         ),
     )
     start = time.process_time()
-    kept, excluded = apply_exclusions(
+    kept, excluded, _ = apply_exclusions(
         vendor=vendor, declarations=((package, {}),), imported=True
     )
     elapsed = time.process_time() - start

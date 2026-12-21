@@ -112,15 +112,15 @@ def _reject_artifact_resources(
     return tuple((path, None) for path in paths)
 
 
-def _reject_broken_dependencies(
+def _validated_removed_ids(
     *,
     vendor: Vendor,
     publisher: str,
     found: Declarations,
     filtered: Declarations,
     excluded: set[ExcludedItem],
-) -> None:
-    """Fail when an exclusion removes an item something kept relies on.
+) -> frozenset[str]:
+    """Identify removed items and reject dependencies on them.
 
     Args:
         vendor: Consumer vendor declaration.
@@ -128,6 +128,9 @@ def _reject_broken_dependencies(
         found: Packages before exclusion.
         filtered: Packages after exclusion.
         excluded: Items removed, with their covering exclusion.
+
+    Returns:
+        Fully qualified identities of removed capabilities and resources.
 
     Raises:
         ValueError: Naming the vendor, the exclusion, the removed capability
@@ -181,6 +184,7 @@ def _reject_broken_dependencies(
                         f"'{publisher}/{kept.id}:{item.role}/{item.id}' "
                         "depends on; exclude both, or drop the exclusion"
                     )
+    return frozenset((*removed_capabilities, *removed_resources))
 
 
 def apply_exclusions(
@@ -189,7 +193,7 @@ def apply_exclusions(
     declarations: Sequence[tuple[Package, dict[str, str]]],
     imported: bool,
     publisher: str | None = None,
-) -> tuple[Declarations, tuple[ExcludedItem, ...]]:
+) -> tuple[Declarations, tuple[ExcludedItem, ...], frozenset[str]]:
     """Drop every capability and resource that a path exclusion covers.
 
     Args:
@@ -201,7 +205,7 @@ def apply_exclusions(
             vendor alias, as for a mapped vendor.
 
     Returns:
-        Declarations without excluded items, and the excluded items, sorted.
+        Filtered declarations, sorted exclusion reports and removed identities.
 
     Raises:
         ValueError: On an invalid exclusion, one that matches nothing or only
@@ -215,7 +219,7 @@ def apply_exclusions(
         for item in vendor.exclude_paths
     )
     if not exclusions:
-        return found, ()
+        return found, (), frozenset()
     paths = [item.path for item in exclusions]
     if duplicates := sorted({path for path in paths if paths.count(path) > 1}):
         raise ValueError(
@@ -285,11 +289,11 @@ def apply_exclusions(
         reject_nested(
             vendor=vendor.id, path=entry.path, exclusion=entry.exclusion, kept=kept
         )
-    _reject_broken_dependencies(
+    removed_ids = _validated_removed_ids(
         vendor=vendor,
         publisher=publisher or vendor.id,
         found=found,
         filtered=filtered,
         excluded=excluded,
     )
-    return filtered, removed
+    return filtered, removed, removed_ids
