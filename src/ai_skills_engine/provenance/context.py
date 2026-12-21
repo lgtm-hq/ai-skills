@@ -16,6 +16,7 @@ class Context:
     ancestors: tuple[tuple[str, str | None], ...] = ()
     attestations: tuple[Authorship, ...] = ()
     migrations: tuple[tuple[str, str], ...] = ()
+    retired: frozenset[str] = frozenset()
 
 
 def origin_locator(value: str) -> str:

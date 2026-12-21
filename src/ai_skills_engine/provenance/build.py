@@ -140,13 +140,11 @@ def build_inventory(
             for key, value in roots.items()
             if key.startswith(vendor.id + "/")
         }
-        imported_context = Context(
+        imported_context = replace(
+            context,
             origin=origin_locator(vendor.repo),
             rev=vendor.sha,
-            policy=context.policy,
             ancestors=(*context.ancestors, (context.origin, context.rev)),
-            attestations=context.attestations,
-            migrations=context.migrations,
         )
         if (
             imported_context.origin,

@@ -9,7 +9,7 @@ from ai_skills_engine.artifacts.upstream_links import Upstream
 from ai_skills_engine.inventory.capability import Capability
 from ai_skills_engine.inventory.payload import payload_files, source_path
 from ai_skills_engine.inventory.resource_record import Resource
-from ai_skills_engine.manifest.load import read_document
+from ai_skills_engine.manifest.load import check_retired, read_document, retired_repos
 from ai_skills_engine.provenance.context import origin_locator
 from ai_skills_engine.provenance.hop import LineageHop
 from ai_skills_engine.registry.plugin_version import plugin_version
@@ -37,6 +37,7 @@ def publications(
     result: dict[tuple[str, str | None], tuple[Path, dict[str, Any]]] = {
         (origin, None): (root, document)
     }
+    retired = retired_repos(document)
     pending = [(root, "")]
     seen: set[tuple[Path, str]] = set()
     while pending:
@@ -47,6 +48,7 @@ def publications(
         doc = read_document(current / "ai-skills.yaml")
         for vendor in doc.get("vendors", []):
             alias = prefix + vendor["id"]
+            check_retired(retired=retired, repo=vendor["repo"], alias=alias)
             if alias not in vendor_roots:
                 continue
             directory = vendor_roots[alias].resolve()

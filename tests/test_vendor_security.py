@@ -318,6 +318,59 @@ def test_strict_retirement_records(tmp_path: Path, key: str, value: str) -> None
         load_manifest(path)
 
 
+def test_offline_artifacts_reject_retired_reexport(
+    provenance_repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Z's retirement must block X through Y even without a provenance deny rule."""
+    root = provenance_repo / "z"
+    path = root / "ai-skills.yaml"
+    data = read_document(path)
+    del data["policy"]
+    data["retiredVendors"] = [dict(RETIRED, repo="Fixture/X")]
+    path.write_text(dump_document(data))
+    args = ["--repo-root", str(root), "bake", "artifacts"]
+    for alias, tree in vendor_roots(provenance_repo).items():
+        args.extend(["--vendor-root", f"{alias}={tree}"])
+    result = cli.main(args)
+    assert_that((root / "dist/artifacts/x--tools.tar").exists()).is_false()
+    assert_that(result).is_not_zero()
+    assert_that(capsys.readouterr().err).contains("Vendor policy", "fixture/x")
+    with pytest.raises(ValueError, match="retired fixture/x"):
+        load_inventory(
+            root, vendor_roots={"y": provenance_repo / "y"}, fetch_vendors=True
+        )
+
+
+def test_stale_registry_cannot_bake_retired_vendor(tmp_path: Path) -> None:
+    """A generated registry from before retirement must fail both bake and check."""
+    _write_registry(repo_root=tmp_path, plugins_yaml="")
+    vendor_plugins.bake(repo_root=tmp_path)
+    (tmp_path / "ai-skills.yaml").write_text(
+        dump_document(
+            {
+                "apiVersion": "ai-skills.dev/v1",
+                "publisher": {"id": "demo"},
+                "retiredVendors": [dict(RETIRED, repo="owner/example")],
+            }
+        )
+    )
+    assert_that(vendor_plugins.check(repo_root=tmp_path)).is_not_zero()
+    with pytest.raises(ValueError, match="retired owner/example"):
+        vendor_plugins.bake(repo_root=tmp_path)
+
+
+def test_registry_rejects_malformed_retirement(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A raw registry check must diagnose a missing retired repository."""
+    _write_registry(repo_root=tmp_path, plugins_yaml="")
+    (tmp_path / "ai-skills.yaml").write_text(
+        "apiVersion: ai-skills.dev/v1\npublisher: {id: demo}\nretiredVendors: [{}]\n"
+    )
+    assert_that(vendor_plugins.check(repo_root=tmp_path)).is_not_zero()
+    assert_that(capsys.readouterr().err).contains("retiredVendors", "repo")
+
+
 def test_generated_retirements_and_site_drift(tmp_path: Path) -> None:
     """Both public indexes fail drift checks when a retirement changes."""
     _write_fake_repo(repo_root=tmp_path)

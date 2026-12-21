@@ -156,6 +156,43 @@ def load_manifest(path: Path) -> Manifest:
     return cast(Manifest, decode(data, Manifest))
 
 
+def retired_repos(document: Mapping[str, Any]) -> frozenset[str]:
+    """Return repository identities withdrawn by the final consumer.
+
+    Args:
+        document: Consumer manifest, independent of any vendor policy.
+
+    Returns:
+        Case-insensitive repository names, regardless of alias or revision.
+
+    Raises:
+        ValueError: If a raw consumer manifest has invalid retirement records.
+    """
+    from ai_skills_engine.manifest.validate import validate_document
+
+    if "retiredVendors" not in document:
+        return frozenset()
+    errors = [item for item in validate_document(document) if item.code == "schema"]
+    if errors:
+        raise ValueError(format_diagnostics(errors))
+    return frozenset(row["repo"].casefold() for row in document["retiredVendors"])
+
+
+def check_retired(*, retired: frozenset[str], repo: str, alias: str) -> None:
+    """Reject a retired source before acquiring or publishing it.
+
+    Args:
+        retired: Repositories withdrawn by the final consumer.
+        repo: Repository named by this pin.
+        alias: Import alias for diagnostics.
+
+    Raises:
+        ValueError: If the repository is retired.
+    """
+    if repo.casefold() in retired:
+        raise ValueError(f"Vendor policy forbids importing retired {repo} as {alias}")
+
+
 def reject_vendor_trust(document: Mapping[str, Any]) -> None:
     """Reject self-authorization before stripping other upstream policy.
 

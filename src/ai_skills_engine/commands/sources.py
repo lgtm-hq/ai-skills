@@ -21,7 +21,12 @@ from ai_skills_engine.lockmodel.locked_package import LockedPackage
 from ai_skills_engine.lockmodel.locked_resource import LockedResource
 from ai_skills_engine.lockmodel.locked_vendor import LockedVendor
 from ai_skills_engine.lockmodel.manifest_record import ManifestRecord
-from ai_skills_engine.manifest.load import load_consumer, read_document
+from ai_skills_engine.manifest.load import (
+    check_retired,
+    load_consumer,
+    read_document,
+    retired_repos,
+)
 from ai_skills_engine.registry.ingest_checks import parse_limits
 from ai_skills_engine.registry.ingest_limits import IngestLimits
 from ai_skills_engine.registry.vendor import Vendor
@@ -111,7 +116,7 @@ def materialize_sources(
     records: list[LockedVendor] = []
     pending: list[tuple[Path, str, tuple[tuple[str, str], ...]]] = [(root, "", ())]
     manifest, _, _ = load_consumer(root / "ai-skills.yaml")
-    retired = {row.repo.casefold() for row in manifest.retired_vendors}
+    retired = frozenset(row.repo.casefold() for row in manifest.retired_vendors)
     protected = {
         row.repo.casefold(): row.id
         for row in manifest.vendors
@@ -125,7 +130,8 @@ def materialize_sources(
                 raise ValueError("Recursive pinned artifact input")
             alias = prefix + entry["id"]
             repo = str(entry["repo"]).casefold()
-            if repo in retired or protected.get(repo, alias) != alias:
+            check_retired(retired=retired, repo=repo, alias=alias)
+            if protected.get(repo, alias) != alias:
                 raise ValueError(f"Vendor policy forbids importing {repo} as {alias}")
             excludes = tuple(entry.get("exclude", ()))
             filters = Filters(
@@ -251,6 +257,9 @@ def check_current(*, root: Path, lock: Lock) -> None:
             "ai-skills.lock is stale: the ai-skills.yaml manifest digest changed "
             f"(locked {lock.manifest.digest}, current {digest}); " + LOCK_HINT
         )
+    retired = retired_repos(document)
+    for vendor in lock.vendors:
+        check_retired(retired=retired, repo=vendor.repo, alias=vendor.id)
     local = inputs_digest(root)
     if lock.manifest.inputs_digest != local:
         raise StaleLockError(

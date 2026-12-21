@@ -22,9 +22,11 @@ from ai_skills_engine.inventory.resource_id import ResourceId
 from ai_skills_engine.inventory.resource_record import Resource
 from ai_skills_engine.manifest.diagnostic import Diagnostic
 from ai_skills_engine.manifest.load import (
+    check_retired,
     format_diagnostics,
     load_consumer,
     read_document,
+    retired_repos,
 )
 from ai_skills_engine.manifest.package import Package
 from ai_skills_engine.manifest.validate import validate_document
@@ -131,6 +133,9 @@ def _load_inventory(
     structural = [item for item in validate_document(document) if item.code == "schema"]
     if structural:
         raise ValueError(format_diagnostics(structural))
+    retired = context.retired if context else retired_repos(document)
+    for item in document.get("vendors", []):
+        check_retired(retired=retired, repo=item["repo"], alias=item["id"])
     roots = {key: value.absolute() for key, value in (vendor_roots or {}).items()}
     aliases = {item["id"] for item in document.get("vendors", [])}
     unknown = {
@@ -198,6 +203,7 @@ def _load_inventory(
             origin=origin_locator(manifest.publisher.repo or manifest.publisher.id),
             rev=None,
             policy=manifest.policy,
+            retired=retired,
             attestations=(
                 tuple(
                     Authorship(

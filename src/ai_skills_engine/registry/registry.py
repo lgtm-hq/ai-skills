@@ -183,6 +183,18 @@ def load_registry(*, registry_path: Path) -> tuple[Vendor, ...]:
     if len(ids) != len(set(ids)):
         msg = "vendors.yaml vendor ids must be unique"
         raise ValueError(msg)
+    # A stale generated registry must not reintroduce a withdrawn repository.
+    manifest = registry_path.with_name("ai-skills.yaml")
+    if manifest.is_file():
+        from ai_skills_engine.manifest.load import (
+            check_retired,
+            read_document,
+            retired_repos,
+        )
+
+        retired = retired_repos(read_document(manifest))
+        for vendor in vendors:
+            check_retired(retired=retired, repo=vendor.repo, alias=vendor.id)
     sources = [vendor.repo.casefold() for vendor in vendors]
     for vendor in vendors:
         if (
