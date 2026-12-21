@@ -90,14 +90,14 @@ wrote them and reported, and inventory warns with
 
 - a target missing at the pin (`missing`) or above the repository root
   (`outside-repository`);
-- a destination using another non-dangerous scheme such as `tel:` or `ftp:`
-  (`other-scheme`);
+- a `tel:` or `ftp:` destination (`other-scheme`);
 - a rewrite the parser cannot prove (`unrewritable`).
 
-Destinations containing `${...}` are left unchanged and not reported. None of
-these outcomes fails a build. `javascript:`, `vbscript:`, `file:`, drive-letter
-paths and backslashes still do. First-party content and declared resources keep
-the strict rule.
+The engine accepts `http:`, `https:`, `mailto:` and `data:` as remote schemes.
+Only `tel:` and `ftp:` are also allowed in vendor links. Any other scheme,
+backslash or NUL byte fails the build. These checks run before host expansion.
+Safe destinations containing `${...}` are left unchanged and unreported.
+First-party content and declared resources keep the strict rule.
 
 Each affected capability records `links` in the index: per file, the source
 digest, every rewritten destination (`original`, repository `target`, `kind`,

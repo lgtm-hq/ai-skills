@@ -70,7 +70,7 @@ def legal_files(
         records: Exactly the capabilities and resources present in an artifact.
         snapshots: Bound local or pinned publication metadata.
         rewritten: Origins whose delivered Markdown has link destinations
-            rewritten to pinned upstream URLs (ADR 0012 section 3).
+            relocated locally or rewritten to pinned upstream URLs (ADR 0012 section 3).
 
     Returns:
         Legal output files and declared licenses keyed by origin.
@@ -189,7 +189,8 @@ def legal_files(
     if modified:
         notice += "\n## Modified files\n\n" + "".join(
             f"- `{origin}`: link destinations in delivered Markdown were rewritten "
-            "to pinned upstream URLs; the artifact index lists each one.\n"
+            "to local paths or pinned upstream URLs. "
+            "The artifact index lists each one.\n"
             for origin in modified
         )
     files["NOTICE.md"] = (notice.encode(), 0o644)

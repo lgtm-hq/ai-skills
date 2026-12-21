@@ -20,6 +20,7 @@ from ai_skills_engine.artifacts.html_tags import Attribute, Tag
 from ai_skills_engine.registry.safe_tree import (
     _COMMONMARK,
     _local_markdown_path,
+    check_vendor_link,
     contained_path,
     iter_markdown_destinations,
     walk_files,
@@ -86,6 +87,7 @@ def validate_artifact_references(
         relative = path.relative_to(root).as_posix()
         for raw in iter_markdown_destinations(text=path.read_text(encoding="utf-8")):
             if (relative, raw) in left:
+                check_vendor_link(raw)
                 continue
             local = _local_markdown_path(raw_target=raw)
             if local is None:

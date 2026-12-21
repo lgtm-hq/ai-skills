@@ -32,7 +32,7 @@
   "deadUpstreamLinksOmitted": 0,
   "digests": [
     {
-      "detail": "sha256:ed5be933effd7628bda4293eaa789056f8b87d553a4fe8e71946ff7240f4cc72 -> sha256:c45c1ea85d2bb5ba03f119ca24936a5f84bbf87df82179aafd04f46df9540cd4",
+      "detail": "sha256:a7d37f1774585fcff3ae661f8fe2af6815dbad189dc6ae76efadc65370497a8d -> sha256:272b4319bfdc4208776d674c44195271764bf6d5788d0fbad345fb4a3fbc6280",
       "kind": "artifactDigest",
       "subject": "example/tools"
     },
