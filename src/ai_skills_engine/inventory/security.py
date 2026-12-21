@@ -10,7 +10,6 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 from ai_skills_engine.artifacts.references import destinations, markdown_body
-from ai_skills_engine.inventory.collect import included
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.inventory.package_id import PackageId
 from ai_skills_engine.inventory.payload import source_path
@@ -22,6 +21,9 @@ from ai_skills_engine.manifest.vendor import Vendor
 from ai_skills_engine.registry.ingest_checks import read_bounded
 from ai_skills_engine.registry.ingest_limits import DEFAULT_LIMITS
 from ai_skills_engine.registry.safe_tree import walk_files
+from ai_skills_engine.selection.closure import closure as dependency_closure
+from ai_skills_engine.selection.scope import SelectionScope
+from ai_skills_engine.selection.selectors import resolve_selectors
 
 type Declarations = tuple[tuple[Package, dict[str, str]], ...]
 type Index = dict[str, set[str]]
@@ -142,6 +144,7 @@ def _module_targets(
     """
     if "/" in token:
         return
+    names: tuple[str, ...]
     stem = token.rsplit(".", 1)[-1]
     if token.startswith("."):
         try:
@@ -149,18 +152,23 @@ def _module_targets(
         except ImportError:
             # Beyond the indexed package, keep every plausible module owner.
             token = stem
-    elif "." not in token or token not in modules:
-        # Prefer an exact qualified path before a script-local package.
+        names = (token,)
+    else:
         local = f"{directory}.{token}"
-        if local in modules:
-            token = local
-    if candidates := modules.get(token) or modules.get(stem):
-        yield candidates
-    # A parent initializer and its submodule can be separate resources.
-    parts = token.split(".", depth)
-    for size in range(1, len(parts)):
-        if owners := modules.get(".".join(parts[:size]) + ".__init__"):
-            yield owners
+        # A dotted import may start at the script directory or repository root.
+        # Keep separate edges so either unsafe package removes the caller.
+        if local in modules and "." in token and token in modules:
+            names = (local, token)
+        else:
+            names = (local if local in modules else token,)
+    for name in names:
+        if candidates := modules.get(name) or modules.get(stem):
+            yield candidates
+        # A parent initializer and its submodule can be separate resources.
+        parts = name.split(".", depth)
+        for size in range(1, len(parts)):
+            if owners := modules.get(".".join(parts[:size]) + ".__init__"):
+                yield owners
 
 
 def _references(
@@ -223,7 +231,7 @@ def _graph(
     root: Path,
     imported: bool,
     migrations: Mapping[str, str],
-) -> tuple[Index, Index, Index, Index]:
+) -> tuple[Index, Index, Index, Index, Index]:
     """Index all item paths and file owners at the original pin.
 
     Args:
@@ -235,8 +243,8 @@ def _graph(
         migrations: Identity moves used by normal inventory resolution.
 
     Returns:
-        Reverse edges, file owners, mentions by source file and the qualified
-        identities of each distinct item path.
+        Reverse edges, file owners, mentions by source file, the qualified
+        identities of each distinct item path and declared dependencies by ID.
 
     Raises:
         ValueError: For a broken dependency or unreadable payload.
@@ -253,7 +261,7 @@ def _graph(
     for package, aliases in declarations:
         key = PackageId(publisher=publisher, name=package.id)
         projected = project_package(package=package, package_id=key)
-        packages.append(projected)
+        packages.append((key, projected))
         for cap in projected.capabilities:
             identity = f"{key}:{cap.role}/{cap.id}"
             if identity in capabilities:
@@ -269,8 +277,12 @@ def _graph(
             resources[identity] = resource.path
             names[resource.id].add(resource.path)
             names[f"resource/{resource.id}"].add(resource.path)
-    for package in packages:
+    known = capabilities.keys() | resources.keys()
+    dependencies: Index = {}
+    for key, package in packages:
         for cap in package.capabilities:
+            required: set[str] = set()
+            dependencies[f"{key}:{cap.role}/{cap.id}"] = required
             for selectors, targets_by_id in (
                 (cap.requires, capabilities),
                 (cap.resources, resources),
@@ -279,21 +291,22 @@ def _graph(
                     target_id = migrate(
                         selector=selector,
                         migrations=migrations,
-                        identities=targets_by_id,
+                        identities=known,
                     )
                     # Other publishers have separate path namespaces. The recursive
                     # inventory pass validates and binds their exported identities.
                     if imported and not target_id.startswith(publisher + "/"):
                         continue
                     targets = {
-                        path
-                        for identity, path in targets_by_id.items()
+                        identity
+                        for identity in targets_by_id
                         if matches(selector=target_id, identity=identity)
                     }
                     if not targets:
                         raise ValueError(f"Unresolved security dependency {selector!r}")
+                    required.update(targets)
                     for target in targets:
-                        reverse[target].add(cap.path)
+                        reverse[targets_by_id[target]].add(cap.path)
     for path in sorted(set(capabilities.values()) | set(resources.values())):
         if path != PurePosixPath(path).as_posix():
             raise ValueError(f"Noncanonical security item path: {path!r}")
@@ -352,7 +365,7 @@ def _graph(
     for items in (capabilities, resources):
         for identity, path in items.items():
             identities[path].add(identity)
-    return reverse, files, mentions, identities
+    return reverse, files, mentions, identities, dependencies
 
 
 def security_closures(
@@ -380,7 +393,7 @@ def security_closures(
     Raises:
         ValueError: For unresolved items or mandatory retirement.
     """
-    reverse, files, mentions, identities = _graph(
+    reverse, files, mentions, identities, dependencies = _graph(
         vendor, publisher, declarations, root, imported, migrations
     )
     removed: set[str] = set()
@@ -417,26 +430,30 @@ def security_closures(
     # Resolve before removal so an existing identity still wins over a migration.
     known = {identity for ids in identities.values() for identity in ids}
 
-    def resolve(selectors: tuple[str, ...] | None) -> tuple[str, ...] | None:
-        """Preserve the distinction between an absent and an empty include."""
-        if selectors is None:
-            return None
-        return tuple(
-            migrate(selector=selector, migrations=migrations, identities=known)
-            for selector in selectors
-        )
-
-    boundary = replace(
-        vendor,
-        include=resolve(vendor.include),
-        exclude=resolve(vendor.exclude_selectors),
+    scope = SelectionScope(
+        location=f"vendor:{vendor.id}",
+        members=tuple(sorted(known)),
+        include=vendor.include,
+        exclude=vendor.exclude_selectors,
     )
-    # Repeated slices count once if any identity passes the import boundary.
-    delivered = {
-        path
-        for path, ids in identities.items()
-        if any(included(identity=identity, vendor=boundary) for identity in ids)
-    }
+    roots, excluded, findings, _ = resolve_selectors(
+        scopes=(scope,),
+        capabilities=set(dependencies),
+        migrations=migrations,
+        identities=known,
+    )
+    for finding in findings:
+        if finding.code == "selection.invalid-selector":
+            raise ValueError(finding.message)
+    # Follow declared edges by identity before coalescing repeated source paths.
+    blocked = set(excluded)
+    selected = dependency_closure(
+        graph={key: tuple(sorted(ids)) for key, ids in dependencies.items()},
+        roots=set(roots) - blocked,
+        blocked=blocked,
+    )
+    kept = set(selected) - blocked
+    delivered = {path for path, ids in identities.items() if not ids.isdisjoint(kept)}
     # An explicit include: [] selects no roots by design (ADR 0001).
     # First-party capabilities can still pull in a vendor resource.
     if removed and not delivered and vendor.include != ():

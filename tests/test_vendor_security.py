@@ -762,6 +762,37 @@ def test_parent_import_ignores_sibling(
     )
 
 
+@pytest.mark.parametrize("base", ["pkg", "scripts/pkg"])
+@pytest.mark.parametrize("module", ["helper.py", "__init__.py"])
+def test_dotted_import_tracks_both_search_roots(
+    tmp_path: Path, base: str, module: str
+) -> None:
+    """A runner can load either package, depending on how Python starts it."""
+    tree = _tree(tmp_path / "source", "caller", "x", "y", "z")
+    resources = {"runner": "scripts/run.py"}
+    for prefix, directory in (("root", "pkg"), ("local", "scripts/pkg")):
+        (tree / directory).mkdir()
+        for name in ("helper", "__init__"):
+            path = f"{directory}/{name}.py"
+            (tree / path).write_text("pass")
+            resources[f"{prefix}-{name.strip('_')}"] = path
+    (tree / "scripts/run.py").write_text("import pkg.helper")
+    unsafe = f"{base}/{module}"
+    root = _consumer(
+        tmp_path / "consumer",
+        [dict(UNSAFE, path=unsafe)],
+        artifactResources={
+            "version": 1,
+            "resources": [{"id": key, "path": path} for key, path in resources.items()],
+            "bindings": {"skill/caller": list(resources)},
+        },
+    )
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that({row.path for row in result.excluded}).is_equal_to(
+        {unsafe, "scripts/run.py", "skills/caller"}
+    )
+
+
 def test_submodule_import_runs_parent_initializer(tmp_path: Path) -> None:
     """A separately owned initializer runs even when only the child is named."""
     tree = _tree(tmp_path / "source", "caller", "x", "y", "z")
@@ -909,6 +940,42 @@ def test_include_limits_retirement_baseline(tmp_path: Path) -> None:
     assert_that(_errors(root, tree)).contains(
         "3/4 items", "3/4 files", "retiredVendors"
     )
+
+
+@pytest.mark.parametrize("transitive", [False, True])
+def test_retirement_counts_required_items_outside_include(
+    tmp_path: Path, transitive: bool
+) -> None:
+    """The pre-exclusion lock includes the resource and any intermediate skill."""
+    tree = _tree(tmp_path / "source", "a", "b", "c", "unused")
+    resource = "vendor/skills:resource/s"
+    edges = {"c" if transitive else "a": {"resources": [resource]}}
+    roots = ["vendor/skills:skill/a", "vendor/skills:skill/b"]
+    expected = [*roots, resource]
+    if transitive:
+        edges["a"] = {"requires": ["vendor/skills:skill/c"]}
+        expected.append("vendor/skills:skill/c")
+        (tree / "skills/b/notes.md").write_text("Kept with b.")
+    root = _consumer(
+        tmp_path / "consumer", [], extraFiles=[UNSAFE["path"]], capabilities=edges
+    )
+    path = root / "ai-skills.yaml"
+    data = read_document(path)
+    data["vendors"][0]["include"] = roots
+    path.write_text(dump_document(data))
+    assert_that(
+        cli.main(["--repo-root", str(root), "lock", "--vendor-root", f"vendor={tree}"])
+    ).is_zero()
+    (package,) = json.loads((root / "ai-skills.lock").read_text())["packages"]
+    delivered = [item["id"] for item in package["capabilities"] + package["resources"]]
+    assert_that(sorted(delivered)).is_equal_to(sorted(expected))
+
+    data["vendors"][0]["exclude"] = [UNSAFE]
+    path.write_text(dump_document(data))
+    items, files = (
+        ("3/4 items", "3/5 files") if transitive else ("2/3 items", "2/3 files")
+    )
+    assert_that(_errors(root, tree)).contains(items, files, "retiredVendors")
 
 
 @pytest.mark.parametrize(
