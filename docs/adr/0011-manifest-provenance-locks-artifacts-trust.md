@@ -69,8 +69,9 @@ removed.
   ambiguous really reads differently under a YAML 1.2 parser.
 - **Review:** vendor pin updates (`custom.jsonata` on `ai-skills.yaml`) never
   automerge. [ADR 0012](./0012-vendor-content-policy.md) section 6 supersedes
-  the human-review requirement. Hold vendor pins until automated isolated
-  review covers the changed files as delivered.
+  the human-review requirement. Hold vendor pins until all three
+  safeguards land. They are isolated review of changed files as delivered (#745),
+  executable frontmatter trust classification (#762) and security exclusions (#755).
 - **Branch:** every vendor in this catalog's own `ai-skills.yaml` must declare
   `branch`, so Renovate cannot silently skip one; the Bun test fails and names
   the vendor. The v1 schema keeps `branch` optional for consumer manifests, so

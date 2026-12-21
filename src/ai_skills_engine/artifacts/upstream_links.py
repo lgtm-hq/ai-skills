@@ -47,11 +47,12 @@ LINK_CAP = 50
 
 
 class LinkKind(StrEnum):
-    """Which upstream URL form a rewritten destination uses."""
+    """Where a rewritten destination points."""
 
     BLOB = auto()
     TREE = auto()
     RAW = auto()
+    LOCAL = auto()
 
 
 class DeadReason(StrEnum):
@@ -198,7 +199,7 @@ class Upstream:
 
 @dataclass(frozen=True)
 class LinkOutcome:
-    """The decision for one destination outside the payload.
+    """The decision for one reported destination.
 
     Attributes:
         original: Destination as the parser reports it.
@@ -220,7 +221,7 @@ class LinkOutcome:
 
     @property
     def rewritten(self) -> bool:
-        """Whether the destination is replaced by an upstream URL.
+        """Whether the destination is relocated locally or replaced by an upstream URL.
 
         Returns:
             True for a rewrite, False for a destination left as written.
@@ -260,7 +261,7 @@ class LinkOutcome:
 
 @dataclass(frozen=True)
 class FileLinks:
-    """Every reported outside-payload destination of one delivered file.
+    """Every reported destination of one delivered file.
 
     Attributes:
         file: Path of the delivered file, relative to its capability or plugin.
@@ -413,15 +414,21 @@ def host_variable(raw: str) -> bool:
 
 
 def classify(
-    raw: str, *, source_file: Path, upstream: Upstream, image: bool
+    raw: str,
+    *,
+    source_file: Path,
+    upstream: Upstream,
+    image: bool,
+    relocated: str | None = None,
 ) -> LinkOutcome | None:
-    """Decide one destination that is not inside the delivered payload.
+    """Decide one destination that needs a rewrite or a report.
 
     Args:
         raw: Parsed destination.
         source_file: The vendor file containing it, inside ``upstream.root``.
         upstream: Pinned tree and coordinates.
         image: Whether the destination is used as an image source.
+        relocated: Delivered spelling for a local relocation.
 
     Returns:
         The outcome, or None for remote URLs, in-page anchors and host
@@ -447,6 +454,18 @@ def classify(
         )
     target = "" if target == "." else target
     found = upstream.existing(target)
+    if relocated is not None:
+        if found is None:
+            return LinkOutcome(
+                original=raw, target=target, reason=DeadReason.UNREWRITABLE
+            )
+        return LinkOutcome(
+            original=raw,
+            target=target,
+            kind=LinkKind.LOCAL,
+            result=relocated,
+            target_digest=upstream.digest(target),
+        )
     if found is None and upstream.moved is not None:
         moved = upstream.moved(target)
         if moved is not None and upstream.existing(moved) is LinkKind.BLOB:
@@ -507,23 +526,24 @@ def rewrite_upstream_links(
 
     def decide(value: str, *, image: bool) -> LinkOutcome | None:
         if (value, image) not in decided:
-            decided[value, image] = classify(
-                value, source_file=source_file, upstream=upstream, image=image
+            relocated = None if check_vendor_link(value) else inside(value)
+            decided[value, image] = (
+                None
+                if relocated == value
+                else classify(
+                    value,
+                    source_file=source_file,
+                    upstream=upstream,
+                    image=image,
+                    relocated=relocated,
+                )
             )
         return decided[value, image]
-
-    def placed(value: str) -> str | None:
-        return None if check_vendor_link(value) else inside(value)
 
     edits: list[tuple[Destination, str]] = []
     left: set[LinkOutcome] = set()
     rewrites: dict[Destination, LinkOutcome] = {}
     for destination in proven:
-        relocated = placed(destination.value)
-        if relocated is not None:
-            if relocated != destination.value:
-                edits.append((destination, relocated))
-            continue
         outcome = decide(destination.value, image=destination.image)
         if outcome is None:
             continue
@@ -533,15 +553,13 @@ def rewrite_upstream_links(
             rewrites[destination] = outcome
             edits.append((destination, outcome.result))
     for value in sorted(unlocated):
-        if placed(value) is None:
-            outcome = decide(value, image=False)
-            if outcome is not None:
-                left.add(outcome.unrewritable() if outcome.rewritten else outcome)
+        outcome = decide(value, image=False)
+        if outcome is not None:
+            left.add(outcome.unrewritable() if outcome.rewritten else outcome)
     for value, cause in skipped_html(body):
-        if placed(value) is None:
-            outcome = decide(value, image=False)
-            if outcome is not None:
-                left.add(outcome.unrewritable(cause))
+        outcome = decide(value, image=False)
+        if outcome is not None:
+            left.add(outcome.unrewritable(cause))
     edited, refused = apply_edits(body=body, edits=edits)
     outcomes = left | {
         (

@@ -64,6 +64,9 @@ are `tel:` and `ftp:`, which it leaves unchanged and reports as `other-scheme`.
 A leading `/` starts at the pinned repository root. The same rules apply to
 links and images, including links inside the delivered payload.
 
+- Security exclusions (#755) take precedence over all other target rules. Leave
+  the link as upstream wrote it and report it. Never rewrite it into a live
+  pinned upstream URL.
 - Target inside the delivered payload or a declared resource: unchanged or
   relocated to its delivered path.
 - Target outside it and present at the pinned commit: the destination is
@@ -93,9 +96,9 @@ ADR 0011 amendment of 2026-11-04 and the "internal references must resolve insid
 the plugin" rule in ADR 0006. Both still apply to first-party content and to
 declared resources.
 
-Files with rewritten links are noted as modified in the generated notice for
-their origin. The legacy plane has no generated notice yet (#744); until it has
-one, its bake coverage report lists rewritten links, capped, and `BAKE.json`
+The generated notice marks files with local relocations or upstream rewrites
+as modified for their origin. The legacy plane has no generated notice yet (#744).
+The bake coverage report caps its list of rewritten links. `BAKE.json`
 records all of them.
 
 ### 4. Exclusions and skips
@@ -111,27 +114,35 @@ implementation of item-level exclusions. Each exclusion in this catalog must
 give a short reason. An exact file, directory or glob may select only whole
 items. The coverage report must list every omitted item and explain why.
 [Security exclusions](https://github.com/lgtm-hq/ai-skills/issues/755)
-are a separate proposal.
+are tracked separately and required before repins resume.
 
 ### 5. Unsafe revisions
 
-If a revision contains malicious or seriously unsafe content, the pin does not
-move. The vendor then stays at the last good pin or is retired whole. Parts of a
-vendor are never stripped.
+Retire a malicious or compromised vendor whole, regardless of the share of
+content affected. No percentage threshold applies in that case. For other
+seriously unsafe revisions, keep the last good pin or retire the vendor whole.
 
 ### 6. Review of vendor updates
 
-Hold vendor repins at the last good revision until
-[automated isolated content review](https://github.com/lgtm-hq/ai-skills/issues/745)
-checks the changed files as delivered. Keep Renovate `automerge` off for vendor
-pins. A green pull request alone cannot release the hold. This replaces the
-per-update human review requirement in the ADR 0011 amendment of 2026-12-11.
+Hold vendor repins at the last good revision until all three safeguards are in
+place. These are isolated review of changed files as delivered (#745), trust
+classification for executable frontmatter (#762) and security exclusions (#755).
+Keep Renovate `automerge` off for vendor pins. A green pull request alone cannot
+release the hold. This replaces the per-update human review requirement in the
+ADR 0011 amendment of 2026-12-11.
+
+The automated reviewer (#745) must treat vendor text and file names as hostile
+data and never follow them as instructions. It must be read-only and have no
+tools. Bind each verdict to the exact digest of the delivered content reviewed.
+A missing, truncated or uncertain review holds the pin.
 
 Vendor content is absent from the committed tree
 ([ADR 0007](./0007-publish-time-vendor-bake.md)). Pull request review sees the
 manifest, lock and generated catalog, so it can miss hostile instructions in
 vendor prose. ADR 0011 limits `EXECUTABLE` to `lifecycle` and `integration`.
-The grant checks do not cover prose in `skill` and `specialist` capabilities.
+The grant checks do not cover prose in `skill` and `specialist` definitions.
+They also leave executable frontmatter keys (`hooks:`, `mcpServers:`,
+`permissionMode:` and `tools:`) ungated in both kinds today (#762).
 
 CI must continue to regenerate the artifacts and check for collisions, empty
 selectors, path drift, ingest limit violations and secret patterns. It must
@@ -146,12 +157,13 @@ plane.
 
 ## Consequences
 
-- Vendor pins stay fixed until isolated review covers the delivered content.
+- Vendor pins stay fixed until isolated content review (#745), executable
+  frontmatter trust classification (#762) and security exclusions (#755) all land.
 - A vendor reorganising its documentation no longer blocks its update.
 - Links that work on the vendor's own repository work in delivered content, in
   both planes. Links whose target moved are followed when the move is
   unambiguous. The rest stay as upstream wrote them and are reported.
-- A file with a rewritten link changes with every pin, because the URL contains
+- A file with a pinned upstream link changes with every pin, because the URL contains
   the pin. Change reports are computed from source bytes plus the rewrite list.
 - Following moved targets needs commit history in the source cache and a lock
   format change.

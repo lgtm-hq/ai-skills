@@ -182,7 +182,7 @@ def test_root_relative_payload_link_stays_local(
     text, record, _notice = _delivered(_build(linked))
     assert_that(text).contains("[local](<notes.md?view=1#notes>)")
     assert_that(record["portability"]).is_empty()
-    assert_that(json.dumps(record["links"])).does_not_contain(target)
+    assert_that(json.dumps(record["links"])).contains(target)
 
 
 def test_code_spans_and_fences_are_untouched(linked: Path) -> None:
@@ -274,6 +274,39 @@ def test_notice_names_the_modified_origin(linked: Path) -> None:
         "## Modified files\n\n- `github.com/owner/example`: link destinations"
     )
     assert_that(notice).does_not_contain("`github.com/fixture/consumer`: link")
+
+
+def test_local_relocation_alone_marks_vendor_modified(linked: Path) -> None:
+    """A local edit alone must appear in both the index and notice."""
+    skill = linked / "vendor/skills/linker/SKILL.md"
+    skill.write_text(
+        "---\nname: linker\ndescription: Plain.\n---\n\n"
+        "[notes](/skills/linker/notes.md)\n",
+        encoding="utf-8",
+    )
+    text, record, notice = _delivered(_build(linked))
+    assert_that(text).contains("[notes](<notes.md>)")
+    (file,) = record["links"]
+    assert_that(file["file"]).is_equal_to("SKILL.md")
+    (rewrite,) = file["rewritten"]
+    assert_that(rewrite).contains_entry(kind="local", result="notes.md")
+    assert_that(notice).contains("## Modified files\n\n- `github.com/owner/example`")
+
+
+def test_refused_local_html_relocation_is_reported(linked: Path) -> None:
+    """An unquoted query cannot be safely relocated."""
+    skill = linked / "vendor/skills/linker/SKILL.md"
+    html = "<a href=/skills/linker/notes.md?a=1>notes</a>"
+    skill.write_text(
+        f"---\nname: linker\ndescription: Plain.\n---\n\n{html}\n", encoding="utf-8"
+    )
+    text, record, notice = _delivered(_build(linked))
+    assert_that(text).contains(html)
+    (dead,) = record["links"][0]["dead"]
+    assert_that(dead).contains_entry(
+        reason="unrewritable", cause="tag is not HTML to CommonMark and renders as text"
+    )
+    assert_that(notice).does_not_contain("Modified files")
 
 
 def test_vendor_without_outside_links_is_unchanged(linked: Path) -> None:

@@ -1007,7 +1007,10 @@ def test_bake_relocates_root_relative_payload_link(tmp_path: Path) -> None:
         tmp_path, "[notes](/skills/alpha/references/notes.md#usage)\n"
     )
     assert_that(baked).ends_with("[notes](<references/notes.md#usage>)\n")
-    assert_that(coverage).contains("## Rewritten links\n\nCount: 0\n")
+    assert_that(coverage).contains(
+        "## Rewritten links\n\nCount: 1\n",
+        "`/skills/alpha/references/notes.md#usage` → `references/notes.md#usage`",
+    )
     assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()
 
 
