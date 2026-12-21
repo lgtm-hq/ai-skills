@@ -11,7 +11,7 @@ from ai_skills_engine.inventory.capability_id import CapabilityId
 from ai_skills_engine.inventory.collect import collect_package
 from ai_skills_engine.inventory.edges import resolve_edges
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
-from ai_skills_engine.inventory.exclusions import apply_exclusions
+from ai_skills_engine.inventory.exclusions import Declarations, apply_exclusions
 from ai_skills_engine.inventory.lint import lint_inventory
 from ai_skills_engine.inventory.mapping import mapped_packages
 from ai_skills_engine.inventory.model import Inventory
@@ -277,20 +277,34 @@ def _collect(
         *(vendor.id for vendor in consumer.vendors),
         *(manifest.publisher.id for manifest in imports.values()),
     }
+    local: Declarations = tuple((package, {}) for package in consumer.packages)
+    if ingest_vendor is not None and ingest_vendor.exclude_paths:
+        # The provenance pass reloads this publisher from its own manifest.
+        # Filter its local declarations before collecting any payloads.
+        try:
+            local, _ = apply_exclusions(
+                vendor=ingest_vendor,
+                declarations=local,
+                imported=True,
+                publisher=consumer.publisher.id,
+            )
+        except ValueError:
+            # The direct pass already reported the invalid exclusion.
+            local = ()
     packages: list[tuple[Path, str, str, Package, dict[str, str], Vendor | None]] = [
         (
             root,
             consumer.publisher.id,
             consumer.publisher.repo or consumer.publisher.id,
             package,
-            {},
+            aliases,
             (
                 replace(ingest_vendor, include=None, exclude=None)
                 if ingest_vendor is not None
                 else None
             ),
         )
-        for package in consumer.packages
+        for package, aliases in local
     ]
     for vendor in consumer.vendors:
         vendor_root = roots.get(vendor.id)

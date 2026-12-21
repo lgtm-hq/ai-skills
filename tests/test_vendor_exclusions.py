@@ -709,6 +709,47 @@ class _Upstream:
         shutil.copytree(self.tree, dest)
 
 
+def test_lock_and_build_skip_invalid_excluded_manifest_skill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recursive provenance collection must skip excluded skill payloads."""
+    vendor = tmp_path / "vendor"
+    shutil.copytree(ROOT / "tests/fixtures/vendors/manifest", vendor)
+    _skill(vendor / "skills/beta", "beta", INVALID_FRONTMATTER)
+    (vendor / "LICENSE").write_text("MIT fixture license.\n", encoding="utf-8")
+    monkeypatch.setattr(
+        bake_vendor_plugins, "_fetch_vendor_tree", _Upstream(vendor).fetch
+    )
+    root = tmp_path / "consumer"
+    root.mkdir()
+    (root / "ai-skills.yaml").write_text(
+        dump_document(
+            {
+                "apiVersion": "ai-skills.dev/v1",
+                "publisher": {"id": "consumer", "repo": "fixture/consumer"},
+                "vendors": [
+                    {
+                        "id": "vendor",
+                        "repo": "fixture-org/manifest",
+                        "sha": PIN,
+                        "license": "MIT",
+                        "exclude": [{"path": "skills/beta", "reason": "Draft."}],
+                    }
+                ],
+                "exports": ["fixture-vendor/core"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    args = ["--repo-root", str(root)]
+    assert_that(cli.main([*args, "lock"])).is_zero()
+    assert_that(cli.main([*args, "build"])).is_zero()
+    packages = read_lock(root / "ai-skills.lock").packages
+    ids = [item.id for package in packages for item in package.capabilities]
+    assert_that(ids).contains("fixture-vendor/core:skill/alpha")
+    assert_that(ids).does_not_contain("fixture-vendor/core:skill/beta")
+
+
 def test_lock_ignores_a_reason_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
