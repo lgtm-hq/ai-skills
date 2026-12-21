@@ -762,6 +762,24 @@ def test_parent_import_ignores_sibling(
     )
 
 
+def test_submodule_import_runs_parent_initializer(tmp_path: Path) -> None:
+    """A separately owned initializer runs even when only the child is named."""
+    tree = _tree(tmp_path / "source", "caller", "x", "y", "z")
+    (tree / "pkg").mkdir()
+    (tree / "pkg/__init__.py").write_text("pass")
+    (tree / "pkg/safe.py").write_text("pass")
+    (tree / "skills/caller/run.py").write_text("import pkg.safe")
+    root = _consumer(
+        tmp_path / "consumer",
+        [dict(UNSAFE, path="pkg/__init__.py")],
+        extraFiles=["pkg/__init__.py", "pkg/safe.py"],
+    )
+    result = load_inventory(root, vendor_roots={"vendor": tree})
+    assert_that([row.path for row in result.excluded]).is_equal_to(
+        ["pkg/__init__.py", "skills/caller"]
+    )
+
+
 @pytest.mark.parametrize(
     ("body", "shadow"),
     [

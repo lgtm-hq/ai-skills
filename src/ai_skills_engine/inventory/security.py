@@ -126,31 +126,41 @@ def _path_targets(token: str, bases: set[str], paths: Index, depth: int) -> set[
     return targets
 
 
-def _module_targets(token: str, modules: Index, directory: str) -> set[str] | None:
-    """Resolve a dotted module by qualified name or its final component.
+def _module_targets(
+    token: str, modules: Index, directory: str, depth: int
+) -> Iterator[set[str]]:
+    """Resolve a module and the packages initialized by its import.
 
     Args:
         token: Possible literal import name.
         modules: Indexed module names and script stems.
         directory: Dotted directory of the importing script.
+        depth: Maximum indexed path depth, bounding the package search.
 
-    Returns:
-        Candidate script owners, if any.
+    Yields:
+        Candidate owners for each dependency separately.
     """
     if "/" in token:
-        return None
-    fallback = modules.get(token.rsplit(".", 1)[-1])
+        return
+    stem = token.rsplit(".", 1)[-1]
     if token.startswith("."):
         try:
-            return modules.get(resolve_name(token, directory)) or fallback
+            token = resolve_name(token, directory)
         except ImportError:
             # Beyond the indexed package, keep every plausible module owner.
-            return fallback
-    # Prefer the exact vendor path for a qualified import. A script can also
-    # import a complete package path relative to its own directory.
-    if "." in token and (qualified := modules.get(token)):
-        return qualified
-    return modules.get(f"{directory}.{token}") or fallback
+            token = stem
+    elif "." not in token or token not in modules:
+        # Prefer an exact qualified path before a script-local package.
+        local = f"{directory}.{token}"
+        if local in modules:
+            token = local
+    if candidates := modules.get(token) or modules.get(stem):
+        yield candidates
+    # A parent initializer and its submodule can be separate resources.
+    parts = token.split(".", depth)
+    for size in range(1, len(parts)):
+        if owners := modules.get(".".join(parts[:size]) + ".__init__"):
+            yield owners
 
 
 def _references(
@@ -180,8 +190,7 @@ def _references(
     directory = posixpath.dirname(file).replace("/", ".")
     # Match explicit imports in examples too, including compact python -m calls.
     for match in _MODULE.finditer(text):
-        if candidates := _module_targets(match[1], modules, directory):
-            yield candidates
+        yield from _module_targets(match[1], modules, directory, depth)
     # Follow the import list through aliases, comments and line continuations.
     # An unrelated identifier such as def __init__ is never a module lookup.
     for statement in _IMPORT.finditer(text):
@@ -190,8 +199,7 @@ def _references(
             prefix += "."
         position = statement.end()
         while item := _IMPORT_NAME.match(text, position):
-            if candidates := _module_targets(prefix + item[1], modules, directory):
-                yield candidates
+            yield from _module_targets(prefix + item[1], modules, directory, depth)
             if not item[2]:
                 break
             position = item.end()
