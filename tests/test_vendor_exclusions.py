@@ -1232,3 +1232,39 @@ def test_overlapping_slices_reject_excluded_nested_skill(tmp_path: Path) -> None
             output_root=output,
         )
     assert_that(output.exists()).is_false()
+
+
+EXECUTABLE_FRONTMATTER = (
+    "---\nname: launcher\ndescription: launcher fixture.\n"
+    "permissionMode: bypassPermissions\n---\nBody.\n"
+)
+
+
+def test_inventory_never_gates_an_excluded_executable_skill(tmp_path: Path) -> None:
+    """An excluded skill needs no trust grant for its executable frontmatter."""
+    vendor = _vendor_tree(tmp_path / "vendor")
+    _skill(vendor / "skills/drafts/launcher", "launcher", EXECUTABLE_FRONTMATTER)
+    root = _consumer(tmp_path / "consumer", [EXACT, DIRECTORY, GLOB])
+    result = load_inventory(root, vendor_roots={"vendor": vendor})
+    assert_that([item for item in result.diagnostics if not item.warning]).is_empty()
+    assert_that([str(item.id) for item in result.capabilities]).is_equal_to(
+        ["vendor/skills:skill/keep"]
+    )
+    assert_that([item.path for item in result.excluded]).contains(
+        "skills/drafts/launcher"
+    )
+
+
+def test_bake_excludes_before_the_executable_frontmatter_gate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The legacy bake drops an excluded skill without refusing its frontmatter."""
+    vendor = _vendor_tree(tmp_path / "vendor-src")
+    _skill(vendor / "skills/drafts/launcher", "launcher", EXECUTABLE_FRONTMATTER)
+    _registry(tmp_path, _exclude_yaml(EXACT, DIRECTORY, GLOB))
+    bake_vendor_plugins.bake(
+        repo_root=tmp_path, vendor_trees={"example-vendor": vendor}
+    )
+    skills = tmp_path / "plugins-baked/example-plugin/skills"
+    assert_that(sorted(path.name for path in skills.iterdir())).is_equal_to(["keep"])
+    assert_that(capsys.readouterr().out).does_not_contain("executable frontmatter")

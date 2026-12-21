@@ -51,8 +51,37 @@ from ai_skills_engine.registry.safe_tree import (
 )
 from ai_skills_engine.registry.vendor import Vendor
 from ai_skills_engine.registry.vendor_plugin import VendorPlugin
+from ai_skills_engine.trust.frontmatter import document_surface
 
 _AGENTS_DIRECTORY = "agents"
+
+
+def executable_frontmatter(*, text: str, required: bool = True) -> str | None:
+    """Return why the legacy plane must refuse a skill or agent, or ``None``.
+
+    Legacy plugins have no consumer grant step, so a definition whose
+    frontmatter is malformed or declares an execution surface (ADR 0011)
+    cannot be delivered here.
+
+    Args:
+        text: Full ``SKILL.md`` or agent document.
+        required: Whether a document without frontmatter is refused. Legacy
+            agents may omit it; an unclosed fence is still refused.
+
+    Returns:
+        The refusal reason, naming gated keys but never their values.
+    """
+    try:
+        surface = document_surface(text=text, required=required)
+    except ValueError as error:
+        return f"invalid frontmatter: {error}"
+    if surface is None:
+        return None
+    keys = sorted({entry.partition("=")[0] for entry in surface["frontmatter"]})
+    return (
+        f"executable frontmatter ({', '.join(keys)}) requires a digest-bound "
+        "trust grant; the legacy plane cannot deliver it"
+    )
 
 
 def bake_vendor_plugins(
@@ -571,6 +600,13 @@ def _ingest_skill(
                 ),
             )
             return
+    reason = executable_frontmatter(text=markdown_bytes.decode("utf-8"))
+    if reason is not None:
+        relative = source.relative_to(vendor_root).as_posix()
+        if not allow_skip:
+            raise ValueError(f"{relative}: {reason}")
+        print(safe_diagnostic(f"bake: skipped {relative}: {reason}"))
+        return
     original_name = source.name
     out_name = rename_map.get(original_name, original_name)
     skill_destination = skills_destination / out_name
@@ -661,7 +697,8 @@ def _copy_agents(
         Ingested agent stems in registry order.
 
     Raises:
-        ValueError: If a declared agent file is missing or a symlink.
+        ValueError: If a declared agent file is missing, a symlink, or has
+            malformed or executable frontmatter.
     """
     if not plugin.agents:
         return ()
@@ -681,6 +718,12 @@ def _copy_agents(
         contained_path(path=source, root=vendor_root)
         target = agents_destination / f"{stem}.md"
         _copy_file_nofollow(source=source, destination=target, budget=budget)
+        reason = executable_frontmatter(
+            text=target.read_text(encoding="utf-8"), required=False
+        )
+        if reason is not None:
+            msg = f"vendor {vendor.id} plugin {plugin.id} agent {stem}: {reason}"
+            raise ValueError(msg)
         sources[target] = source
     return tuple(plugin.agents)
 

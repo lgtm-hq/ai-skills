@@ -55,7 +55,7 @@
       "properties": {
         "capability": {
           "type": "string",
-          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*:(lifecycle|integration)/[a-z0-9]+(?:-[a-z0-9]+)*$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*:(skill|instruction|specialist|workflow|lifecycle|integration)/[a-z0-9]+(?:-[a-z0-9]+)*$"
         },
         "origin": {
           "type": "string",
@@ -104,6 +104,15 @@
           "items": {
             "type": "string",
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          }
+        },
+        "frontmatter": {
+          "description": "Gated skill or agent frontmatter keys with canonical JSON values.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }

@@ -6,10 +6,31 @@ import ntpath
 import tarfile
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 from ai_skills_engine.install.artifact_index import artifact_name
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.verify import VerifiedPackage
+from ai_skills_engine.trust.frontmatter import document_surface
+
+
+def _check_frontmatter(*, key: str, data: bytes, record: dict[str, Any]) -> None:
+    """Refuse a skill whose delivered frontmatter differs from its trust record.
+
+    Args:
+        key: Capability ID.
+        data: Delivered ``SKILL.md`` bytes.
+        record: Index record the filter evaluated.
+
+    Raises:
+        InstallError: For malformed frontmatter or an unrecorded surface.
+    """
+    try:
+        surface = document_surface(text=data.decode("utf-8"))
+    except ValueError as error:
+        raise InstallError(f"policy-blocked: {key}: {error}") from error
+    if surface != record.get("execSurface"):
+        raise InstallError(f"policy-blocked: {key} frontmatter surface mismatch")
 
 
 def checked_path(name: str) -> str:
@@ -83,6 +104,9 @@ def skills(
                         raise InstallError(f"unreadable payload: {member.name}")
                     seen.add(relative)
                     mode = 0o755 if member.mode & 0o100 else 0o644
-                    yield key, f"{name}/{relative}", stream.read(), mode
+                    data = stream.read()
+                    if relative == "SKILL.md":
+                        _check_frontmatter(key=key, data=data, record=item)
+                    yield key, f"{name}/{relative}", data, mode
                 if "SKILL.md" not in seen:
                     raise InstallError(f"missing SKILL.md for {key}")

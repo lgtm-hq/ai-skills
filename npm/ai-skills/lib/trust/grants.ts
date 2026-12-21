@@ -5,6 +5,8 @@ export interface Surface {
   endpoints: string[];
   events: string[];
   secrets: string[];
+  /** Gated skill or agent frontmatter entries; absent for hooks and servers. */
+  frontmatter?: string[];
 }
 
 export interface Grant extends Partial<Surface> {
@@ -50,6 +52,7 @@ export function trustFingerprint(trust: Trust): unknown {
           [...(grant.endpoints ?? [])].sort(),
           [...(grant.events ?? [])].sort(),
           [...(grant.secrets ?? [])].sort(),
+          [...(grant.frontmatter ?? [])].sort(),
         ]),
       )
       .sort(),

@@ -207,6 +207,23 @@ def _secrets(value: Any, names: set[str]) -> None:
         names.update(_ENV.findall(value))
 
 
+def secret_references(value: Any) -> list[str]:
+    """Return the ``${env:NAME}`` references a JSON subtree makes.
+
+    Args:
+        value: JSON subtree.
+
+    Returns:
+        Sorted variable names.
+
+    Raises:
+        ValueError: For non-reference environment or header values.
+    """
+    names: set[str] = set()
+    _secrets(value=value, names=names)
+    return sorted(names)
+
+
 def extract_surface(*, role: str, data: dict[str, Any]) -> dict[str, Any]:
     """Normalize checked Claude hooks or MCP servers without shell splitting.
 
