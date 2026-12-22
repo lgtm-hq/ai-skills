@@ -293,6 +293,9 @@ class Config:
                 return
             if digest != expected:
                 raise InstallError("config drift")
+            # Cursor requires the sibling version even for hooks we do not own.
+            if path == ["version"] and value is None and self.data.get("hooks"):
+                return
             self._edit(path, value)
         except (ValueError, TypeError):
             self.text, self.created = before, created
@@ -314,14 +317,8 @@ class Config:
                 continue
             self.guarded_edit(path, claim["hash"], None)
             self.claims.remove(claim)
-        if (
-            not self.claims
-            and not self.drift
-            and "version" in self.created
-            and type(self.data.get("version")) is int
-            and self.data.get("version") == 1
-        ):
-            self._edit(["version"], None)
+        if not self.claims and "version" in self.created:
+            self.guarded_edit(["version"], fingerprint(1), None)
         for claim in self.claims:
             claim["created"] = sorted(self.created)
 

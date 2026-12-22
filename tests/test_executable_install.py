@@ -152,6 +152,8 @@ def test_host_round_trip(
     assert_that(cli.main(["remove", "--global", "-a", host])).is_zero()
     assert_that(target.read_bytes()).is_equal_to(foreign)
     if hook:
+        if host == "cursor":
+            original = b'{"version":1,' + original[1:]
         assert_that((consumer / hook).read_bytes()).is_equal_to(original)
     rollback(profile)
     assert_that(target.read_text()).contains("example-cli")
@@ -564,6 +566,62 @@ def test_shared_config_recovery(
         assert_that(status).described_as(error).is_zero()
     assert_that(cli.main(["remove", "--global", "-a", host])).is_zero()
     assert_that(target.read_text()).is_equal_to(foreign.replace(" 42", " 43"))
+
+
+@pytest.mark.parametrize("operation", ["rollback", "remove"])
+@pytest.mark.parametrize(
+    "scenario", ["edited", "foreign", "clean", "existing", "changed"]
+)
+def test_cursor_hooks_version(
+    consumer: Path,
+    catalog: Path,
+    capsys: pytest.CaptureFixture[str],
+    operation: str,
+    scenario: str,
+) -> None:
+    """Undo only an installer-created version that no remaining hooks need."""
+    profile = _grant(consumer, catalog)
+    target = consumer / ".cursor/hooks.json"
+    if scenario == "existing":
+        target.parent.mkdir(exist_ok=True)
+        target.write_text('{"version":1}')
+    status, _, error = run(
+        capsys,
+        "install",
+        "--global",
+        "--artifacts",
+        str(catalog),
+        "--bundle",
+        "tools",
+        "-a",
+        "cursor",
+        "--mode",
+        "user-explode",
+        "-y",
+    )
+    assert_that(status).described_as(error).is_zero()
+    expected: dict[str, Any] = {"version": 1}
+    if scenario == "edited":
+        target.write_text(target.read_text().replace("start.sh", "edited.sh"))
+        expected["hooks"] = json.loads(target.read_text())["hooks"]
+    elif scenario == "foreign":
+        data = json.loads(target.read_text())
+        stop = [{"command": "stop.sh"}]
+        data["hooks"]["stop"] = stop
+        target.write_text(json.dumps(data))
+        expected["hooks"] = {"stop": stop}
+    elif scenario == "changed":
+        target.write_text(target.read_text().replace('"version":1', '"version":2'))
+        expected["version"] = 2
+
+    if operation == "rollback":
+        rollback(profile)
+    else:
+        assert_that(cli.main(["remove", "--global", "-a", "cursor"])).is_zero()
+    if scenario == "clean":
+        assert_that(target.exists()).is_false()
+    else:
+        assert_that(json.loads(target.read_text())).is_equal_to(expected)
 
 
 @pytest.mark.parametrize("crash", [False, True])
