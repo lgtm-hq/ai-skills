@@ -1,0 +1,270 @@
+"""Plan changes to shared host files using capability-level ownership."""
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+from jsonschema import Draft202012Validator
+
+from ai_skills_engine.install.config_text import edit_table, fingerprint, parse, splice
+from ai_skills_engine.install.errors import InstallError
+from ai_skills_engine.registry.registry import load_unique_yaml_text
+
+type Record = dict[str, Any]
+
+
+def overrides(value: object) -> list[Record]:
+    """Validate persisted config decisions and reject ambiguous answers."""
+    schema = json.loads(
+        (Path(__file__).parents[1] / "manifest/ai-skills.v1.schema.json").read_bytes()
+    )["$defs"]["overrides"]["properties"]["config"]
+    if (
+        not isinstance(value, dict)
+        or set(value) - {"config"}
+        or not Draft202012Validator(schema).is_valid(value.get("config", []))
+    ):
+        raise InstallError("invalid overrides.config")
+    rules: list[Record] = value.get("config", [])
+    if len(
+        {(rule["capability"], fingerprint(rule["target"])) for rule in rules}
+    ) != len(rules):
+        raise InstallError("duplicate overrides.config decision")
+    return rules
+
+
+def decisions(root: Path, profile: tuple[Record, ...]) -> list[Record]:
+    """Resolve consumer manifest and profile rules without consulting the vendor."""
+    path = root / "ai-skills.yaml"
+    if not path.exists():
+        return list(profile)
+    document = load_unique_yaml_text(
+        text=path.read_text(encoding="utf-8"), source=str(path)
+    )
+    if not isinstance(document, dict):
+        raise InstallError("invalid manifest")
+    declarations = document.get("overrides", {})
+    if not isinstance(declarations, dict) or not isinstance(
+        declarations.get("config", []), list
+    ):
+        raise InstallError("invalid overrides.config")
+    return overrides({"config": [*profile, *declarations.get("config", [])]})
+
+
+def _conflict(target: Record, owner: str) -> InstallError:
+    """Give unattended consumers an explicit, safe resolution to persist."""
+    rule = {"target": target, "capability": owner, "resolution": "keep-existing"}
+    return InstallError(
+        "config conflict; add to selection.yaml:\n"
+        + yaml.safe_dump({"overrides": {"config": [rule]}}, sort_keys=False)
+    )
+
+
+@dataclass
+class Config:
+    """One file image, with exclusively owned keys and shared structural parents."""
+
+    name: str
+    original: bytes | None
+    claims: list[Record]
+    text: str = field(init=False)
+    created: set[str] = field(init=False)
+    wanted: set[tuple[str, ...]] = field(default_factory=set)
+    drift: list[str] = field(default_factory=list)
+    incoming: set[str] = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        """Recover exactly the parent containers this installer created."""
+        self.created = {name for claim in self.claims for name in claim["created"]}
+        self.text = (
+            self.original.decode()
+            if self.original is not None
+            else ("" if self.toml else "{}")
+        )
+        if self.original is None:
+            self.created.add("")
+
+    @property
+    def toml(self) -> bool:
+        """Select the Codex document format."""
+        return self.name.endswith(".toml")
+
+    @property
+    def data(self) -> Record:
+        """Read the current document and validate every intermediate edit."""
+        return parse(self.text, toml=self.toml)
+
+    def current(self, path: list[str]) -> Any:
+        """Resolve a key or event fingerprint without trusting array positions."""
+        data = self.data
+        group = data.get(path[0], {})
+        if not isinstance(group, dict):
+            raise InstallError("invalid config namespace")
+        if len(path) == 2:
+            if path[1] in group and group[path[1]] is None:
+                raise InstallError("config conflict: null entry")
+            return group.get(path[1])
+        array = group.get(path[1], [])
+        if not isinstance(array, list):
+            raise InstallError("invalid hook registrations")
+        matches = [entry for entry in array if fingerprint(entry) == path[2]]
+        if len(matches) > 1:
+            raise InstallError("config drift: duplicate hook")
+        return matches[0] if matches else None
+
+    def _edit(self, path: list[str], value: Record | None) -> None:
+        """Apply one guarded change and verify it by reading the resulting key."""
+        if self.toml:
+            self.text = edit_table(self.text, path[1], self.current(path), value)
+        else:
+            data = self.data
+            if value is not None:
+                if path[0] not in data:
+                    self.created.add(path[0])
+                if len(path) == 3 and path[1] not in data.get("hooks", {}):
+                    self.created.add("hooks." + path[1])
+            self.text = splice(self.text, path, value, hook=len(path) == 3)
+            if value is None:
+                for n in range(len(path) - 1, 0, -1):
+                    prefix = path[:n]
+                    label = ".".join(prefix)
+                    if label in self.created:
+                        data = self.data
+                        for key in prefix:
+                            data = data[key]
+                        if data in ([], {}):
+                            self.text = splice(self.text, prefix, None)
+                            self.created.remove(label)
+        if self.current(path) != value:
+            raise InstallError("config verification failed")
+
+    def put(
+        self,
+        *,
+        host: str,
+        owner: str,
+        package: str,
+        key: str,
+        value: Record,
+        hook: bool,
+        rules: list[Record],
+    ) -> None:
+        """Apply one replayable decision. Unowned content is never replaced."""
+        target = {"host": host, "kind": "hook" if hook else "mcp-server", "key": key}
+        rule = next(
+            (r for r in rules if r["target"] == target and r["capability"] == owner), {}
+        )
+        action = rule.get("resolution")
+        if action == "rename":
+            if hook:
+                raise InstallError("cannot rename a hook event")
+            key = rule["alias"]
+        path = (
+            ["hooks", key, fingerprint(value)]
+            if hook
+            else ["mcp_servers" if self.toml else "mcpServers", key]
+        )
+        current = self.current(path)
+        old = next((c for c in self.claims if c["path"] == path), None)
+        if action == "keep-existing":
+            if (
+                old
+                and old["owner"] == owner
+                and current is not None
+                and old["hash"] == fingerprint(current)
+            ):
+                self.wanted.add(tuple(path))
+            return
+        if hook and any(
+            claim["owner"] == owner and self.current(claim["path"]) is None
+            for claim in self.claims
+        ):
+            raise InstallError(f"config drift: {self.name} {key}")
+        if old and (current is None or old["hash"] != fingerprint(current)):
+            raise InstallError(f"config drift: {self.name} {key}")
+        # A persisted takeover must also win when both owners are selected on
+        # update, regardless of iteration order. Never suppress a foreign key.
+        if (
+            old
+            and not hook
+            and not action
+            and any(
+                r["target"] == target
+                and r["resolution"] == "replace-owned"
+                and r["capability"] != owner
+                and (
+                    old["owner"] == r["capability"]
+                    or (old["owner"] == owner and r["capability"] in self.incoming)
+                )
+                for r in rules
+            )
+        ):
+            return
+        if current is not None and (
+            not old or (old["owner"] != owner and action != "replace-owned")
+        ):
+            raise _conflict(target, owner)
+        if tuple(path) in self.wanted:
+            raise _conflict(target, owner)
+        if hook and host == "cursor":
+            if "version" not in self.data:
+                self.text = splice(self.text, ["version"], 1)
+                self.created.add("version")
+            elif type(self.data["version"]) is not int or self.data["version"] != 1:
+                raise InstallError("unsupported Cursor hooks version")
+        self.wanted.add(tuple(path))
+        if old:
+            self.claims.remove(old)
+        if current != value:
+            self._edit(path, value)
+        self.claims.append(
+            {
+                "file": self.name,
+                "path": path,
+                "owner": owner,
+                "host": host,
+                "package": package,
+                "hash": fingerprint(value),
+                "previousHash": (
+                    old["previousHash"]
+                    if old and current == value and old["owner"] == owner
+                    else (fingerprint(current) if current is not None else None)
+                ),
+            }
+        )
+
+    def retire(self, selected: set[tuple[str, str]]) -> None:
+        """Forget only selected claims, preserving and reporting drift."""
+        for claim in self.claims.copy():
+            path = claim["path"]
+            if (claim["package"], claim["host"]) not in selected or tuple(
+                path
+            ) in self.wanted:
+                continue
+            before, created = self.text, self.created.copy()
+            try:
+                current = self.current(path)
+                if current is None or fingerprint(current) != claim["hash"]:
+                    raise InstallError("config drift")
+                self._edit(path, None)
+            except InstallError:
+                self.text, self.created = before, created
+                self.drift.append(f"config drift: {self.name} {path[1]}")
+            self.claims.remove(claim)
+        if (
+            not self.claims
+            and not self.drift
+            and "version" in self.created
+            and type(self.data.get("version")) is int
+            and self.data.get("version") == 1
+        ):
+            self.text = splice(self.text, ["version"], None)
+        for claim in self.claims:
+            claim["created"] = sorted(self.created)
+
+    def render(self) -> bytes | None:
+        """Delete a created file only if no foreign bytes remain."""
+        if "" in self.created and self.text == ("" if self.toml else "{}"):
+            return None
+        return self.text.encode()

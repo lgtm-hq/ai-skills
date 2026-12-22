@@ -174,3 +174,37 @@ def skills(
                     yield key, f"{name}/{relative}", data, mode
                 if "SKILL.md" not in seen:
                     raise InstallError(f"missing SKILL.md for {key}")
+
+
+def executable_files(
+    directory: Path, package: VerifiedPackage, kept: frozenset[str]
+) -> Iterator[tuple[dict[str, Any], dict[str, tuple[bytes, int]]]]:
+    """Read selected executable trees from the digest-verified archive."""
+    from ai_skills_engine.trust.surface import EXECUTABLE
+
+    items = [
+        item
+        for record in package.index["packages"]
+        for item in record["capabilities"]
+        if item["role"] in EXECUTABLE and item["id"] in kept
+    ]
+    if not items:
+        return
+    with _archive(directory, package) as archive:
+        members = archive.getmembers()
+        for item in items:
+            prefix = checked_path(item["path"]) + "/"
+            files = {}
+            for member in members:
+                if member.name.startswith(prefix) and not member.isdir():
+                    name = checked_path(member.name[len(prefix) :])
+                    if not member.isfile() or name in files:
+                        raise InstallError(f"unsafe or duplicate payload: {name}")
+                    stream = archive.extractfile(member)
+                    if stream is None:
+                        raise InstallError(f"missing payload: {name}")
+                    files[name] = (
+                        stream.read(),
+                        0o755 if member.mode & 0o100 else 0o644,
+                    )
+            yield item, files

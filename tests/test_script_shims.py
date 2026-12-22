@@ -71,6 +71,7 @@ def checkout_python(tmp_path_factory: pytest.TempPathFactory) -> Path:
         / "site-packages"
     )
     for name in (
+        "tomlkit",
         "yaml",
         "markdown_it",
         "mdurl",

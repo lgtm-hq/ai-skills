@@ -13,6 +13,8 @@ import yaml
 
 from ai_skills_engine.install.codex import envelope, plugin
 from ai_skills_engine.install.codex import host as codex_host
+from ai_skills_engine.install.config_keys import Config
+from ai_skills_engine.install.config_text import fingerprint
 from ai_skills_engine.install.gateway import unlinked
 from ai_skills_engine.install.profile import Profile
 from ai_skills_engine.install.projection import ROLE_DIRECTORIES, role_directory
@@ -128,17 +130,33 @@ def report(profile: Profile, *, hosts: list[str], yes: bool, as_json: bool) -> N
                 if not directory:
                     continue
                 native = host == "codex" and "codex" in record
-                if native:
-                    directory = envelope.directory(package)
+                claims = [
+                    claim
+                    for claim in record.get("configKeys", [])
+                    if claim["host"] == host and f":{role}/" in claim["owner"]
+                ]
+                if native and role == "skill":
+                    directory = envelope.directory(package) + "/skills"
+                elif native and role == "integration":
+                    directory = envelope.directory(package) + "/payloads"
                 files = {
                     path: digest
                     for path, digest in record["paths"].items()
                     if path.startswith(directory + "/")
                 }
-                if files:
+                if files or claims:
                     mode = "native-plugin" if native else "user-explode"
                     cell = (host, role, record["scope"], mode)
                     passed = _verify(files, record.get("pathModes", {}))
+                    for claim in claims:
+                        try:
+                            data = unlinked(Path.home(), claim["file"]).read_bytes()
+                            value = Config(claim["file"], data, []).current(
+                                claim["path"]
+                            )
+                            passed = passed and fingerprint(value) == claim["hash"]
+                        except (OSError, ValueError):
+                            passed = False
                     if native:
                         try:
                             state = plugin.State.read(profile.receipts)

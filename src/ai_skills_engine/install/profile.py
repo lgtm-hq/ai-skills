@@ -20,9 +20,12 @@ import yaml
 
 from ai_skills_engine.atomic_write import atomic_write
 from ai_skills_engine.install.codex import envelope
+from ai_skills_engine.install.config_keys import overrides
 from ai_skills_engine.install.errors import InstallError
+from ai_skills_engine.install.executable import TARGETS
 from ai_skills_engine.install.policy import Document, validate_policy
 from ai_skills_engine.install.selectors import (
+    CAPABILITY_ID,
     PACKAGE_ID,
     Selector,
     SelectorKind,
@@ -47,6 +50,7 @@ _KEYS = frozenset(
         "modes",
         "policy",
         "receipts",
+        "overrides",
         "gatewayImports",
     }
 )
@@ -72,6 +76,7 @@ class Profile:
     modes: Mapping[str, Mode] = field(default_factory=dict)
     policy: Document | None = None
     receipts: Mapping[str, dict[str, Any]] = field(default_factory=dict)
+    config: tuple[dict[str, Any], ...] = ()
     gateway_imports: frozenset[str] = frozenset()
 
 
@@ -166,7 +171,7 @@ def _artifacts(value: object) -> dict[str, str]:
 def _managed(record: dict[str, Any]) -> bool:
     """Require the complete managed receipt before trusting any owned paths."""
     return (
-        set(record) - {"pathModes", "codex"}
+        set(record) - {"pathModes", "codex", "configKeys"}
         == {
             "digest",
             "attestation",
@@ -230,6 +235,74 @@ def _route(record: dict[str, Any]) -> bool:
     )
 
 
+def _claims_valid(package: str, record: dict[str, Any]) -> bool:
+    """Bind every config receipt to a known file, namespace and executable owner."""
+    claims = record.get("configKeys", [])
+    if not isinstance(claims, list):
+        return False
+    seen = set()
+    for claim in claims:
+        if not isinstance(claim, dict) or set(claim) != {
+            "host",
+            "owner",
+            "package",
+            "path",
+            "file",
+            "hash",
+            "previousHash",
+            "created",
+        }:
+            return False
+        owner = claim["owner"]
+        host = claim["host"]
+        if (
+            not isinstance(owner, str)
+            or not CAPABILITY_ID.fullmatch(owner)
+            or host not in record["hosts"]
+            or claim["package"] != package
+        ):
+            return False
+        role = owner.split(":")[1].split("/")[0]
+        target = TARGETS.get(host, {}).get(role)
+        if not target:
+            return False
+        if host == "codex" and "codex" in record:
+            target = envelope.directory(package) + "/.mcp.json"
+        path = claim["path"]
+        if not isinstance(path, list) or not all(
+            isinstance(s, str) and s for s in path
+        ):
+            return False
+        if role == "lifecycle":
+            if len(path) != 3 or path[0] != "hooks" or path[2] != claim["hash"]:
+                return False
+        elif len(path) != 2 or path[0] != (
+            "mcp_servers" if target.endswith(".toml") else "mcpServers"
+        ):
+            return False
+        if target != claim["file"] or (target, *path) in seen:
+            return False
+        seen.add((target, *path))
+        if not isinstance(claim["created"], list) or not all(
+            isinstance(k, str)
+            and (
+                k in {"", "hooks", "mcpServers"}
+                or (k == "version" and target == ".cursor/hooks.json")
+                or k.startswith("hooks.")
+            )
+            for k in claim["created"]
+        ):
+            return False
+        if not isinstance(claim["hash"], str) or not DIGEST.fullmatch(claim["hash"]):
+            return False
+        prior = claim["previousHash"]
+        if prior is not None and (
+            not isinstance(prior, str) or not DIGEST.fullmatch(prior)
+        ):
+            return False
+    return True
+
+
 def _receipts(value: object, pins: Mapping[str, str]) -> dict[str, dict[str, Any]]:
     """Reject detached or malformed records without using them as trust inputs."""
     if not isinstance(value, dict):
@@ -240,7 +313,11 @@ def _receipts(value: object, pins: Mapping[str, str]) -> dict[str, dict[str, Any
             or not isinstance(record, dict)
             or (
                 set(record) != {"digest", "attestation"}
-                and not (_managed(record) and _route(record))
+                and not (
+                    _managed(record)
+                    and _route(record)
+                    and _claims_valid(package, record)
+                )
             )
             or record["digest"] != pins[package]
             or record["attestation"] not in ("verified", "none")
@@ -325,6 +402,7 @@ def parse_profile(text: str, *, source: str) -> Profile:
         ):
             raise InstallError("invalid gatewayImports")
         return Profile(
+            config=tuple(overrides(document.get("overrides", {}))),
             gateway_imports=frozenset(imported),
             artifacts=artifacts,
             receipts=_receipts(document.get("receipts", {}), artifacts),
@@ -380,6 +458,8 @@ def dump_profile(profile: Profile) -> bytes:
         "deny": [{"origin": origin} for origin in sorted(set(profile.deny))],
         "modes": dict(sorted(profile.modes.items())),
     }
+    if profile.config:
+        document["overrides"] = {"config": list(profile.config)}
     if profile.gateway_imports:
         document["gatewayImports"] = sorted(profile.gateway_imports)
     if profile.receipts:
