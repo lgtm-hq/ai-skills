@@ -104,23 +104,28 @@ afterAll(async () => {
   await rm(engine.root, { recursive: true, force: true });
 });
 
+function buildTwoHop(cwd: string) {
+  const built = invoke(
+    [
+      engine.python,
+      "-c",
+      "from pathlib import Path\nfrom install_helpers import build_two_hop\n" +
+        "build_two_hop(Path('source'), Path('artifacts'))",
+    ],
+    {
+      ...engine.env,
+      PYTHONPATH: [join(CHECKOUT_ROOT, "tests"), engine.env.PYTHONPATH].join(delimiter),
+    },
+    cwd,
+  );
+  expect(built.stderr).toBe("");
+  expect(built.status).toBe(0);
+}
+
 describe("artifact install delegation", () => {
   test("the launcher applies policy to two re-exports and shared resources", async () => {
     const policy = join(engine.root, "org.yaml");
-    const built = invoke(
-      [
-        engine.python,
-        "-c",
-        "from pathlib import Path\nfrom install_helpers import build_two_hop\n" +
-          "build_two_hop(Path('source'), Path('artifacts'))",
-      ],
-      {
-        ...engine.env,
-        PYTHONPATH: [join(CHECKOUT_ROOT, "tests"), engine.env.PYTHONPATH].join(delimiter),
-      },
-    );
-    expect(built.stderr).toBe("");
-    expect(built.status).toBe(0);
+    buildTwoHop(engine.work);
     await writeFile(
       policy,
       "apiVersion: ai-skills.dev/policy/v1\nvendors: {deny: [github.com/fixture/x]}\n",
@@ -379,7 +384,7 @@ async function legacyInstall(home: string, agents: Record<string, AgentInstall>,
   const env = { ...engine.env, HOME: home, USERPROFILE: home };
   const sk = (...args: string[]) =>
     invoke([process.execPath, join(PACKAGE_ROOT, "bin/skill.ts"), ...args], env, cwd);
-  return { lock, original, sk };
+  return { lock, original, sk, env };
 }
 
 const old = "original gateway skill";
@@ -477,21 +482,71 @@ for (const selector of [["--skill", "tools"], ["--skill=tools"], ["--bundle=tool
   }, 30000);
 }
 
+async function mixedInstall(name: string, content = old) {
+  const home = join(await realpath(engine.root), "mixed-" + name);
+  const root = join(home, ".codex/skills");
+  const tree = join(home, ".cursor/plugins/local/tools");
+  const file = join(root, "peer/SKILL.md");
+  await mkdir(join(root, "peer"), { recursive: true });
+  await mkdir(tree, { recursive: true });
+  await writeFile(file, content);
+  await writeFile(join(tree, "plugin.json"), old);
+  const { sk, env } = await legacyInstall(home, {
+    codex: { root, files: { "peer/SKILL.md": createHash("sha256").update(content).digest("hex") } },
+    cursor: { root: tree, files: { "plugin.json": digest }, projector: "native" },
+  });
+  expect(sk("update", "--global").status).toBe(0);
+  return { home, tree, file, sk, env };
+}
+
+test("mixed removal preserves files imported between engine and gateway removal", async () => {
+  // Identical bytes ensure only ownership can prevent the legacy unlink.
+  const archive = new Bun.Archive(readFileSync(join(GOLDEN, "fixture--tools.tar")));
+  const peer = (await archive.files()).get("packages/fixture/tools/skill/peer/SKILL.md")!;
+  const content = await peer.text();
+  const { home, tree, file, sk, env } = await mixedInstall("concurrent", content);
+  // Removing a second bundle gives the engine work before legacy cleanup.
+  buildTwoHop(home);
+  const artifacts = join(home, "artifacts");
+  expect(
+    sk("install", "--global", "--artifacts", artifacts, "--bundle", "x/tools", "-a", "codex", "-y")
+      .status,
+  ).toBe(0);
+  const managed = join(home, ".codex/skills/plain/SKILL.md");
+  expect(existsSync(managed)).toBeTrue();
+  // Run the competing update after the engine releases the profile lock.
+  const result = invoke(
+    [
+      process.execPath,
+      "-e",
+      `
+        import { handleMigration } from "./lib/migration.ts";
+        import { resolvePackagedRuntime, runPackagedRuntime } from "./lib/runtime.ts";
+        const runtime = resolvePackagedRuntime();
+        const args = ["remove", "--global", "--bundle", "fixture/tools", "--bundle", "x/tools", "-y"];
+        await handleMigration(args, async (remove) => {
+          await runPackagedRuntime(runtime, remove);
+          if (process.exitCode) return;
+          await runPackagedRuntime(runtime, ["update", "--global", "--artifacts", process.argv[1]]);
+        });
+      `,
+      GOLDEN,
+    ],
+    env,
+    PACKAGE_ROOT,
+  );
+  expect(result.status).toBe(0);
+  expect(existsSync(managed)).toBeFalse();
+  expect(existsSync(tree)).toBeFalse();
+  expect(sk("list", "--global", "--artifacts", GOLDEN).stdout).toContain(
+    "fixture/tools\tinstalled=0.0.0-fixture",
+  );
+  expect(readFileSync(file, "utf8")).toBe(content);
+}, 30000);
+
 for (const refresh of ["none", "default", "custom", "separate hosts", "native first"]) {
   test(`mixed global removal releases the native tree and files, refresh=${refresh}`, async () => {
-    const home = join(await realpath(engine.root), "mixed-" + refresh);
-    const root = join(home, ".codex/skills");
-    const tree = join(home, ".cursor/plugins/local/tools");
-    const file = join(root, "peer/SKILL.md");
-    await mkdir(join(root, "peer"), { recursive: true });
-    await mkdir(tree, { recursive: true });
-    await writeFile(file, old);
-    await writeFile(join(tree, "plugin.json"), old);
-    const { sk } = await legacyInstall(home, {
-      codex: { root, files: { "peer/SKILL.md": digest } },
-      cursor: { root: tree, files: { "plugin.json": digest }, projector: "native" },
-    });
-    expect(sk("update", "--global").status).toBe(0);
+    const { home, tree, file, sk } = await mixedInstall(refresh);
     const profile = refresh === "custom" ? ["--profile=" + join(home, "selection.yaml")] : [];
     const remove = (...args: string[]) =>
       sk("remove", "--global", "--bundle", "tools", "-y", ...profile, ...args);

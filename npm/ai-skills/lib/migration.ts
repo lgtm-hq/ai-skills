@@ -11,7 +11,7 @@ import { recoverState } from "./journal/recover.ts";
 import { rollbackGeneration } from "./journal/rollback.ts";
 import { getLockfilePath } from "./lockfile.ts";
 import { parseArguments, validateUnattendedCommandOptions } from "./options.ts";
-import { defaultProfilePath, readGatewayDeliveries } from "./profile.ts";
+import { defaultProfilePath, readGatewayDeliveries, withProfileLock } from "./profile.ts";
 import { removeSkills } from "./gateway-commands.ts";
 
 /** Recover pending engine work first, otherwise undo the newest saved generation. */
@@ -47,13 +47,12 @@ async function removeMigrated(argv: string[], scope: StateScope, runEngine?: Run
   }
   const dry = normalized.includes("--dry-run");
   const { options } = parseArguments(normalized.filter((arg) => arg !== "--dry-run"));
-  const profile =
-    scope === "global"
-      ? await readGatewayDeliveries(path ?? defaultProfilePath(process.env, homedir()))
-      : null;
+  const profilePath =
+    scope === "global" ? (path ?? defaultProfilePath(process.env, homedir())) : null;
+  const profile = profilePath ? await readGatewayDeliveries(profilePath) : null;
   const selected = (host: string) => !options.agents.length || options.agents.includes(host);
   const managed: string[] = [];
-  const legacy = new Map<string, string[]>();
+  const candidates = new Map<string, string>();
   for (const selector of options.skills) {
     const name = selector.split("/").at(-1)!;
     const entry = receipt.plugins[name];
@@ -69,13 +68,20 @@ async function removeMigrated(argv: string[], scope: StateScope, runEngine?: Run
       continue;
     }
     if (profile?.managed.get(id)?.some(selected)) managed.push(id);
-    // Imported file records are historical. The engine owns those paths
-    // even after removal, so a retry must never unlink a replacement.
-    const active = Object.entries(entry.agents)
-      .filter(([, install]) => !profile?.imported.has(id) || install.mode === "native-plugin")
-      .map(([host]) => host);
-    if (active.some(selected)) legacy.set(name, active);
+    candidates.set(name, id);
   }
+  const legacyDeliveries = (imported?: ReadonlySet<string>) => {
+    const active = new Map<string, string[]>();
+    for (const [name, id] of candidates) {
+      // Imported file records are historical, even after engine removal.
+      const hosts = Object.entries(receipt.plugins[name]!.agents)
+        .filter(([, install]) => !imported?.has(id) || install.mode === "native-plugin")
+        .map(([host]) => host);
+      if (hosts.some(selected)) active.set(name, hosts);
+    }
+    return active;
+  };
+  const legacy = legacyDeliveries(profile?.imported);
   if (!legacy.size) return false;
   validateUnattendedCommandOptions(options, { requireAgents: false });
   // Finish the managed generation first. On failure, native installs stay
@@ -97,11 +103,24 @@ async function removeMigrated(argv: string[], scope: StateScope, runEngine?: Run
     for (const [name, hosts] of legacy) {
       for (const host of hosts.filter(selected)) console.log(`would remove\t${name}\t${host}`);
     }
-  } else {
+    return true;
+  }
+  const removeLegacy = async (active: ReadonlyMap<string, string[]>) => {
+    if (!active.size) return;
     await removeSkills(
-      { ...options, skills: [...legacy.keys()] },
-      { migration: { txn: receipt.txn, active: legacy } },
+      { ...options, skills: [...active.keys()] },
+      { migration: { txn: receipt.txn, active } },
     );
+  };
+  if (profilePath) {
+    // The engine takes this lock itself. An update can import files without
+    // changing the gateway txn, so recheck and remove under the same lock.
+    await withProfileLock(profilePath, async () => {
+      const current = await readGatewayDeliveries(profilePath);
+      await removeLegacy(legacyDeliveries(current.imported));
+    });
+  } else {
+    await removeLegacy(legacy);
   }
   return true;
 }
