@@ -353,7 +353,7 @@ def test_update_branch_tracking_to_release_tag(
     assert_that(vendor.sha).is_equal_to(_NEW_SHA)
     for registry_path in (
         branch_repo_root / "vendors.yaml",
-        branch_repo_root / "npm" / "ai-skills" / "data" / "vendors.yaml",
+        branch_repo_root / "npm" / "ai-skills" / "data" / "vendors.json",
     ):
         mapping = yaml.safe_load(registry_path.read_text(encoding="utf-8"))["vendors"][
             0

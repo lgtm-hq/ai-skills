@@ -16,8 +16,7 @@ agent files. Read public guides from `docs/**/*.md` and structured facts from
 the product's YAML or JSON. Exclude private and internal material before indexing.
 
 For ai-skills, read skill names and triggers from `skills/*/SKILL.md`. Read
-package membership and vendor pins from `bundles.yaml` and `vendors.yaml`.
-Regenerate those two registries from `ai-skills.yaml`. Never maintain a second
+package membership and vendor pins from `ai-skills.yaml`. Never maintain a second
 catalog or a separate set of install instructions for agents.
 
 Stamp the router and every packet at the top. Include the same fields in

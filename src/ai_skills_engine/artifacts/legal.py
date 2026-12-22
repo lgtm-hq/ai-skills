@@ -170,11 +170,19 @@ def legal_files(
                     )
                     # Registry NOTICE is generated catalog metadata. Render its
                     # actual shipped subset; authored notices stay verbatim.
+                    registry = root / (
+                        "ai-skills.yaml"
+                        if "x-legacy-format" in metadata
+                        else "vendors.yaml"
+                    )
                     if (
                         child == root / "NOTICE.md"
-                        and (root / "vendors.yaml").is_file()
+                        and data.startswith(
+                            b"# Third-Party Notices\n\nThis package catalogs"
+                        )
+                        and registry.is_file()
                     ):
-                        vendors = load_registry(registry_path=root / "vendors.yaml")
+                        vendors = load_registry(registry_path=registry)
                         if data.decode("utf-8") == render_notice(vendors=vendors):
                             data = render_notice(
                                 vendors=vendors,

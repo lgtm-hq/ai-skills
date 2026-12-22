@@ -58,7 +58,7 @@ import type { Receipt } from "./receipts.ts";
 export const JOURNAL_VERSION = 1;
 
 /** Mutating commands that open a transaction. */
-export type TxnKind = "adopt" | "install" | "remove" | "rollback" | "update";
+export type TxnKind = "migrate" | "adopt" | "install" | "remove" | "rollback" | "update";
 
 /** Remove an empty directory; a non-empty or missing one is kept, not an error. */
 export interface RmdirOp {
@@ -100,6 +100,11 @@ export interface TxnOp {
 
 /** What a committed transaction makes current. */
 export interface NextState {
+  /** Hashes imported without rewriting their files. */
+  importedPaths?: Receipt["paths"];
+  legacyLockHash?: string;
+  /** Rolling back a migration restores absence of a machine-local receipt. */
+  restoreLegacy?: boolean;
   plugins: Record<string, PluginLockEntry>;
   artifactDigest: string | null;
   fingerprints: Receipt["fingerprints"];
@@ -149,7 +154,13 @@ export type Preimage =
 /** One `log.jsonl` record. */
 export type LogRecord =
   | { phase: "begin"; op: number; pre?: Preimage; missing?: string[]; dynamic?: TxnOp }
-  | { phase: "done"; op: number; effective?: boolean; uncertain?: boolean; kept?: boolean }
+  | {
+      phase: "done";
+      op: number;
+      effective?: boolean;
+      uncertain?: boolean;
+      kept?: boolean;
+    }
   | { phase: "failed"; op: number; error: string }
   | { phase: "compensate" }
   | { phase: "compensated" };
@@ -659,7 +670,10 @@ export class JournalTxn {
   private tempPaths(index: number): { staging: string; trash: string } {
     const path = pathOf(this.ops[index]!.op);
     const tag = `${this.id.slice(-8)}-${index}`;
-    return { staging: `${path}.aiskills-${tag}.tmp`, trash: `${path}.aiskills-${tag}.rm` };
+    return {
+      staging: `${path}.aiskills-${tag}.tmp`,
+      trash: `${path}.aiskills-${tag}.rm`,
+    };
   }
 
   /**
@@ -737,7 +751,12 @@ export class JournalTxn {
     const exec = hooks.exec ?? spawnExec;
     const { staging, trash } = this.tempPaths(index);
     const begin = (fields: Omit<Extract<LogRecord, { phase: "begin" }>, "phase" | "op">) =>
-      this.append({ phase: "begin", op: index, ...fields, ...(dynamic ? { dynamic } : {}) });
+      this.append({
+        phase: "begin",
+        op: index,
+        ...fields,
+        ...(dynamic ? { dynamic } : {}),
+      });
     const done = (fields: Omit<Extract<LogRecord, { phase: "done" }>, "phase" | "op"> = {}) =>
       this.append({ phase: "done", op: index, ...fields });
     try {
@@ -778,6 +797,12 @@ export class JournalTxn {
               await io.chmod(staging, op.mode);
             }
             await hooks.duringOp?.(index);
+            if (op.expectHash !== undefined) {
+              await assertInsideRoots(op.path, op.kind, item.roots, item.base);
+              if ((await currentHash(op.path)) !== op.expectHash) {
+                throw new Error(`Refusing to overwrite changed file: ${op.path}`);
+              }
+            }
             await io.rename(staging, op.path);
           } catch (error) {
             // A failed write (ENOSPC, EIO) or rename must not leave the staging file.
@@ -806,9 +831,17 @@ export class JournalTxn {
           return;
         }
         case "remove-owned": {
+          const discardTrash = async () => {
+            await assertInsideRoots(op.path, op.kind, item.roots, item.base);
+            const moved = await currentHash(trash);
+            if (moved === null) return;
+            if (moved !== op.expectHash)
+              throw new Error(`Refusing to delete changed content: ${trash}`);
+            await io.rm(trash, { force: true, recursive: true });
+          };
           if (resume && !(await lstatOrNull(op.path))) {
             // Interrupted after the rename: finish deleting the moved-aside copy.
-            await io.rm(trash, { force: true, recursive: true });
+            await discardTrash();
             await done();
             return;
           }
@@ -819,11 +852,16 @@ export class JournalTxn {
           if (current !== op.expectHash) {
             throw new Error(`Refusing to remove ${op.path}: content changed since the plan`);
           }
-          await begin({ pre: await this.capture(op.path) });
+          const pre = await this.capture(op.path);
+          if (preHash(pre) !== op.expectHash || (await lstatOrNull(trash))) {
+            throw new Error(`Refusing to remove ${op.path}: content or temporary path changed`);
+          }
+          await begin({ pre });
+          await assertInsideRoots(op.path, op.kind, item.roots, item.base);
           await io.rename(op.path, trash);
           await fsyncPath(dirname(op.path));
           await hooks.duringOp?.(index);
-          await io.rm(trash, { force: true, recursive: true });
+          await discardTrash();
           await done();
           return;
         }
@@ -949,6 +987,17 @@ export class JournalTxn {
           return;
         }
         const current = await currentHash(op.path);
+        const moved = await currentHash(trash);
+        if (moved !== null && moved !== preHash(pre)) {
+          // A concurrent edit followed the rename. Return the user's bytes
+          // to their original location, or preserve both versions on conflict.
+          if (current === null) {
+            await io.rename(trash, op.path);
+            await fsyncPath(dirname(op.path));
+          }
+          report.kept.push(`${current === null ? op.path : trash} (edited during removal)`);
+          return;
+        }
         if (current !== null) {
           if (current !== preHash(pre)) {
             report.kept.push(`${op.path} (occupied since the transaction removed it)`);
@@ -1043,7 +1092,11 @@ export class JournalTxn {
           relative: entry.relative,
         });
       } else if (entry.kind === "symlink") {
-        manifest.entries.push({ kind: "symlink", relative: entry.relative, target: entry.target! });
+        manifest.entries.push({
+          kind: "symlink",
+          relative: entry.relative,
+          target: entry.target!,
+        });
       } else {
         const mode = (await stat(absolute)).mode & 0o777;
         manifest.entries.push({ kind: "dir", mode, relative: entry.relative });
@@ -1236,6 +1289,18 @@ export async function assertRealDirectories(
   replaced: (dir: string) => boolean = () => false,
   lstatPath: (path: string) => Promise<FsStat | null> = lstatOrNull,
 ): Promise<void> {
+  const link = await linkedDirectory(base, dir, kind, replaced, lstatPath);
+  if (link) throw new Error(`Refusing ${kind} through a symlinked directory: ${link}`);
+}
+
+/** Find the first link below a trusted base without traversing it. */
+export async function linkedDirectory(
+  base: string,
+  dir: string,
+  kind: string,
+  replaced: (dir: string) => boolean = () => false,
+  lstatPath: (path: string) => Promise<FsStat | null> = lstatOrNull,
+): Promise<string | null> {
   const offset = relative(base, dir);
   if (offset === ".." || offset.startsWith(`..${sep}`) || isAbsolute(offset)) {
     throw new Error(`Refusing ${kind} outside the project: ${dir}`);
@@ -1250,16 +1315,18 @@ export async function assertRealDirectories(
   for (const part of offset.split(sep).filter(Boolean)) {
     current = join(current, part);
     if (replaced(current)) {
-      return;
+      return null;
     }
     const info = await lstatPath(current);
     if (!info) {
-      return;
+      return null;
     }
-    if (info.isSymbolicLink() || !info.isDirectory()) {
+    if (info.isSymbolicLink()) return current;
+    if (!info.isDirectory()) {
       throw new Error(`Refusing ${kind} through a symlinked directory: ${current}`);
     }
   }
+  return null;
 }
 
 /**
@@ -1564,7 +1631,9 @@ function isLogRecord(value: unknown): value is LogRecord {
 function isIntent(value: Record<string, unknown>): value is Intent & Record<string, unknown> {
   return (
     typeof value.txn === "string" &&
-    ["adopt", "install", "remove", "rollback", "update"].includes(value.kind as string) &&
+    ["migrate", "adopt", "install", "remove", "rollback", "update"].includes(
+      value.kind as string,
+    ) &&
     (value.scope === "global" || value.scope === "project") &&
     typeof value.scopeDir === "string" &&
     typeof value.root === "string" &&

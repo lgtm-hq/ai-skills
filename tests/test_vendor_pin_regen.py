@@ -167,7 +167,7 @@ def _write_artifact(*, repo_root: Path, status: int = 0) -> Path:
 
 def test_registry_branch_follows_sha() -> None:
     """Keep the stable registry writer serialization for every entry."""
-    lines = (_ROOT / "vendors.yaml").read_text(encoding="utf-8").splitlines()
+    lines = (_ROOT / "ai-skills.yaml").read_text(encoding="utf-8").splitlines()
     sha_lines = [
         index for index, line in enumerate(lines) if line.startswith("    sha:")
     ]
@@ -347,7 +347,7 @@ def test_workflow_isolates_credentials_from_pr_head_code() -> None:
     assert_that(workflow["on"]["pull_request"]).is_equal_to(
         {
             "types": ["opened", "synchronize"],
-            "paths": ["ai-skills.yaml", "vendors.yaml"],
+            "paths": ["ai-skills.yaml"],
         },
     )
     for name, ref in [("regenerate", "head"), ("publish", "base")]:
@@ -614,7 +614,8 @@ def test_validation_diagnostics_precede_credentials_and_api_calls(
         diagnostic = "Summary comment exceeds 65536 characters"
     else:
         # Python 3.14's C decoder uses a stack limit, independent of sys recursion.
-        depth = 100_000
+        # A macOS arm64 build can parse 100,000 levels on its default stack.
+        depth = 250_000
         path.write_text('{"nested":' + "[" * depth + "0" + "]" * depth + "}")
         diagnostic = "Artifact JSON nesting exceeds parser limit"
     monkeypatch.chdir(git_tree)

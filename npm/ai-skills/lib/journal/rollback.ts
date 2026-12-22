@@ -65,7 +65,11 @@ export interface RollbackResult {
 /** Receipt state a rollback keeps for held plugins. */
 interface Retained {
   paths: Receipt["paths"];
-  records: Array<{ pluginId: string; agent: string; entry: Receipt["plugins"][string] }>;
+  records: Array<{
+    pluginId: string;
+    agent: string;
+    entry: Receipt["plugins"][string];
+  }>;
   registrations: Receipt["registrations"];
 }
 
@@ -88,7 +92,12 @@ function reconcileRestore(restore: Receipt, retained: Retained): Receipt {
       registrations.push(registration);
     }
   }
-  return { ...restore, paths: { ...restore.paths, ...retained.paths }, plugins, registrations };
+  return {
+    ...restore,
+    paths: { ...restore.paths, ...retained.paths },
+    plugins,
+    registrations,
+  };
 }
 
 /**
@@ -142,6 +151,7 @@ export async function rollbackGeneration(options: RollbackOptions): Promise<Roll
           fingerprints: restore.fingerprints,
           plugins: restore.plugins,
           restore,
+          ...(generation.intent.kind === "migrate" ? { restoreLegacy: true } : {}),
         },
         ops: result.ops,
         rollbackOf: result.from,
@@ -227,7 +237,11 @@ async function planRollback(
     if (
       !registration ||
       op.argv[2] !== "install" ||
-      !(await otherScopeHoldsCliRegistration({ ...registration, lockEnvironment: env, scope }))
+      !(await otherScopeHoldsCliRegistration({
+        ...registration,
+        lockEnvironment: env,
+        scope,
+      }))
     ) {
       continue;
     }
@@ -277,6 +291,17 @@ async function planRollback(
     }
     const op = item.op;
     const begin = progress.begin;
+    if (
+      item.origin.adapter === "legacy-cli" &&
+      (await otherScopeHoldsCliRegistration({
+        agent: item.origin.host,
+        pluginId: item.origin.owner,
+        hostScope: "user",
+        scope,
+        lockEnvironment: env,
+      }))
+    )
+      continue;
     if (op.kind !== "host-exec" && op.kind !== "rmdir" && servesHeld(op.path)) {
       // Removing or restoring it would break the registration that is kept.
       keep(op.path, "serves a host registration another scope still records");
@@ -337,7 +362,14 @@ async function planRollback(
     const restore = async (pre: Exclude<Preimage, { kind: "absent" }>, path: string) => {
       if (pre.kind === "file") {
         const content = await txn.readObject("pre", pre.hash);
-        push({ content, hash: pre.hash, kind: "write-file", mode: pre.mode, path: path });
+        push({
+          content,
+          hash: pre.hash,
+          kind: "write-file",
+          mode: pre.mode,
+          path,
+          expectHash: null,
+        });
       } else if (pre.kind === "symlink") {
         push({ kind: "symlink", path: path, target: pre.target });
       } else {
@@ -534,6 +566,9 @@ async function planRollback(
         break;
       }
     }
+  }
+  if (txn.intent.kind === "migrate" && kept.length) {
+    throw new Error(`Cannot safely restore the legacy state: ${kept.join(", ")}`);
   }
   const to = txn.intent.base.generation;
   return {

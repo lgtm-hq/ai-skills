@@ -15,7 +15,7 @@ import { resolveMirrorHref, type RepoLinkOptions } from "./rehype-repo-links";
  */
 export function siteRepoRoot(cwd: string = process.cwd()): string {
   const root = path.resolve(cwd, "..", "..");
-  if (!existsSync(path.join(root, "bundles.yaml"))) {
+  if (!existsSync(path.join(root, "ai-skills.yaml"))) {
     throw new Error(`Expected the repository root at ${root}; run the build from apps/site`);
   }
   return root;

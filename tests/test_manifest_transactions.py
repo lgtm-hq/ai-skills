@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from assertpy import assert_that
+from manifest_helpers import original_catalog
 
 from ai_skills_engine import cli
 from ai_skills_engine.manifest.edit import dump_document
@@ -36,7 +37,7 @@ def author(tmp_path: Path) -> Path:
     for name in ("ai-skills.yaml", *REGISTRIES):
         path = tmp_path / name
         path.write_bytes(
-            b"# original\r\n" + (ROOT / name).read_bytes().replace(b"\n", b"\r\n")
+            b"# original\r\n" + original_catalog(name).replace(b"\n", b"\r\n")
         )
         path.chmod(0o640 if name == "bundles.yaml" else 0o600)
     return tmp_path

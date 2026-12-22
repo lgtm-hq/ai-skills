@@ -50,6 +50,12 @@ def pending_imports(profile: Profile) -> Gateway:
         except FileNotFoundError:
             continue
         if (
+            path != receipt
+            and type(document.get("version")) is int
+            and document["version"] == 1
+        ):
+            return Gateway()
+        if (
             type(document.get("version")) is not int
             or document["version"] != version
             or document.get("scope") != "global"
@@ -71,6 +77,22 @@ def pending_imports(profile: Profile) -> Gateway:
                 key not in profile.gateway_imports
                 and "transport" not in profile.receipts.get(key, {})
             ):
+                # A migrated mixed package can refresh its file projections.
+                # Native registrations and trees stay with the host adapter.
+                if path == receipt and str(plugin.get("origin", "")).startswith(
+                    "legacy:"
+                ):
+                    agents = plugin.get("agents")
+                    if isinstance(agents, dict) and agents:
+                        files = {
+                            host: agent
+                            for host, agent in agents.items()
+                            if not isinstance(agent, dict)
+                            or agent.get("mode") != "native-plugin"
+                        }
+                        if not files:
+                            continue
+                        plugin = {**plugin, "agents": files}
                 plugins[key] = plugin
         managed = frozenset(
             name

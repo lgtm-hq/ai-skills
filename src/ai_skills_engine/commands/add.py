@@ -401,7 +401,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if updated is None:
         return 0
-    legacy = "x-legacy-format" in read_document(path)
+    legacy = (root / "vendors.yaml").is_file() and "x-legacy-format" in read_document(
+        path
+    )
     targets = [path, root / LOCK_FILENAME]
     if legacy:
         targets.extend((root / "vendors.yaml", root / "bundles.yaml"))

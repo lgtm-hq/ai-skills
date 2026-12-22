@@ -153,6 +153,19 @@ def _load_unique_yaml(*, path: Path) -> object:
     )
 
 
+def catalog_path(root: Path) -> Path:
+    """Choose the manifest for migrated repositories.
+
+    Args:
+        root: Repository root.
+
+    Returns:
+        Authoritative registry, including legacy-only input for old callers.
+    """
+    manifest = root / "ai-skills.yaml"
+    return manifest if manifest.is_file() else root / "vendors.yaml"
+
+
 def load_registry(*, registry_path: Path) -> tuple[Vendor, ...]:
     """Load and fail-closed validate the vendor registry.
 
@@ -166,7 +179,12 @@ def load_registry(*, registry_path: Path) -> tuple[Vendor, ...]:
         TypeError: If registry data has an invalid type.
         ValueError: If the registry violates its schema.
     """
-    data = _load_unique_yaml(path=registry_path)
+    if registry_path.name == "ai-skills.yaml":
+        from ai_skills_engine.manifest.legacy import catalog_documents
+
+        data: object = catalog_documents(registry_path.parent)["vendors.yaml"]
+    else:
+        data = _load_unique_yaml(path=registry_path)
     if not isinstance(data, dict) or set(data) != {"vendors"}:
         msg = "vendors.yaml must contain exactly one 'vendors' mapping key"
         raise ValueError(msg)
@@ -1049,6 +1067,11 @@ def _first_party_plugin_ids(*, registry_path: Path) -> frozenset[str]:
             is missing a non-empty string ``id``.
         TypeError: If ``groups`` is not a mapping or a group is not a mapping.
     """
+    if registry_path.name == "ai-skills.yaml":
+        from ai_skills_engine.manifest.legacy import catalog_documents
+
+        groups = catalog_documents(registry_path.parent)["bundles.yaml"]["groups"]
+        return frozenset(group["id"] for group in groups.values())
     bundles_path = registry_path.parent / "bundles.yaml"
     if not bundles_path.is_file():
         return frozenset()
@@ -1270,7 +1293,7 @@ def render_notice(
         "",
         (
             "This package catalogs third-party skills at the commit pins in "
-            "`vendors.yaml`."
+            "`ai-skills.yaml`."
         ),
         "",
         "## Vendor repositories",

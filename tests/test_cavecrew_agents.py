@@ -141,11 +141,11 @@ def test_regenerated_lock_has_specialists_and_cavecrew_closure(
     assert_that(committed[cavecrew]["closure"]).contains(*_SPECIALISTS)
 
 
-def test_legacy_registries_list_the_agents_on_the_caveman_plugin() -> None:
-    """The derived vendors.yaml and npm data ship the agents in the plugin."""
+def test_manifest_and_npm_list_the_agents_on_the_caveman_plugin() -> None:
+    """The manifest and npm data ship the agents in the plugin."""
     for path in (
-        _ROOT / "vendors.yaml",
-        _ROOT / "npm" / "ai-skills" / "data" / "vendors.yaml",
+        _ROOT / "ai-skills.yaml",
+        _ROOT / "npm" / "ai-skills" / "data" / "vendors.json",
     ):
         vendor = next(
             item for item in load_registry(registry_path=path) if item.id == "caveman"

@@ -536,7 +536,10 @@ def test_repin_updates_pin_lock_and_reports_delta(offline: Offline) -> None:
     assert_that(_component_ids(root)).contains(
         "example/tools:skill/delta", "example/tools:skill/gamma"
     ).does_not_contain("example/tools:skill/beta")
-    assert_that((root / "vendors.yaml").read_text(encoding="utf-8")).contains(NEW_SHA)
+    assert_that((root / "vendors.yaml").exists()).is_false()
+    assert_that((root / "npm/ai-skills/data/vendors.json").read_text()).contains(
+        NEW_SHA
+    )
     assert_that(report.unapplied_moves).is_equal_to(
         (
             Change(
@@ -583,7 +586,7 @@ def test_license_section_ignores_the_revision_header(
     assert_that(_vendor(root)["sha"]).is_equal_to(NEW_SHA)
     advice = report.semver
     level = getattr(advice, "level", None)
-    reasons = getattr(advice, "reasons", ())
+    reasons: tuple[str, ...] = getattr(advice, "reasons", ())
     markdown = render_markdown(report)
     section = markdown.split("### License and notice\n", 1)[1].split("###", 1)[0]
     if revised:

@@ -21,7 +21,7 @@ pack_catalog() {
 case "$1" in
 stage)
   assets=dist/artifacts
-  for file in "$assets"/*.tgz "$assets"/index.json "$assets"/LICENSE "$assets"/NOTICE.md "$assets"/bundles.yaml; do
+  for file in "$assets"/*.tgz "$assets"/index.json "$assets"/LICENSE "$assets"/NOTICE.md "$assets"/ai-skills.yaml; do
     (cd "$assets" && sha256sum "${file##*/}") >"$file.sha256"
     cp "$BUNDLE" "$file.sigstore.json"
   done
@@ -40,7 +40,7 @@ parity)
   ;;
 npm | git | file)
   gh release download "$TAG" --dir "$assets" --pattern '*.tar*' --pattern '*.tgz*' \
-    --pattern 'index.json*' --pattern 'LICENSE*' --pattern 'NOTICE.md*' --pattern 'bundles.yaml*'
+    --pattern 'index.json*' --pattern 'LICENSE*' --pattern 'NOTICE.md*' --pattern 'ai-skills.yaml*'
   publish "$1"
   if [[ "$1" == npm ]]; then
     pack_catalog

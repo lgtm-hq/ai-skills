@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 from assertpy import assert_that
+from manifest_helpers import original_catalog
 
 from ai_skills_engine import cli
 from ai_skills_engine.envelopes import rules
@@ -153,7 +154,7 @@ def test_actual_legacy_reader_acceptance_before_publication(
         ).is_zero()
         for name in ("bundles.yaml", "vendors.yaml"):
             assert_that((tmp_path / name).read_bytes()).is_equal_to(
-                (ROOT / name).read_bytes()
+                original_catalog(name)
             )
 
 

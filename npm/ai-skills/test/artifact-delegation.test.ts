@@ -4,10 +4,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 
 import { delegateArtifactCommand } from "../lib/install.ts";
 import { CHECKOUT_ROOT, PACKAGE_ROOT } from "../lib/paths.ts";
+import { readReceipt } from "../lib/journal/receipts.ts";
+import { getLockfilePath } from "../lib/lockfile.ts";
+import type { AgentInstall } from "../lib/lockfile.ts";
 import type { PackagedRuntime } from "../lib/runtime.ts";
 
 // The launcher must reproduce the engine's result byte for byte; the expected
@@ -83,9 +86,9 @@ async function stageEngine(): Promise<Engine> {
 }
 
 /** Run one entry point and capture the full process contract. */
-function invoke(argv: string[], env: Record<string, string> = engine.env) {
+function invoke(argv: string[], env: Record<string, string> = engine.env, cwd = engine.work) {
   const result = spawnSync(argv[0]!, argv.slice(1), {
-    cwd: engine.work,
+    cwd,
     env,
     encoding: "utf8",
     timeout: 30000,
@@ -101,23 +104,28 @@ afterAll(async () => {
   await rm(engine.root, { recursive: true, force: true });
 });
 
+function buildTwoHop(cwd: string) {
+  const built = invoke(
+    [
+      engine.python,
+      "-c",
+      "from pathlib import Path\nfrom install_helpers import build_two_hop\n" +
+        "build_two_hop(Path('source'), Path('artifacts'))",
+    ],
+    {
+      ...engine.env,
+      PYTHONPATH: [join(CHECKOUT_ROOT, "tests"), engine.env.PYTHONPATH].join(delimiter),
+    },
+    cwd,
+  );
+  expect(built.stderr).toBe("");
+  expect(built.status).toBe(0);
+}
+
 describe("artifact install delegation", () => {
   test("the launcher applies policy to two re-exports and shared resources", async () => {
     const policy = join(engine.root, "org.yaml");
-    const built = invoke(
-      [
-        engine.python,
-        "-c",
-        "from pathlib import Path\nfrom install_helpers import build_two_hop\n" +
-          "build_two_hop(Path('source'), Path('artifacts'))",
-      ],
-      {
-        ...engine.env,
-        PYTHONPATH: [join(CHECKOUT_ROOT, "tests"), engine.env.PYTHONPATH].join(delimiter),
-      },
-    );
-    expect(built.stderr).toBe("");
-    expect(built.status).toBe(0);
+    buildTwoHop(engine.work);
     await writeFile(
       policy,
       "apiVersion: ai-skills.dev/policy/v1\nvendors: {deny: [github.com/fixture/x]}\n",
@@ -351,3 +359,237 @@ test("the launcher removes a managed Cursor bundle and restores it on rollback",
   expect(sk("rollback", "--global").status).toBe(0);
   expect(readFileSync(file, "utf8")).toBe(before);
 }, 30000);
+
+async function legacyInstall(home: string, agents: Record<string, AgentInstall>, cwd?: string) {
+  const scope = cwd ? "project" : "global";
+  const lock = getLockfilePath(scope, { home, cwd });
+  await mkdir(dirname(lock), { recursive: true });
+  const original = JSON.stringify({
+    version: 2,
+    scope,
+    gatewayVersion: "0.33.0",
+    plugins: {
+      tools: {
+        repo: "fixture/artifacts",
+        sha: "v0.33.0",
+        vendor: "fixture",
+        version: "0.33.0",
+        installedAt: "2026-07-10T17:00:00.000Z",
+        projector: "explode",
+        agents,
+      },
+    },
+  });
+  await writeFile(lock, original);
+  const env = { ...engine.env, HOME: home, USERPROFILE: home };
+  const sk = (...args: string[]) =>
+    invoke([process.execPath, join(PACKAGE_ROOT, "bin/skill.ts"), ...args], env, cwd);
+  return { lock, original, sk, env };
+}
+
+const old = "original gateway skill";
+const digest = createHash("sha256").update(old).digest("hex");
+
+test("migrate, update from an artifact, and roll back both generations", async () => {
+  const home = join(await realpath(engine.root), "legacy-home");
+  const root = join(home, ".cursor/skills");
+  const file = join(root, "peer/SKILL.md");
+  const receipt = join(home, ".ai-skills/state/user/receipt.json");
+  await mkdir(join(root, "peer"), { recursive: true });
+  await writeFile(file, old);
+  const { lock, original, sk } = await legacyInstall(home, {
+    "claude-code": { root: "cli:claude-code", files: {}, projector: "native" },
+    cursor: { root, files: { "peer/SKILL.md": digest } },
+  });
+  expect(sk("update", "--global").status).toBe(0);
+  expect(existsSync(receipt)).toBeTrue();
+  expect(readFileSync(file, "utf8")).toBe(old);
+  const update = () => sk("update", "--global", "--artifacts", GOLDEN);
+  await writeFile(file, "local edit");
+  expect(update().status).toBe(1);
+  expect(readFileSync(file, "utf8")).toBe("local edit");
+  await writeFile(file, old);
+  expect(update().status).toBe(0);
+  expect(readFileSync(file, "utf8")).not.toBe(old);
+  const migrated = JSON.parse(readFileSync(receipt, "utf8"));
+  expect(migrated.plugins.tools.agents["claude-code"]).toMatchObject({
+    root: "cli:claude-code",
+    hostScope: "user",
+    mode: "native-plugin",
+  });
+  expect(sk("rollback", "--global").status).toBe(0);
+  expect(readFileSync(file, "utf8")).toBe(old);
+  expect(sk("rollback", "--global").status).toBe(0);
+  expect(readFileSync(lock, "utf8")).toBe(original);
+  expect(existsSync(receipt)).toBeFalse();
+}, 30000);
+
+for (const layout of ["dotfiles", "checkout"]) {
+  test(`migration leaves the linked ${layout} outside gateway ownership`, async () => {
+    const home = join(await realpath(engine.root), layout);
+    const root = join(home, ".codex/skills");
+    const link = layout === "dotfiles" ? root : join(root, "demo");
+    const target = join(home, "dev");
+    const file = join(target, layout === "dotfiles" ? "demo/SKILL.md" : "SKILL.md");
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, old);
+    await mkdir(dirname(link), { recursive: true });
+    await symlink(target, link, "dir");
+    const files: Record<string, string> = { "demo/SKILL.md": digest };
+    if (layout === "checkout") {
+      await mkdir(join(root, "peer"));
+      await writeFile(join(root, "peer/SKILL.md"), old);
+      files["peer/SKILL.md"] = digest;
+    }
+    const { sk } = await legacyInstall(home, { codex: { root, files } });
+    const result = sk("update");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`kept\tlinked\t${link}`);
+    const receipt = await readReceipt("global", { home });
+    expect(receipt?.paths[join(root, "demo/SKILL.md")]).toBeUndefined();
+    expect(receipt?.plugins.tools?.agents.codex?.files["demo/SKILL.md"]).toBeUndefined();
+    if (layout === "checkout") {
+      expect(receipt?.paths[join(root, "peer/SKILL.md")]?.hash).toBe(digest);
+    }
+    const list = sk("list", "--artifacts", GOLDEN);
+    expect(list.stderr).toBe("");
+    expect(list.status).toBe(0);
+    if (layout === "checkout") {
+      expect(sk("remove", "--global", "--skill", "tools", "-y").status).toBe(0);
+      expect(existsSync(join(root, "peer/SKILL.md"))).toBeFalse();
+    }
+    expect(readFileSync(join(root, "demo/SKILL.md"), "utf8")).toBe(old);
+  }, 30000);
+}
+
+for (const selector of [["--skill", "tools"], ["--skill=tools"], ["--bundle=tools"]]) {
+  test(`project removal accepts ${selector.join(" ")} without an agent`, async () => {
+    const home = join(await realpath(engine.root), "project-" + selector.join("-"));
+    const cwd = join(home, "repo");
+    const root = join(cwd, ".codex/skills");
+    const file = join(root, "demo/SKILL.md");
+    await mkdir(join(root, "demo"), { recursive: true });
+    await writeFile(file, old);
+    const { sk } = await legacyInstall(
+      home,
+      { codex: { root, files: { "demo/SKILL.md": digest } } },
+      cwd,
+    );
+    expect(sk("update", "--project").status).toBe(0);
+    expect(sk("remove", "--project", ...selector, "-y").status).toBe(0);
+    expect(existsSync(file)).toBeFalse();
+    expect((await readReceipt("project", { home, cwd }))?.plugins).toEqual({});
+  }, 30000);
+}
+
+async function mixedInstall(name: string, content = old) {
+  const home = join(await realpath(engine.root), "mixed-" + name);
+  const root = join(home, ".codex/skills");
+  const tree = join(home, ".cursor/plugins/local/tools");
+  const file = join(root, "peer/SKILL.md");
+  await mkdir(join(root, "peer"), { recursive: true });
+  await mkdir(tree, { recursive: true });
+  await writeFile(file, content);
+  await writeFile(join(tree, "plugin.json"), old);
+  const { sk, env } = await legacyInstall(home, {
+    codex: { root, files: { "peer/SKILL.md": createHash("sha256").update(content).digest("hex") } },
+    cursor: { root: tree, files: { "plugin.json": digest }, projector: "native" },
+  });
+  expect(sk("update", "--global").status).toBe(0);
+  return { home, tree, file, sk, env };
+}
+
+test("mixed removal preserves files imported between engine and gateway removal", async () => {
+  // Identical bytes ensure only ownership can prevent the legacy unlink.
+  const archive = new Bun.Archive(readFileSync(join(GOLDEN, "fixture--tools.tar")));
+  const peer = (await archive.files()).get("packages/fixture/tools/skill/peer/SKILL.md")!;
+  const content = await peer.text();
+  const { home, tree, file, sk, env } = await mixedInstall("concurrent", content);
+  // Removing a second bundle gives the engine work before legacy cleanup.
+  buildTwoHop(home);
+  const artifacts = join(home, "artifacts");
+  expect(
+    sk("install", "--global", "--artifacts", artifacts, "--bundle", "x/tools", "-a", "codex", "-y")
+      .status,
+  ).toBe(0);
+  const managed = join(home, ".codex/skills/plain/SKILL.md");
+  expect(existsSync(managed)).toBeTrue();
+  // Run the competing update after the engine releases the profile lock.
+  const result = invoke(
+    [
+      process.execPath,
+      "-e",
+      `
+        import { handleMigration } from "./lib/migration.ts";
+        import { resolvePackagedRuntime, runPackagedRuntime } from "./lib/runtime.ts";
+        const runtime = resolvePackagedRuntime();
+        const args = ["remove", "--global", "--bundle", "fixture/tools", "--bundle", "x/tools", "-y"];
+        await handleMigration(args, async (remove) => {
+          await runPackagedRuntime(runtime, remove);
+          if (process.exitCode) return;
+          await runPackagedRuntime(runtime, ["update", "--global", "--artifacts", process.argv[1]]);
+        });
+      `,
+      GOLDEN,
+    ],
+    env,
+    PACKAGE_ROOT,
+  );
+  expect(result.status).toBe(0);
+  expect(existsSync(managed)).toBeFalse();
+  expect(existsSync(tree)).toBeFalse();
+  expect(sk("list", "--global", "--artifacts", GOLDEN).stdout).toContain(
+    "fixture/tools\tinstalled=0.0.0-fixture",
+  );
+  expect(readFileSync(file, "utf8")).toBe(content);
+}, 30000);
+
+for (const refresh of ["none", "default", "custom", "separate hosts", "native first"]) {
+  test(`mixed global removal releases the native tree and files, refresh=${refresh}`, async () => {
+    const { home, tree, file, sk } = await mixedInstall(refresh);
+    const profile = refresh === "custom" ? ["--profile=" + join(home, "selection.yaml")] : [];
+    const remove = (...args: string[]) =>
+      sk("remove", "--global", "--bundle", "tools", "-y", ...profile, ...args);
+    if (refresh !== "none") {
+      expect(sk("update", "--global", "--artifacts", GOLDEN, ...profile).status).toBe(0);
+      const updated = readFileSync(file, "utf8");
+      expect(updated).not.toBe(old);
+      if (refresh === "native first") {
+        expect(remove("-a", "cursor", "--keep-generations", "2").status).toBe(0);
+        expect(existsSync(tree)).toBeFalse();
+        expect(sk("rollback", "--global").status).toBe(0);
+        expect(existsSync(tree)).toBeTrue();
+        expect(readFileSync(file, "utf8")).toBe(updated);
+        expect(sk("rollback", "--global").status).toBe(0);
+        expect(readFileSync(file, "utf8")).toBe(old);
+        return;
+      }
+      await writeFile(file, "local edit");
+      expect(remove().status).toBe(1);
+      expect(existsSync(tree)).toBeTrue();
+      await writeFile(file, updated);
+    }
+    expect(remove("--dry-run").status).toBe(0);
+    expect(existsSync(tree)).toBeTrue();
+    expect(existsSync(file)).toBeTrue();
+    if (refresh === "separate hosts") {
+      expect(remove("-a", "codex").status).toBe(0);
+      expect(existsSync(tree)).toBeTrue();
+      expect(existsSync(file)).toBeFalse();
+      // A replacement matching the old lock is no longer gateway-owned.
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, old);
+    }
+    expect(remove().status).toBe(0);
+    expect(existsSync(tree)).toBeFalse();
+    expect(existsSync(file)).toBe(refresh === "separate hosts");
+    expect((await readReceipt("global", { home }))?.plugins).toEqual({});
+    if (refresh === "default") {
+      expect(sk("rollback", "--global").status).toBe(0);
+      expect(existsSync(tree)).toBeTrue();
+      expect(existsSync(file)).toBeFalse();
+      expect(sk("rollback", "--global").status).toBe(0);
+      expect(readFileSync(file, "utf8")).not.toBe(old);
+    }
+  }, 30000);
+}

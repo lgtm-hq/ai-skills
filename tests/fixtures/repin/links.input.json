@@ -2,8 +2,8 @@
   "actionRequired": [],
   "after": {
     "artifactDigests": {
-      "consumer/git-pr": "sha256:059afb038a51bdf06db3a35f621a0c20be157a524727c43ab837c8d18e8674fe",
-      "example/tools": "sha256:272b4319bfdc4208776d674c44195271764bf6d5788d0fbad345fb4a3fbc6280"
+      "consumer/git-pr": "sha256:859919086e2d4ac332c94353add90ebefcec755d8f5756821a81e8991c040a1f",
+      "example/tools": "sha256:bf28661c77f58dfea40c8138b9b4b2d5f4d4ae000b5b1991a6e171c2052640b4"
     },
     "diagnostics": [],
     "files": {
@@ -18,7 +18,7 @@
       "engineVersion": "0.0.0-fixture",
       "legalFiles": [
         {
-          "digest": "sha256:bbf6ad2e5cb79c4dc68f3da86527e327af00a5cf3d19533404b1db42aa6e5c67",
+          "digest": "sha256:def82e10f43b1eea21a3f34a3cda969454da798e1342617f57b85d2677d222f3",
           "path": "LICENSES/github.com%2Ffixture%2Fconsumer.txt"
         },
         {
@@ -352,15 +352,15 @@
       "rootPackage": null
     },
     "legal": {
-      "LICENSES/github.com%2Ffixture%2Fconsumer.txt": "sha256:b8d74559ccf436ff247699fbb89c19a8e9f6ac7ef16f07048eefdb35b9b62835",
+      "LICENSES/github.com%2Ffixture%2Fconsumer.txt": "sha256:b08af969e2a2c38374d74fc2ed26208fd650d2d82f671a3577ea89f916abcd15",
       "LICENSES/github.com%2Fowner%2Fexample.txt": "sha256:cd39c6d30a20f5a46778b3a0eb0e01a3899fb20d53af0f8009b605c089cd29b2",
       "NOTICE.md": "sha256:1d7e6051edc8156022e4eb5be819204418ff9eca91795a28776b695d22d60f55"
     }
   },
   "before": {
     "artifactDigests": {
-      "consumer/git-pr": "sha256:059afb038a51bdf06db3a35f621a0c20be157a524727c43ab837c8d18e8674fe",
-      "example/tools": "sha256:a7d37f1774585fcff3ae661f8fe2af6815dbad189dc6ae76efadc65370497a8d"
+      "consumer/git-pr": "sha256:859919086e2d4ac332c94353add90ebefcec755d8f5756821a81e8991c040a1f",
+      "example/tools": "sha256:19fc97a0bb213e9c1c0716f331cdafde021fb2af4af07010cf2c8d9d0106172e"
     },
     "diagnostics": [],
     "files": {
@@ -375,7 +375,7 @@
       "engineVersion": "0.0.0-fixture",
       "legalFiles": [
         {
-          "digest": "sha256:bbf6ad2e5cb79c4dc68f3da86527e327af00a5cf3d19533404b1db42aa6e5c67",
+          "digest": "sha256:def82e10f43b1eea21a3f34a3cda969454da798e1342617f57b85d2677d222f3",
           "path": "LICENSES/github.com%2Ffixture%2Fconsumer.txt"
         },
         {
@@ -709,7 +709,7 @@
       "rootPackage": null
     },
     "legal": {
-      "LICENSES/github.com%2Ffixture%2Fconsumer.txt": "sha256:b8d74559ccf436ff247699fbb89c19a8e9f6ac7ef16f07048eefdb35b9b62835",
+      "LICENSES/github.com%2Ffixture%2Fconsumer.txt": "sha256:b08af969e2a2c38374d74fc2ed26208fd650d2d82f671a3577ea89f916abcd15",
       "LICENSES/github.com%2Fowner%2Fexample.txt": "sha256:cd39c6d30a20f5a46778b3a0eb0e01a3899fb20d53af0f8009b605c089cd29b2",
       "NOTICE.md": "sha256:1d7e6051edc8156022e4eb5be819204418ff9eca91795a28776b695d22d60f55"
     }

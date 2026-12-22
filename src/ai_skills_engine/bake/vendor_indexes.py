@@ -20,6 +20,7 @@ from typing import Any
 
 from ai_skills_engine.paths import resolve_repo_root
 from ai_skills_engine.registry.registry import (
+    catalog_path,
     discover_skills,
     load_registry,
     render_index,
@@ -119,7 +120,7 @@ def bake(*, repo_root: Path) -> None:
     Args:
         repo_root: Repository root containing ``vendors.yaml``.
     """
-    vendors = load_registry(registry_path=repo_root / "vendors.yaml")
+    vendors = load_registry(registry_path=catalog_path(repo_root))
     discovered_skills = [
         (
             vendor,
@@ -165,7 +166,7 @@ def check(*, repo_root: Path) -> int:
         ``0`` when every artifact is valid and current, otherwise ``1``.
     """
     try:
-        vendors = load_registry(registry_path=repo_root / "vendors.yaml")
+        vendors = load_registry(registry_path=catalog_path(repo_root))
         for vendor in vendors:
             validate_index(
                 index_path=repo_root / "vendor-indexes" / f"{vendor.id}.json",

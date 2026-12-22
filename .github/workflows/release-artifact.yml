@@ -175,7 +175,7 @@ jobs:
             dist/artifacts/index.json
             dist/artifacts/LICENSE
             dist/artifacts/NOTICE.md
-            dist/artifacts/bundles.yaml
+            dist/artifacts/ai-skills.yaml
 
       - name: Verify all subjects before exposing the release
         env:

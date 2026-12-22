@@ -108,6 +108,12 @@ def test_real_publication_failure_restores_exact_transaction(
         return real_write(destination, content)
 
     monkeypatch.setattr(Path, "write_bytes", publish)
+    if absent:
+        manage.set_sha(repo_root=root, vendor_id=vendor_id, sha="f" * 40)
+        assert_that(attempted).is_empty()
+        assert_that(_snapshot(root)["vendors.yaml"]).is_none()
+        assert_that(_snapshot(root)["bundles.yaml"]).is_none()
+        return
     with pytest.raises(PermissionError) as caught:
         manage.set_sha(repo_root=root, vendor_id=vendor_id, sha="f" * 40)
     assert_that(caught.value).is_same_as(failure)

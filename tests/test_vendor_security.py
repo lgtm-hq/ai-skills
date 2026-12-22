@@ -30,6 +30,7 @@ from ai_skills_engine.provenance.hop import LineageHop
 from ai_skills_engine.provenance.model import Lineage
 from ai_skills_engine.registry.exclusions import parse_exclusions
 from ai_skills_engine.registry.plugin_bake import bake_vendor_plugins as bake_slices
+from ai_skills_engine.registry.registry import load_registry
 from ai_skills_engine.registry.security import filtered_plugin
 from ai_skills_engine.registry.vendor import Vendor
 from ai_skills_engine.registry.vendor_plugin import VendorPlugin
@@ -359,6 +360,8 @@ def test_stale_registry_cannot_bake_retired_vendor(tmp_path: Path) -> None:
     )
     assert_that(vendor_plugins.check(repo_root=tmp_path)).is_not_zero()
     with pytest.raises(ValueError, match="retired owner/example"):
+        load_registry(registry_path=tmp_path / "vendors.yaml")
+    with pytest.raises(ValueError, match="non-empty list"):
         vendor_plugins.bake(repo_root=tmp_path)
 
 
@@ -374,9 +377,29 @@ def test_registry_rejects_malformed_retirement(
     assert_that(capsys.readouterr().err).contains("retiredVendors", "repo")
 
 
+def _readme_catalog(root: Path) -> dict[str, object]:
+    """Build the authored declarations for the two README fixture skills."""
+    _write_fake_repo(repo_root=root)
+    return {
+        "apiVersion": "ai-skills.dev/v1",
+        "publisher": {"id": "demo"},
+        "exports": ["core"],
+        "packages": [
+            {
+                "id": "core",
+                "name": "Core Workflow",
+                "description": "Everyday workflow skills.",
+                "capabilities": [
+                    {"id": name, "path": f"skills/{name}"} for name in ("alpha", "beta")
+                ],
+            }
+        ],
+    }
+
+
 def test_generated_retirements_and_site_drift(tmp_path: Path) -> None:
     """Both public indexes fail drift checks when a retirement changes."""
-    _write_fake_repo(repo_root=tmp_path)
+    catalog = _readme_catalog(tmp_path)
     (tmp_path / "docs").mkdir()
     pages = [tmp_path / name for name in ("README.md", "docs/README.md")]
     for page in pages:
@@ -385,8 +408,7 @@ def test_generated_retirements_and_site_drift(tmp_path: Path) -> None:
     (tmp_path / "ai-skills.yaml").write_text(
         dump_document(
             {
-                "apiVersion": "ai-skills.dev/v1",
-                "publisher": {"id": "demo"},
+                **catalog,
                 "retiredVendors": [RETIRED],
             }
         )
@@ -1404,13 +1426,11 @@ def test_bake_check_rejects_stale_security(tmp_path: Path, change: str) -> None:
         else:
             plugin["capabilities"] = {"b": {"requires": ["vendor/skills:skill/a"]}}
         registry.write_text(dump_document(data))
-        # Also update the author manifest for the binding case so only the
-        # saved decision, not registry drift, can cause the rejection.
-        if change == "bindings":
-            manifest = root / "ai-skills.yaml"
-            data = read_document(manifest)
-            data["vendors"][0]["mapping"]["packages"][0] = plugin
-            manifest.write_text(dump_document(data))
+        # Change the authored input as well so the saved decision is stale.
+        manifest = root / "ai-skills.yaml"
+        data = read_document(manifest)
+        data["vendors"][0]["mapping"]["packages"][0] = plugin
+        manifest.write_text(dump_document(data))
     assert_that(vendor_plugins.check(repo_root=root)).is_not_zero()
 
 
@@ -1480,10 +1500,7 @@ def test_plugin_emptied_by_its_own_exclusion_is_allowed(tmp_path: Path) -> None:
 
 def test_downstream_manifest_without_retirements_or_site(tmp_path: Path) -> None:
     """A plugin catalog need not adopt the site layout to use a manifest."""
-    _write_fake_repo(repo_root=tmp_path)
-    (tmp_path / "ai-skills.yaml").write_text(
-        dump_document({"apiVersion": "ai-skills.dev/v1", "publisher": {"id": "demo"}})
-    )
+    (tmp_path / "ai-skills.yaml").write_text(dump_document(_readme_catalog(tmp_path)))
     args = ["--repo-root", str(tmp_path)]
     assert_that(readme.main(args)).is_zero()
     assert_that(readme.main([*args, "--check"])).is_zero()

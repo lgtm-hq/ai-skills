@@ -106,3 +106,19 @@ def check_yaml() -> Callable[[Path], None]:
         ).is_zero()
 
     return check
+
+
+def original_catalog(name: str) -> bytes:
+    """Read the pre-retirement golden files without publishing into the checkout.
+
+    Args:
+        name: Manifest or one of its original compatibility file names.
+
+    Returns:
+        Exact bytes expected by legacy publication tests.
+    """
+    root = SCRIPTS_DIR.parent
+    if name == "ai-skills.yaml":
+        return (root / name).read_bytes()
+    source = root / "tests/fixtures/manifest/legacy" / name
+    return b"# generated from ai-skills.yaml; do not edit.\n" + source.read_bytes()

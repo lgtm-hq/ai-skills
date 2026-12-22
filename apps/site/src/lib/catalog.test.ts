@@ -13,8 +13,8 @@ import { markdownSummary, markdownTitle, stripInlineMarkdown } from "./markdown-
 const repo = new URL("../../../../", import.meta.url);
 const readRepo = (path: string): string => readFileSync(new URL(path, repo), "utf8");
 
-describe("bundles.yaml", () => {
-  const entries = parseBundles(parse(readRepo("bundles.yaml")));
+describe("ai-skills.yaml", () => {
+  const entries = parseBundles(parse(readRepo("ai-skills.yaml")));
 
   it("keeps file order and appends the ungrouped bucket last", () => {
     expect(entries[0]?.id).toBe("git-pr");
@@ -34,15 +34,20 @@ describe("bundles.yaml", () => {
     ).toThrow(/listed in "a" and "b"/);
   });
 
+  it("names the required id for ungrouped skills", () => {
+    const raw = { packages: [{ id: "tools", "x-legacy-ungrouped": true, capabilities: [] }] };
+    expect(() => parseBundles(raw)).toThrow(/must use.*other/);
+  });
+
   it("rejects a group that claims the reserved id", () => {
-    const raw = { groups: { other: { id: "other", name: "O", description: "d", skills: [] } } };
+    const raw = { packages: [{ id: "other", name: "O", description: "d", capabilities: [] }] };
     expect(() => parseBundles(raw)).toThrow(/reserved/);
   });
 });
 
-describe("vendors.yaml", () => {
+describe("ai-skills.yaml", () => {
   it("keeps the full pinned SHA and defaults plugin skills to all", () => {
-    const vendors = parseVendors(parse(readRepo("vendors.yaml")));
+    const vendors = parseVendors(parse(readRepo("ai-skills.yaml")));
     expect(vendors.length).toBeGreaterThan(0);
     for (const vendor of vendors) expect(vendor.data.sha).toMatch(/^[0-9a-f]{40}$/);
     expect(
@@ -54,7 +59,7 @@ describe("vendors.yaml", () => {
             sha: "a".repeat(40),
             license: "MIT",
             homepage: "https://example.com",
-            plugins: [{ id: "p", description: " d " }],
+            mapping: { packages: [{ id: "p", description: " d " }] },
           },
         ],
       })[0]?.data.plugins[0],
@@ -64,9 +69,18 @@ describe("vendors.yaml", () => {
   it("rejects a short SHA", () => {
     expect(() =>
       parseVendors({
-        vendors: [{ id: "v", repo: "o/r", sha: "abc", license: "MIT", homepage: "https://e.x" }],
+        vendors: [
+          {
+            id: "v",
+            repo: "o/r",
+            sha: "abc",
+            license: "MIT",
+            homepage: "https://e.x",
+            mapping: { packages: [] },
+          },
+        ],
       }),
-    ).toThrow();
+    ).toThrow(/sha/);
   });
 });
 

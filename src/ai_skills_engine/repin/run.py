@@ -210,17 +210,18 @@ def _merge_statuses(
 def _publish_compatibility(root: Path) -> None:
     """Refresh the legacy registry, vendor indexes and npm data from the manifest.
 
-    Only repositories that already maintain ``vendors.yaml`` publish these
-    compatibility outputs; a plain consumer only owns its manifest and lock.
+    Publish npm data for catalog repositories. Refresh the optional legacy
+    export only where it already exists.
 
     Args:
         root: Repository root.
     """
-    if not (root / "vendors.yaml").is_file():
+    if not (root / "vendors.yaml").is_file() and not (root / "vendor-indexes").is_dir():
         return
     # Keep stdout for the report (``--json`` must stay parseable).
     with contextlib.redirect_stdout(sys.stderr):
-        legacy.write_legacy(root)
+        if (root / "vendors.yaml").is_file():
+            legacy.write_legacy(root)
         bake_vendor_indexes.bake(repo_root=root)
         manage_vendors._sync_artifacts(repo_root=root, check_only=False)
 

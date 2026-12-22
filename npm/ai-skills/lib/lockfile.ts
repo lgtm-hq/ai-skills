@@ -60,10 +60,10 @@ export async function readLockfile(
   const path = getLockfilePath(scope, environment);
   try {
     const lock = JSON.parse(await read(path, "utf8"));
-    if (lock.version === 1) {
+    if (lock?.version === 1) {
       return createLockfile(scope);
     }
-    if (lock.version !== LOCKFILE_VERSION) {
+    if (lock?.version !== LOCKFILE_VERSION) {
       throw new Error(`Invalid gateway lockfile: ${path}`);
     }
     if (!isValidV2Lock(lock, scope)) {
@@ -78,6 +78,9 @@ export async function readLockfile(
         return createLockfile(scope);
       }
       throw new Error(`Unreadable gateway lockfile ${path}: a link on its path is dangling`);
+    }
+    if (error instanceof SyntaxError) {
+      throw new Error(`Invalid gateway lockfile: ${path}`, { cause: error });
     }
     throw error;
   }
@@ -399,10 +402,13 @@ export async function hashTree(
 
 /** Directory reads ``hashTree`` needs; adapters pass a read-only view. */
 export interface TreeReader {
-  readdir(
-    path: string,
-  ): Promise<
-    Array<{ name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }>
+  readdir(path: string): Promise<
+    Array<{
+      name: string;
+      isDirectory(): boolean;
+      isFile(): boolean;
+      isSymbolicLink(): boolean;
+    }>
   >;
   readlink(path: string): Promise<string>;
 }
@@ -765,6 +771,10 @@ async function walkHashTree(
 /** Per-agent tracked paths and sha256 hashes, relative to ``root``.
  * ``projector`` overrides the plugin-level projector for this agent. */
 export interface AgentInstall {
+  /** Project output observed when adopting a lock, never a policy grant. */
+  output?: "committed" | "excluded";
+  /** Key of a shared user registration under state/host-installs. */
+  hostInstall?: string;
   files: Record<string, string>;
   projector?: "native" | "explode";
   root: string;
@@ -785,6 +795,7 @@ export interface AgentInstall {
 }
 
 export interface PluginLockEntry {
+  origin?: string;
   agents: Record<string, AgentInstall>;
   installedAt: string;
   projector: "native" | "explode";

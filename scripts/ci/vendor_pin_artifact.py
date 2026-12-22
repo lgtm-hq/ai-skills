@@ -17,8 +17,6 @@ GENERATED_FILES = frozenset(
     {
         "NOTICE.md",
         "npm/ai-skills/NOTICE.md",
-        "bundles.yaml",
-        "vendors.yaml",
         "ai-skills.lock",
     }
 )

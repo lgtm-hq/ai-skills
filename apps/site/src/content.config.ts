@@ -66,12 +66,12 @@ const skills = defineCollection({
 });
 
 const packages = defineCollection({
-  loader: repoFileLoader("bundles-yaml", "bundles.yaml", (text) => parseBundles(parse(text))),
+  loader: repoFileLoader("bundles-yaml", "ai-skills.yaml", (text) => parseBundles(parse(text))),
   schema: packageSchema,
 });
 
 const vendors = defineCollection({
-  loader: repoFileLoader("vendors-yaml", "vendors.yaml", (text) => parseVendors(parse(text))),
+  loader: repoFileLoader("vendors-yaml", "ai-skills.yaml", (text) => parseVendors(parse(text))),
   schema: vendorSchema,
 });
 

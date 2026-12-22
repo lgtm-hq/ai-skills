@@ -96,10 +96,11 @@ def write_vendors(path: Path, vendors: list[dict[str, Any]]) -> str:
         if updated != original:
             path.write_text(updated, encoding="utf-8")
         load_manifest(path)
-        write_legacy(path.parent)
+        if (path.parent / "vendors.yaml").is_file():
+            write_legacy(path.parent)
         from ai_skills_engine.registry.registry import load_registry
 
-        load_registry(registry_path=path.parent / "vendors.yaml")
+        load_registry(registry_path=path)
     except (OSError, TypeError, ValueError) as error:
         restore_files(originals=originals, error=error)
         raise

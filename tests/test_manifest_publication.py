@@ -13,6 +13,7 @@ from inventory_helpers import snapshot
 from manifest_helpers import (
     PUBLICATION_SELECTION_CONTROLS,
     configure_publication_selection,
+    original_catalog,
 )
 
 from ai_skills_engine import cli
@@ -93,7 +94,7 @@ def test_real_publication_whole_package_includes(
         assert_that(writes).is_empty()
         for path, content in rendered.items():
             assert_that(path.read_bytes()).is_equal_to(content)
-            assert_that(content).is_equal_to((ROOT / path.name).read_bytes())
+            assert_that(content).is_equal_to(original_catalog(path.name))
         after = snapshot(tmp_path)
         assert_that(
             {key: value for key, value in after.items() if key not in map(str, paths)}
@@ -189,7 +190,7 @@ def test_compatibility_publication_checks_real_readers_before_either_write(
         if change == "baseline":
             for name in before:
                 assert_that((tmp_path / name).read_bytes()).is_equal_to(
-                    (ROOT / name).read_bytes()
+                    original_catalog(name)
                 )
     else:
         for operation in (
@@ -297,7 +298,7 @@ def test_legacy_rejects_duplicate_effective_destinations_before_writes(
         else:
             for name in before:
                 assert_that((tmp_path / name).read_bytes()).is_equal_to(
-                    (ROOT / name).read_bytes()
+                    original_catalog(name)
                 )
     else:
         for operation in (
@@ -428,7 +429,7 @@ def test_legacy_cli_rejects_unrepresentable_dependencies_before_writes(
         if owner == "local":
             for name in before:
                 assert_that((tmp_path / name).read_bytes()).is_equal_to(
-                    (ROOT / name).read_bytes()
+                    original_catalog(name)
                 )
         else:
             published = read_document(tmp_path / "vendors.yaml")["vendors"]
@@ -492,7 +493,7 @@ def test_actual_legacy_cli_publication_contract(
         data["exports"].append("other")
     (tmp_path / "ai-skills.yaml").write_text(dump_document(data))
     for name in ("bundles.yaml", "vendors.yaml"):
-        (tmp_path / name).write_bytes((ROOT / name).read_bytes())
+        (tmp_path / name).write_bytes(original_catalog(name))
     before = {
         path.relative_to(tmp_path): path.read_bytes()
         for path in tmp_path.rglob("*")

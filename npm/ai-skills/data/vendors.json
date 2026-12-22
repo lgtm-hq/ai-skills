@@ -6,11 +6,11 @@
       "sha": "0cf239c83ccd814b53e8d526dd7bef0e9a49aca3",
       "branch": "main",
       "displayRef": "latest",
+      "license": "MIT",
+      "homepage": "https://github.com/mattpocock/skills",
       "skillRoots": [
         "skills"
       ],
-      "license": "MIT",
-      "homepage": "https://github.com/mattpocock/skills",
       "plugins": [
         {
           "id": "mattpocock-skills",
@@ -29,11 +29,11 @@
       "sha": "c82f95bc9d46711013adb11f692bcd915f559ce0",
       "branch": "main",
       "displayRef": "latest",
+      "license": "Apache-2.0",
+      "homepage": "https://github.com/anthropics/skills",
       "skillRoots": [
         "skills"
       ],
-      "license": "Apache-2.0",
-      "homepage": "https://github.com/anthropics/skills",
       "plugins": [
         {
           "id": "document-skills",
@@ -81,11 +81,6 @@
       "sha": "03ee161f621d745fa84a4b88e935cebdbf446fd3",
       "branch": "main",
       "displayRef": "latest",
-      "skillRoots": [
-        "plugins/frontend-design/skills",
-        "plugins/hookify/skills",
-        "plugins/plugin-dev/skills"
-      ],
       "license": "Apache-2.0",
       "homepage": "https://github.com/anthropics/claude-plugins-official",
       "movedFrom": [
@@ -94,6 +89,11 @@
       "retired": {
         "claude-opus-4-5-migration": "Removed upstream by Anthropic; no replacement."
       },
+      "skillRoots": [
+        "plugins/frontend-design/skills",
+        "plugins/hookify/skills",
+        "plugins/plugin-dev/skills"
+      ],
       "plugins": [
         {
           "id": "claude-code-frontend-design",
@@ -124,11 +124,11 @@
       "sha": "15581d14007fd01fb3f132016741962f34936ca2",
       "branch": "main",
       "displayRef": "latest",
+      "license": "MIT",
+      "homepage": "https://github.com/JuliusBrussee/caveman",
       "skillRoots": [
         "skills"
       ],
-      "license": "MIT",
-      "homepage": "https://github.com/JuliusBrussee/caveman",
       "plugins": [
         {
           "id": "caveman",
@@ -149,11 +149,11 @@
       "sha": "7500f699084b33f9964b23e596034891bbc1db7d",
       "branch": "main",
       "displayRef": "latest",
+      "license": "MIT",
+      "homepage": "https://github.com/davidondrej/skills",
       "skillRoots": [
         "skills"
       ],
-      "license": "MIT",
-      "homepage": "https://github.com/davidondrej/skills",
       "plugins": [
         {
           "id": "davidondrej-skills",

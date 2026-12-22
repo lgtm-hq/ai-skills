@@ -146,7 +146,9 @@ def test_symlinks_inside_the_destination_are_still_rejected(
     files = {"plugin.json": b"{}\n", ".codex-plugin/plugin.json": b"{}\n"}
     with pytest.raises(EnvelopeError, match="Symlink rejected in envelope path"):
         envelopes.write_files(destination=destination, files=files)
-    vendor = load_registry(registry_path=Path(__file__).parents[1] / "vendors.yaml")[0]
+    vendor = load_registry(registry_path=Path(__file__).parents[1] / "ai-skills.yaml")[
+        0
+    ]
     with pytest.raises(EnvelopeError, match="Symlink rejected in envelope path"):
         write_plugin_manifests(
             destination=destination,
