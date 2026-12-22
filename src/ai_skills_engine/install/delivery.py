@@ -147,19 +147,43 @@ def _link_restore(
     return restore, directories
 
 
+def _restore_configs(profile: Path, records: dict[str, Any], *, partial: bool) -> None:
+    """Replay guarded inverses against fresh host bytes, skipping edited keys."""
+    for name, record in records.items():
+        if name not in FILES:
+            raise InstallError("invalid config rollback path")
+        path = _path(profile, name)
+        actual = _read(path)
+        edit = Config(name, actual.data if actual else None, [])
+        edit.created = set(record["created"])
+        for key in reversed(record["keys"]):
+            edit.guarded_edit(key["path"], key["after"], key["before"], partial=partial)
+        for message in edit.drift:
+            print(f"rollback skipped edited key: {message}", file=sys.stderr)
+        if not edit.undo:
+            continue
+        data = edit.render()
+        if _read(path) != actual:
+            raise InstallError(f"config changed during rollback: {path}")
+        mode = actual.mode if actual else record["beforeMode"]
+        _write(path, _Image(data, mode) if data is not None else None)
+
+
 def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
     """Preflight every postimage before restoring any preimage."""
     records = load_object(journal.read_bytes(), source=str(journal))
     if "@profile" not in records:
         raise InstallError("rollback journal is missing its profile")
     links, directories = _link_restore(records, partial=partial)
+    configs = records.pop("@configs", {})
     native = records.pop("@native", None)
     preserve = records.pop("@preserveMarketplace", False)
     transition = None
     restore = {}
     for name, record in records.items():
         if (
-            not isinstance(record, dict)
+            name in FILES
+            or not isinstance(record, dict)
             or set(record)
             not in (
                 {"before", "after"},
@@ -231,6 +255,7 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
         journal = journal.rename(profile.with_suffix(".pending"))
     if transition:
         transition.detach(partial=partial)
+    _restore_configs(profile, configs, partial=partial)
     restore_profile = profile in restore
     previous = restore.pop(profile, None)
     for path, data in restore.items():
@@ -279,7 +304,11 @@ def rollback(profile: Path) -> None:
 
 
 def _commit(
-    path: Path, profile: Profile, changes: Changes, links: Links | None = None
+    path: Path,
+    profile: Profile,
+    changes: Changes,
+    edits: dict[str, Config],
+    links: Links | None = None,
 ) -> None:
     """Publish the new profile last, preserving preimages across crashes."""
     pending = path.with_suffix(".pending")
@@ -299,13 +328,24 @@ def _commit(
             "afterMode": after.mode if after else 0o644,
         }
         for name, (before, after) in changes.items()
-        if before != after
+        if name not in FILES and before != after
     }
-    if not records:
+    if not records and not any(edit.undo for edit in edits.values()):
         return
     if "@profile" not in records:
         raise InstallError("destination changes need a new receipt")
     journal: dict[str, Any] = {**records, "@links": links} if links else records
+    configs = {
+        name: {
+            "keys": edit.undo,
+            "created": sorted(edit.created),
+            "beforeMode": before.mode if (before := changes[name][0]) else 0o600,
+        }
+        for name, edit in edits.items()
+        if edit.undo
+    }
+    if configs:
+        journal["@configs"] = configs
     transition = plugin.Transition.plan(load_profile(path), profile)
     if transition:
         transition.inspect()
@@ -534,7 +574,7 @@ def _project(
     gateway: Gateway,
     *,
     default: bool,
-) -> tuple[Profile, Changes, Links, dict[str, dict[str, str]]]:
+) -> tuple[Profile, Changes, dict[str, Config], Links, dict[str, dict[str, str]]]:
     """Build the complete operation set without mutating destinations.
 
     A kept capability a host cannot receive is omitted on that host with
@@ -765,6 +805,7 @@ def _project(
     return (
         following,
         changes,
+        edits,
         links,
         {key: item for key, item in omitted.items() if item},
     )
@@ -805,7 +846,7 @@ def deliver(
         "native-plugin",
     ):
         raise InstallError("managed artifact delivery requires --scope user")
-    following, changes, links, omitted = _project(
+    following, changes, edits, links, omitted = _project(
         request, result, profile, policy, source, gateway, default=default
     )
     transition = plugin.Transition.plan(profile, following)
@@ -825,7 +866,7 @@ def deliver(
                 raise InstallError("profile changed during install, retry")
             if gateway != pending_imports(profile):
                 raise InstallError("gateway ownership changed during install, retry")
-            _commit(request.profile_path, following, changes, links)
+            _commit(request.profile_path, following, changes, edits, links)
     return replace(
         result,
         profile=following,
@@ -916,5 +957,5 @@ def remove(
         with profile_lock(path):
             if profile != load_profile(path):
                 raise InstallError("profile changed during remove, retry")
-            _commit(path, following, changes)
+            _commit(path, following, changes, edits)
     return removed

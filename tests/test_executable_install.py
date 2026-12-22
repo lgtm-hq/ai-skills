@@ -13,6 +13,7 @@ from ai_skills_engine import cli
 from ai_skills_engine.install.config_keys import Config
 from ai_skills_engine.install.delivery import rollback
 from ai_skills_engine.install.errors import InstallError
+from ai_skills_engine.install.executable import TARGETS
 from ai_skills_engine.install.profile import Profile, dump_profile, load_profile
 from ai_skills_engine.inventory.roles import inspect_role
 from ai_skills_engine.manifest.edit import dump_document
@@ -442,3 +443,124 @@ def test_shared_executable_is_removed_only_after_last_package() -> None:
     assert_that(config.claims).is_length(1)
     config.retire({(packages[1], "claude-code")})
     assert_that(config.render()).is_none()
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"command": "npx"},
+        {"command": [["uvx"]]},
+        {"command": []},
+        {"url": []},
+        {"url": {}},
+    ],
+)
+def test_invalid_single_entry_surface(entry: dict[str, Any]) -> None:
+    """Reject malformed normalized entries even without prior schema checks."""
+    from ai_skills_engine.trust.surface import extract_surface
+
+    with pytest.raises(ValueError, match="command|endpoint"):
+        extract_surface(role="integration", data={"server": "example", **entry})
+
+
+@pytest.mark.parametrize(
+    ("host", "name", "marker"),
+    [
+        ("claude-code", ".claude.json", "example-cli"),
+        ("claude-code", ".claude/settings.json", "start.sh"),
+        ("cursor", ".cursor/mcp.json", "example-cli"),
+        ("cursor", ".cursor/hooks.json", "start.sh"),
+        ("codex", ".codex/config.toml", "example-cli"),
+    ],
+)
+@pytest.mark.parametrize("scenario", ["rollback", "drift", "crash", "remove"])
+def test_shared_config_recovery(
+    consumer: Path,
+    catalog: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    host: str,
+    name: str,
+    marker: str,
+    scenario: str,
+) -> None:
+    """A host rewrite must neither block recovery nor leak into durable state."""
+    import base64
+
+    from ai_skills_engine.install import delivery
+
+    profile = _grant(consumer, catalog)
+    target = consumer / name
+    target.parent.mkdir(exist_ok=True)
+    sentinel = "token-private-123456789"
+    foreign = (
+        f'account = "{sentinel}"\nnumStartups = 42\n'
+        if host == "codex"
+        else f'{{ "account": "{sentinel}", "numStartups": 42 }}\n'
+    )
+    target.write_text(foreign)
+    args = [
+        "--global",
+        "--artifacts",
+        str(catalog),
+        "--bundle",
+        "tools",
+        "-a",
+        host,
+        "--mode",
+        "user-explode",
+        "-y",
+    ]
+    write = delivery._write
+
+    def interrupt(file: Path, data: Any) -> None:
+        """Leave the transaction pending immediately after publishing this file."""
+        write(file, data)
+        if file == target:
+            raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        if scenario == "crash":
+            patch.setattr(delivery, "_write", interrupt)
+            patch.setattr(delivery, "_restore", lambda *_args, **_kwargs: None)
+        status, _, error = run(capsys, "install", *args)
+        assert_that(status).described_as(error).is_equal_to(int(scenario == "crash"))
+    assert_that(target.read_text()).contains(marker)
+    if scenario == "remove":
+        assert_that(cli.main(["remove", "--global", "-a", host])).is_zero()
+    for file in profile.parent.rglob("*"):
+        if file.is_file():
+            assert_that(file.read_bytes()).does_not_contain(sentinel.encode())
+    journal = profile.with_suffix(".pending" if scenario == "crash" else ".rollback")
+    records = json.loads(journal.read_bytes())
+    for record in records.values():
+        if isinstance(record, dict) and record.get("before"):
+            assert_that(base64.b64decode(record["before"])).does_not_contain(
+                sentinel.encode()
+            )
+    installed = load_profile(profile).receipts.get("fixture/tools", {}).get("paths", {})
+    changed = target.read_text().replace(" 42", " 43")
+    if scenario == "drift":
+        changed = changed.replace(marker, "user-edited")
+    target.write_text(changed)
+    rollback(profile)
+    assert_that(journal.exists()).is_false()
+    if scenario == "drift":
+        assert_that(capsys.readouterr().err).contains("config drift", name)
+        assert_that(target.read_text()).contains("user-edited")
+        assert_that(load_profile(profile).receipts).is_empty()
+        assert_that(installed).is_not_empty()
+        for relative in installed:
+            assert_that((consumer / relative).exists()).is_false()
+        for other in TARGETS[host].values():
+            if other != name:
+                assert_that((consumer / other).exists()).is_false()
+        return
+    if scenario == "remove":
+        assert_that(target.read_text()).contains(marker)
+    else:
+        assert_that(target.read_text()).is_equal_to(foreign.replace(" 42", " 43"))
+        status, _, error = run(capsys, "install", *args)
+        assert_that(status).described_as(error).is_zero()
+    assert_that(cli.main(["remove", "--global", "-a", host])).is_zero()
+    assert_that(target.read_text()).is_equal_to(foreign.replace(" 42", " 43"))

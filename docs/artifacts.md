@@ -619,9 +619,11 @@ Hooks use `kind: hook` and the host event name as the key. A hook cannot be
 renamed. Update replays the same decisions.
 
 Receipts record the file, server key or event and registration fingerprint,
-capability, written hash and previous hash. Removal preserves edited entries
-and reports drift. Rollback uses the journal's original bytes, including
-comments and formatting, and refuses to overwrite subsequent edits.
+capability, written hash and previous hash. Removal and rollback preserve
+edited entries and report drift. Rollback skips each changed registration
+and continues with the remaining keys and files. Crash recovery uses the same
+checks. The journal stores only the managed changes to shared host files,
+so unrelated settings stay in place even when the host rewrites them.
 
 ## Host envelopes
 

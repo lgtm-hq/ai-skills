@@ -73,6 +73,7 @@ class Config:
     wanted: dict[tuple[str, ...], set[str]] = field(default_factory=dict)
     updating: set[str] = field(default_factory=set)
     drift: list[str] = field(default_factory=list)
+    undo: list[Record] = field(default_factory=list)
     incoming: set[str] = field(default_factory=set)
 
     def __post_init__(self) -> None:
@@ -99,6 +100,10 @@ class Config:
     def current(self, path: list[str]) -> Any:
         """Resolve a key or event fingerprint without trusting array positions."""
         data = self.data
+        if path == ["version"]:
+            if "version" in data and data["version"] is None:
+                raise InstallError("config conflict: null version")
+            return data.get("version")
         group = data.get(path[0], {})
         if not isinstance(group, dict):
             raise InstallError("invalid config namespace")
@@ -114,10 +119,13 @@ class Config:
             raise InstallError("config drift: duplicate hook")
         return matches[0] if matches else None
 
-    def _edit(self, path: list[str], value: Record | None) -> None:
+    def _edit(self, path: list[str], value: Any) -> None:
         """Apply one guarded change and verify it by reading the resulting key."""
-        if self.toml:
-            self.text = edit_table(self.text, path[1], self.current(path), value)
+        before = self.current(path)
+        if path == ["version"]:
+            self.text = splice(self.text, path, value)
+        elif self.toml:
+            self.text = edit_table(self.text, path[1], before, value)
         else:
             data = self.data
             if value is not None:
@@ -139,6 +147,13 @@ class Config:
                             self.created.remove(label)
         if self.current(path) != value:
             raise InstallError("config verification failed")
+        self.undo.append(
+            {
+                "path": path,
+                "before": before,
+                "after": fingerprint(value) if value is not None else None,
+            }
+        )
 
     def put(
         self,
@@ -229,7 +244,7 @@ class Config:
             raise _conflict(target, owner)
         if hook and host == "cursor":
             if "version" not in self.data:
-                self.text = splice(self.text, ["version"], 1)
+                self._edit(["version"], 1)
                 self.created.add("version")
             elif type(self.data["version"]) is not int or self.data["version"] != 1:
                 raise InstallError("unsupported Cursor hooks version")
@@ -259,6 +274,31 @@ class Config:
             }
         )
 
+    def guarded_edit(
+        self,
+        path: list[str],
+        expected: str | None,
+        value: Any,
+        *,
+        partial: bool = False,
+    ) -> None:
+        """Undo one claim only if the installed value still matches its receipt."""
+        before, created = self.text, self.created.copy()
+        try:
+            current = self.current(path)
+            digest = fingerprint(current) if current is not None else None
+            if partial and digest == (
+                fingerprint(value) if value is not None else None
+            ):
+                return
+            if digest != expected:
+                raise InstallError("config drift")
+            self._edit(path, value)
+        except (ValueError, TypeError):
+            self.text, self.created = before, created
+            key = path[1] if len(path) > 1 else path[0]
+            self.drift.append(f"config drift: {self.name} {key}")
+
     def retire(self, selected: set[tuple[str, str]]) -> None:
         """Forget only selected claims, preserving and reporting drift."""
         for claim in self.claims.copy():
@@ -272,15 +312,7 @@ class Config:
             ):
                 self.claims.remove(claim)
                 continue
-            before, created = self.text, self.created.copy()
-            try:
-                current = self.current(path)
-                if current is None or fingerprint(current) != claim["hash"]:
-                    raise InstallError("config drift")
-                self._edit(path, None)
-            except InstallError:
-                self.text, self.created = before, created
-                self.drift.append(f"config drift: {self.name} {path[1]}")
+            self.guarded_edit(path, claim["hash"], None)
             self.claims.remove(claim)
         if (
             not self.claims
@@ -289,7 +321,7 @@ class Config:
             and type(self.data.get("version")) is int
             and self.data.get("version") == 1
         ):
-            self.text = splice(self.text, ["version"], None)
+            self._edit(["version"], None)
         for claim in self.claims:
             claim["created"] = sorted(self.created)
 
