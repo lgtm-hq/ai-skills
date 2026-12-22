@@ -322,7 +322,6 @@ async function planRollback(
         item.base ?? dirname(op.path),
         op.config,
         false,
-        op.kind === "remove-owned" || !!op.shared,
         contents.get(op.path),
       );
       for (const note of notes) keep(op.path, note);

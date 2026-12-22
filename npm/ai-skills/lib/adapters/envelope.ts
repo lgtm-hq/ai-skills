@@ -192,6 +192,7 @@ export async function renderEnvelopeOps(
   kept: KeptSet,
   marketplace: string = ENVELOPE_MARKETPLACE,
   roleOps: readonly Op[] = [],
+  configs: AdapterPlan["configs"] = [],
 ): Promise<{ ops: Op[]; digest: string; version: string }> {
   assertSafeSkillName(kept.pluginId);
   const pluginDir = join(root, kept.pluginId);
@@ -211,10 +212,23 @@ export async function renderEnvelopeOps(
   }
   payload.push(...roleOps);
   // The pin binds the plugin to the bytes it serves, not to a version string.
-  const digest = contentDigest(pluginDir, payload, {
-    description: kept.description,
-    name: kept.pluginId,
-  });
+  // Pin config values even on a no-op update, independent of host formatting.
+  const entries = configs.flatMap(({ file, claims }) =>
+    claims.map(({ path, hash }) =>
+      JSON.stringify([relative(pluginDir, file).split(sep).join("/"), path, hash]),
+    ),
+  );
+  const contentHash = contentDigest(
+    pluginDir,
+    payload.filter((op) => !(op.kind === "write-file" && op.config)),
+    {
+      description: kept.description,
+      name: kept.pluginId,
+    },
+  );
+  const digest = entries.length
+    ? "sha256:" + sha256(JSON.stringify([contentHash, ...entries.sort()]))
+    : contentHash;
   const version = pinnedVersion(kept.version, digest);
   const pinned = { ...kept, version };
   const content: Op[] = [

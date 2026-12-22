@@ -38,6 +38,7 @@ export async function withWorld<T>(
 }
 
 export interface InstallCall {
+  exec?: import("../../lib/adapters/shared/native-cli.ts").ExecFn;
   journal?: import("../../lib/journal/recover.ts").JournalHooks;
   agents: string[];
   /** Omitted: no role inventory is passed (`roleItems` undefined). */
@@ -77,12 +78,13 @@ export function installWith(world: RepoWorld, call: InstallCall) {
     () => new Date("2026-12-15T00:00:00.000Z"),
     { cwd: call.cwd ?? world.repo, home: world.home },
     {
+      ...(call.exec ? { exec: call.exec } : {}),
       ...(call.journal ? { journal: call.journal } : {}),
       profilePath: world.profile,
       ...(call.items === undefined ? {} : { roleItems: call.items }),
       ...(native
         ? {
-            hostCapabilities: { cursor: "native" as const },
+            hostCapabilities: { cursor: "native" as const, "claude-code": "native" as const },
             sourceRoot: join(world.root, "catalog"),
           }
         : { sourceRoot: null, sourceSkills: world.sources }),

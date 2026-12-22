@@ -216,6 +216,10 @@ export function parseReceipt(text: string, path: string, scope?: Scope): Receipt
   if (!isValidReceipt(value) || (scope !== undefined && value.scope !== scope)) {
     throw new Error(`Invalid install receipt: ${path}`);
   }
+  // Older native receipts also listed the config file as an owned path.
+  for (const entry of Object.values(value.configKeys)) {
+    if (entry.claim) delete value.paths[entry.claim.file];
+  }
   return value;
 }
 

@@ -268,24 +268,22 @@ export async function envelopeRoleOps(
   const configs: NonNullable<AdapterPlan["configs"]> = [];
   if (input.kept.items !== undefined) {
     for (const role of CONFIG_ROLES) {
-      if (!items.some((item) => item.role === role)) {
-        // staleRoleEntryOps retires the native files for an empty inventory.
-        // Release their per-key receipts in the same journal transaction.
-        const target = destination({ ...input, role });
-        if (target) {
-          const file = join(pluginDir, target);
-          if (
-            input.options?.claims?.some((c) => c.package === input.kept.pluginId && c.file === file)
-          )
-            configs.push({ file, claims: [] });
-        }
+      const target = destination({ ...input, role });
+      const incoming = items.some((item) => item.role === role);
+      const file = target && join(pluginDir, target);
+      if (
+        !incoming &&
+        !input.options?.claims?.some(
+          (claim) => claim.package === input.kept.pluginId && claim.file === file,
+        )
+      )
         continue;
-      }
-      // Executable plugin routes still lack strict parity qualification.
-      if (input.options?.policy?.strict) throw new Error("strict projection rejected");
+      // An empty inventory retires registrations through the same key editor.
+      if (incoming && input.options?.policy?.strict) throw new Error("strict projection rejected");
       const request = { ...input, role };
       const registration = await configOps(request, pluginDir);
       configs.push(...registration.configs);
+      for (const config of registration.configs) written.add(config.file);
       ops.push(...registration.ops);
       notes.push(...registration.notes);
       for (const op of registration.ops) if (op.kind !== "host-exec") written.add(op.path);

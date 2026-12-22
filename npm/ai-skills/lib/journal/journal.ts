@@ -991,7 +991,6 @@ export class JournalTxn {
         item.base ?? dirname(op.path),
         op.config,
         true,
-        true,
       );
       report.kept.push(...notes);
       if (inverse) {

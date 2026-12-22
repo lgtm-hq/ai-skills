@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { removeSkills } from "../lib/gateway-commands.ts";
 import { removeFrom } from "./fixtures/repo-world.ts";
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -15,15 +17,16 @@ import { CHECKOUT_ROOT } from "../lib/paths.ts";
 const base = JSON.parse(
   await readFile(join(CHECKOUT_ROOT, "tests/fixtures/artifacts/golden/index.json"), "utf8"),
 );
-async function fixture(root: string, hook = false, blocking = false) {
+async function fixture(root: string, hook = false, blocking = false, server = "example") {
   const role = hook ? "lifecycle" : "integration";
-  const id = `fixture/${PLUGIN}:${role}/test`;
-  const source = join(root, role);
+  const name = server === "example" ? "test" : server;
+  const id = `fixture/${PLUGIN}:${role}/${name}`;
+  const source = join(root, role + server);
   await mkdir(source);
   const command = hook ? ["bash", "${CAPABILITY_ROOT}/start.sh"] : ["example-cli", "run"];
   const data = hook
     ? { event: "session-start", command, timeoutSeconds: 10, blocking }
-    : { server: "example", command, transport: "stdio" };
+    : { server, command, transport: "stdio" };
   const files: Record<string, string> = { "config.json": JSON.stringify(data) };
   if (hook) files["start.sh"] = "exit 99\n";
   for (const [name, content] of Object.entries(files)) await writeFile(join(source, name), content);
@@ -51,7 +54,7 @@ async function fixture(root: string, hook = false, blocking = false) {
     execSurface: { ...surface, launchers: classifyLaunchers(surface.commands) },
   };
   const index = { ...base, packages: [{ ...base.packages[0], capabilities: [cap] }] };
-  const item: KeptItem = { id, role, source, name: "test", index };
+  const item: KeptItem = { id, role, source, name, index };
   const grant = { capability: id, digest, origin, ...surface };
   return { item, grant };
 }
@@ -331,3 +334,157 @@ test.each([
   },
   30000,
 );
+
+test.each(["cursor", "claude-code"])(
+  "native %s keeps ownership by server across undo and compensation",
+  async (host) => {
+    await withWorld({}, async (world) => {
+      await writeCatalog(world);
+      const x = await fixture(world.root, false, false, "x");
+      const y = await fixture(world.root, false, false, "y");
+      await mkdir(dirname(world.profile), { recursive: true });
+      await writeFile(
+        world.profile,
+        JSON.stringify({
+          apiVersion: "ai-skills.dev/selection/v1",
+          policy: { apiVersion: "ai-skills.dev/policy/v1", trust: { grants: [x.grant, y.grant] } },
+        }),
+      );
+      const env = { home: world.home, cwd: world.repo };
+      const exec = async () => ({ status: 0, stdout: "ok", stderr: "" });
+      const install = (items = [x.item, y.item]) =>
+        installWith(world, {
+          agents: [host],
+          mode: "native-plugin",
+          scope: "user",
+          items,
+          exec,
+        });
+      const file =
+        host === "cursor"
+          ? join(world.home, ".cursor/plugins/local", PLUGIN, "mcp.json")
+          : join(world.home, ".ai-skills/native/claude-code", PLUGIN, ".mcp.json");
+      const servers = async () => JSON.parse(await readFile(file, "utf8")).mcpServers;
+      const warnings: string[] = [];
+      const remove = (fail = false) =>
+        removeSkills(
+          { agents: [], global: true, project: false, skills: [], yes: true },
+          {
+            lockEnvironment: env,
+            exec,
+            warn: (message) => warnings.push(message),
+            journal: {
+              afterOp() {
+                if (fail && !existsSync(file)) throw new Error("after config removal");
+              },
+            },
+          },
+        );
+      const claims = async () => {
+        const receipt = (await readReceipt("global", env))!;
+        expect(receipt.paths[file]).toBeUndefined();
+        return Object.values(receipt.configKeys)
+          .map(({ claim }) => [claim!.path[1], claim!.hash])
+          .sort();
+      };
+      await install([x.item]);
+      await install();
+      const expected = await claims();
+      expect(expected.map(([key]) => key)).toEqual(["x", "y"]);
+      await remove();
+      expect(existsSync(file)).toBe(false);
+      await rollbackGeneration({ scope: "global", env, exec });
+      expect(Object.keys(await servers()).sort()).toEqual(["x", "y"]);
+      await install();
+      expect(await claims()).toEqual(expected);
+      await expect(remove(true)).rejects.toThrow("after config removal");
+      await install();
+      expect(await claims()).toEqual(expected);
+      const crash = Bun.spawnSync(
+        [
+          process.execPath,
+          join(import.meta.dir, "fixtures/config-child.ts"),
+          JSON.stringify({ world, file }),
+        ],
+        { env: { ...process.env, HOME: world.home, AI_SKILLS_STATE_DIR: stateRoot(env) } },
+      );
+      expect(crash.success).toBe(false);
+      expect(existsSync(file)).toBe(false);
+      expect((await recoverState(env, { exec })).join(" ")).toContain("compensated");
+      await install();
+      expect(await claims()).toEqual(expected);
+      const values = await servers();
+      for (const order of [
+        ["x", "y"],
+        ["y", "x"],
+      ]) {
+        const mcpServers = Object.fromEntries(
+          order.map((k) => [k, Object.fromEntries(Object.entries(values[k]).reverse())]),
+        );
+        await writeFile(file, JSON.stringify({ mcpServers }, null, 2));
+        await install();
+        expect(await claims()).toEqual(expected);
+      }
+      await install([x.item]);
+      await rollbackGeneration({ scope: "global", env, exec });
+      expect(await claims()).toEqual(expected);
+      expect(Object.keys(await servers()).sort()).toEqual(["x", "y"]);
+      await install([]);
+      expect(await claims()).toEqual([]);
+      if (existsSync(file)) expect((await servers()) ?? {}).toEqual({});
+      await install();
+      values.x.command = "user-command";
+      await writeFile(file, JSON.stringify({ mcpServers: values }));
+      await expect(install()).rejects.toThrow("config drift");
+      await remove();
+      expect(await servers()).toEqual({ x: values.x });
+      expect(warnings.filter((line) => line.includes("config drift"))).toEqual([
+        "config drift: " + file + " x",
+      ]);
+    });
+  },
+  30000,
+);
+
+test("missing config engine leaves rollback available for retry", async () => {
+  await withWorld({}, async (world) => {
+    const { item, grant } = await fixture(world.root);
+    const env = { home: world.home, cwd: world.repo };
+    await mkdir(dirname(world.profile), { recursive: true });
+    await writeFile(
+      world.profile,
+      JSON.stringify({
+        apiVersion: "ai-skills.dev/selection/v1",
+        policy: { apiVersion: "ai-skills.dev/policy/v1", trust: { grants: [grant] } },
+      }),
+    );
+    await installWith(world, { agents: ["cursor"], scope: "user", items: [item] });
+    // Isolate the missing checkout in a child so other tests retain their real engine.
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `
+      import { mock } from "bun:test";
+      const paths = await import("./lib/paths.ts");
+      mock.module("./lib/paths.ts", () => ({ ...paths, CHECKOUT_ROOT: process.env.HOME }));
+      const { rollbackGeneration } = await import("./lib/journal/rollback.ts");
+      try { await rollbackGeneration({scope: "global", env: ${JSON.stringify(env)}}); }
+      catch (error) { console.error(error.message); process.exit(1); }
+    `,
+      ],
+      {
+        cwd: join(import.meta.dir, ".."),
+        env: { ...process.env, HOME: world.home, AI_SKILLS_STATE_DIR: stateRoot(env) },
+      },
+    );
+    expect(child.exitCode).toBe(1);
+    expect(child.stderr.toString()).toContain("config engine is missing");
+    expect(child.stderr.toString()).toContain("uv sync");
+    expect(child.stderr.toString()).not.toContain("ENOENT");
+    const file = join(world.home, ".cursor/mcp.json");
+    expect(existsSync(file)).toBe(true);
+    await rollbackGeneration({ scope: "global", env });
+    expect(existsSync(file)).toBe(false);
+  });
+});

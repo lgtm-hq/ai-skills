@@ -1,10 +1,4 @@
-import {
-  configMutation,
-  configImage,
-  retireConfig,
-  destination,
-  type Claim,
-} from "./adapters/config.ts";
+import { configMutation, configImage, retireConfig, destination } from "./adapters/config.ts";
 import { lstat, readdir, readlink, rmdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -66,7 +60,7 @@ import {
   resolveTrackedPath,
   unlinkDestSkillSymlink,
 } from "./adapters/shared/skill-explode.ts";
-import { mergeSharedIndexes } from "./adapters/envelope.ts";
+import { envelopeTarget, mergeSharedIndexes } from "./adapters/envelope.ts";
 import { nodeReadOnlyFs } from "./adapters/fs.ts";
 import type { AdapterPlan, CliRegistration, RepoContext } from "./adapters/types.ts";
 import {
@@ -625,26 +619,39 @@ export async function removeSkills(
       const claims = Object.values(session.receipt?.configKeys ?? {}).flatMap((entry) =>
         entry.claim ? [entry.claim] : [],
       );
-      // Native registrations are plugin-owned. Retain the whole-file ownership
-      // check on removal, but journal their keys just like loose registrations.
-      const nativeConfigs = new Map(
-        roleEntries
-          .filter(({ path }) => claims.some((c) => c.file === path))
-          .map(({ path, hash }) => [path, hash]),
-      );
-      const files = new Set(
-        claims
-          .filter(
-            (c) =>
-              selected.includes(c.package) &&
-              (nativeConfigs.has(c.file) || isLooseConfig(c, roleBase, scopeFromState(scope))),
-          )
-          .map((c) => c.file),
-      );
+      // Validate destinations independently of whole-file ownership. CLI plugins
+      // live under the home even when registered for a project.
+      const home = resolve(environment.home ?? homedir());
+      const files = new Map<string, string>();
+      for (const claim of claims) {
+        if (!selected.includes(claim.package)) continue;
+        const install = lock.plugins[claim.package]!.agents[claim.host];
+        if (!install) continue;
+        const context = {
+          host: claim.host,
+          role: claim.path[0] === "hooks" ? ("lifecycle" as const) : ("integration" as const),
+          scope: scopeFromState(scope),
+        };
+        if (install.projector === "native") {
+          const target = destination({ ...context, mode: "native-plugin" });
+          const root = install.root.startsWith("cli:")
+            ? join(
+                envelopeTarget(claim.host, context.scope, { home }, projectRoot?.cwd).root,
+                claim.package,
+              )
+            : install.root;
+          if (target && join(root, target) === claim.file) files.set(claim.file, home);
+        } else {
+          const target = destination({
+            ...context,
+            mode: context.scope === "user" ? "user-explode" : "repo-materialize",
+          });
+          if (target && join(roleBase, target) === claim.file) files.set(claim.file, roleBase);
+        }
+      }
       const configEdits = await Promise.all(
-        [...files].map(async (file) => {
-          const { original, expectHash, mode } = await configImage(nodeReadOnlyFs, roleBase, file);
-          if (nativeConfigs.has(file) && nativeConfigs.get(file) !== expectHash) return null;
+        [...files].map(async ([file, base]) => {
+          const { original, expectHash, mode } = await configImage(nodeReadOnlyFs, base, file);
           const result = retireConfig(
             file,
             original,
@@ -658,7 +665,7 @@ export async function removeSkills(
             op && {
               op,
               roots: [file],
-              base: roleBase,
+              base,
               origin: { adapter: "gateway", host: "", owner: "" },
             }
           );
@@ -697,7 +704,7 @@ export async function removeSkills(
             // file may lose its block; excluded output still never edits a
             // tracked file.
             ...(repo.output === "excluded"
-              ? [...files, ...markerFiles(selected, session.receipt)]
+              ? [...files.keys(), ...markerFiles(selected, session.receipt)]
               : []),
           ],
           repo,
@@ -732,7 +739,7 @@ export async function removeSkills(
               ...new Set(roleEntries.map(({ path }) => dirname(path))),
               ...(store.root ? [store.root] : []),
               // Shared files the gateway generated may go once empty.
-              ...files,
+              ...files.keys(),
               ...createdMarkerFiles(selected, session.receipt),
             ],
             ...(removalBase !== null ? { base: removalBase } : {}),
@@ -2066,14 +2073,4 @@ async function updateComposition(
     storeRoot: dependencies.storeRoot ?? defaultStoreRoot(scope, environment),
     version: entry.vendor === "lgtm-hq" ? getPackageVersion() : (baked?.version ?? entry.sha),
   };
-}
-
-function isLooseConfig(claim: Claim, base: string, scope: "user" | "project") {
-  const target = destination({
-    host: claim.host,
-    role: claim.path[0] === "hooks" ? "lifecycle" : "integration",
-    scope,
-    mode: scope === "user" ? "user-explode" : "repo-materialize",
-  });
-  return target !== null && join(base, target) === claim.file;
 }

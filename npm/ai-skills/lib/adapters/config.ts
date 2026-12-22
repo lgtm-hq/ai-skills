@@ -76,6 +76,23 @@ export function configSupport(request: Context, base: SupportReport): SupportRep
 }
 
 function engine(data: object): Edit {
+  try {
+    return runEngine(data);
+  } catch (error) {
+    if (
+      (error as NodeJS.ErrnoException).code === "ENOENT" ||
+      (error instanceof Error && error.message.startsWith("Packaged runtime is incomplete"))
+    ) {
+      throw new Error(
+        "The config engine is missing. Run `uv sync` in the checkout or reinstall ai-skills, then retry. Keep any pending journal for recovery.",
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+}
+
+function runEngine(data: object): Edit {
   // The checkout uses its pinned uv environment. Packaged adapters can only
   // use the adjacent engine. Neither PATH nor the working directory is trusted.
   const runtime = resolvePackagedRuntime({ env: {} });
@@ -138,10 +155,9 @@ export function retireConfig(
 }
 
 /** The engine also returns the inverse of an inverse, so rollback is journaled safely. */
-export function configMutation(file: string, expectHash: string | null, edit: Edit, shared = true) {
+export function configMutation(file: string, expectHash: string | null, edit: Edit) {
   const { config, text } = edit;
-  // Native plans also inventory unchanged files as plugin-owned output.
-  if (!config.keys.length && shared) return null;
+  if (!config.keys.length) return null;
   if (text === null) {
     return expectHash === null
       ? null
@@ -156,7 +172,8 @@ export function configMutation(file: string, expectHash: string | null, edit: Ed
     content,
     hash: sha256(content),
     mode: config.beforeMode,
-    ...(shared ? { shared: true as const, confined: true as const } : {}),
+    shared: true as const,
+    confined: true as const,
   };
 }
 
@@ -165,7 +182,6 @@ export async function undoConfig(
   base: string,
   undo: ConfigUndo,
   partial: boolean,
-  shared: boolean,
   simulated?: Uint8Array | null,
 ) {
   const image = await configImage(nodeReadOnlyFs, base, file);
@@ -186,7 +202,7 @@ export async function undoConfig(
     mode: original === null ? undo.beforeMode : image.mode,
   });
   return {
-    op: edit.config.keys.length ? configMutation(file, expectHash, edit, shared) : null,
+    op: configMutation(file, expectHash, edit),
     notes: edit.notes,
   };
 }
@@ -296,15 +312,8 @@ export async function configOps(input: PlanInput, base: string) {
       ops.push({ kind: "remove-owned", path, expectHash: hash });
     }
   }
-  const mutation = configMutation(file, image.expectHash, result, !native);
+  const mutation = configMutation(file, image.expectHash, result);
   if (mutation) {
-    if (
-      native &&
-      image.expectHash !== null &&
-      (input.options?.ownerOf?.[file] !== input.kept.pluginId ||
-        input.options?.ownedHashes?.[file] !== image.expectHash)
-    )
-      throw new Error("unowned or edited plugin config: " + file);
     if (mutation.kind === "write-file" && dirname(file) !== base)
       ops.push({ kind: "mkdir", path: dirname(file) });
     ops.push(mutation);

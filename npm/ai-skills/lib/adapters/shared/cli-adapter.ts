@@ -201,6 +201,7 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
         input.kept,
         marketplace,
         roleEntries.ops,
+        roleEntries.configs,
       );
       return withProjections(
         {

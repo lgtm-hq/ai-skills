@@ -251,7 +251,7 @@ export function isLegacyManifest(path: string, api: PlatformPath = nodePath): bo
 function ownedFiles(pluginDir: string, ops: Op[]): Record<string, string> {
   const files: Record<string, string> = {};
   for (const op of ops) {
-    if (op.kind === "write-file") {
+    if (op.kind === "write-file" && !op.shared) {
       files[relative(pluginDir, op.path).split(sep).join("/")] = op.hash;
     } else if (op.kind === "symlink") {
       files[relative(pluginDir, op.path).split(sep).join("/")] = sha256(`symlink:${op.target}`);
