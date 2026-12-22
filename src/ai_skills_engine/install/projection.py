@@ -1,9 +1,7 @@
 """Where managed user delivery projects each role, and what each host omits.
 
-Managed delivery always writes skills. Other roles land only where a host's
-``user-explode`` cell is ``supported`` in the adapter evidence
-(``npm/ai-skills/lib/adapters/<host>/roles.ts``): today only Cursor's
-specialist cell, written as a ``cursor-agent`` file under ``.cursor/agents``.
+Specialists use verified host directories. Executable trees occupy private
+directories. Only granted registrations enter shared host configuration.
 
 On a host without a target for a role, a kept capability of that role is
 omitted on that host and reported, together with every kept capability whose
@@ -18,6 +16,7 @@ from typing import Any
 import yaml
 
 from ai_skills_engine.frontmatter import split_frontmatter
+from ai_skills_engine.install.executable import TARGETS
 from ai_skills_engine.install.gateway import DIRECTORIES
 from ai_skills_engine.install.inventory import Inventory
 from ai_skills_engine.manifest.policy import requirement_reason
@@ -26,6 +25,14 @@ from ai_skills_engine.trust.frontmatter import parse_frontmatter
 # Role -> host -> home-relative directory, for supported user-explode cells.
 ROLE_DIRECTORIES: Mapping[str, Mapping[str, str]] = {
     "specialist": {"cursor": ".cursor/agents"},
+    **{
+        role: {
+            host: f".ai-skills/executables/{host}/{role}"
+            for host, targets in TARGETS.items()
+            if role in targets
+        }
+        for role in ("integration", "lifecycle")
+    },
 }
 # Frontmatter keys that restrict a specialist; cursor-agent carries none.
 _RESTRICTIONS = ("tools", "disallowedTools", "permissionMode")
@@ -121,10 +128,10 @@ def omissions(
     direct: dict[str, str] = {}
     for key in kept:
         role = inventory.capabilities[key]["role"]
-        if role_directory(role=role, host=host) is None:
-            direct[key] = _unsupported(role=role, host=host)
-        elif key in refused:
+        if key in refused:
             direct[key] = refused[key]
+        elif role_directory(role=role, host=host) is None:
+            direct[key] = _unsupported(role=role, host=host)
     omitted = dict(direct)
     for key in kept:
         if key in omitted:

@@ -1,3 +1,5 @@
+import { isConfig } from "./adapters/config.ts";
+import { readConfigRules } from "./profile.ts";
 import { existsSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import type { rm } from "node:fs/promises";
@@ -994,7 +996,9 @@ export async function install(
   // package's skills (when it has any) and each role item.
   checkCatalogPackage(policy, vendor?.repo ?? "lgtm-hq/ai-skills", [
     ...(selectedOptions.skills.length > 0 ? ["skill"] : []),
-    ...(extras.roleItems ?? []).map((item) => item.role),
+    ...(extras.roleItems ?? [])
+      .filter((item) => !isConfig(item.role) || !item.index || options.unmanaged)
+      .map((item) => item.role),
   ]);
   const scope = resolveScope(selectedOptions);
   const scopedOptions = {
@@ -1210,6 +1214,8 @@ export async function install(
     // (tracked paths, exclude file, its ai-skills.yaml policy) before planning.
     const repo = lanes.explode.length > 0 ? projectRepo : null;
     const composition: InstallComposition = {
+      policy,
+      configRules: [...(policy.configRules ?? []), ...(await readConfigRules(profilePath))],
       allowMarkerBlock: Boolean(scopedOptions.allowMarkerBlock),
       // Accepted semantic losses come from the repository's committed answers.
       projection: projectRepo?.projection ?? [],

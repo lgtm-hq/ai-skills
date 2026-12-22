@@ -1712,9 +1712,13 @@ def _assert_canonical_plugin_tree(*, plugin_dir: Path, plugin: VendorPlugin) -> 
             undeclared top-level paths, extra adapter files, or
             non-markdown agent files.
     """
+    from ai_skills_engine.registry.plugin_bake import check_executables
+
+    check_executables(plugin_dir, plugin)
     unexpected = sorted(
         child.name
         for child in plugin_dir.iterdir()
+        if child.name != "capabilities"
         if child.name not in _PLUGIN_TOP_LEVEL
         and child.name not in {PurePosixPath(path).name for path in plugin.extra_files}
     )

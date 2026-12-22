@@ -9,6 +9,10 @@ from dataclasses import dataclass
 PLUGIN_ROOT_RESERVED_NAMES = frozenset(
     {
         "plugin.json",
+        "capabilities",
+        "hooks",
+        ".mcp.json",
+        "mcp.json",
         "skills",
         "agents",
         ".claude-plugin",
@@ -39,4 +43,6 @@ class VendorPlugin:
     extra_skills: tuple[str, ...] = ()
     extra_files: tuple[str, ...] = ()
     rename_skills: tuple[tuple[str, str], ...] = ()
+    lifecycle: str | None = None
+    integration: str | None = None
     agents: tuple[str, ...] = ()

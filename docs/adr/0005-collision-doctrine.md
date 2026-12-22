@@ -40,11 +40,17 @@ Keep three content classes:
    content fails the plan without an explicit persisted resolution;
    identical unowned content follows class 1.
 
-Configuration entries, including MCP servers and hooks, are owned by
-key. A conflicting key fails the plan unless a persisted `overrides:`
-declaration resolves it. Non-interactive runs (`-y` and CI included)
-replay declarations or fail with the report. The interactive prompt
-writes the same declarations for keep-both / pick-one decisions.
+### Configuration defaults
+
+An MCP server owns its server key. A hook owns its event and the fingerprint
+of one registration in that event's array. Even an identical unowned entry
+requires an explicit decision. A conflict stops the plan and prints a
+[configuration override](../artifacts.md#installing-hooks-and-mcp-servers).
+Install and update replay `overrides.config` from the consumer manifest or
+selection profile. Use `rename` with an alias for an MCP server, `keep-existing`
+to skip the incoming registration or `replace-owned` to take over a key whose
+current hash still matches its receipt. A hook cannot change events to avoid
+a collision. None of these decisions grants trust.
 
 Removal deletes only owned content whose current hash matches the
 recorded hash. Matching a name or alias alone never authorizes removal.

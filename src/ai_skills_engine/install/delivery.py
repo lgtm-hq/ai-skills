@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import stat
+import sys
+from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -12,7 +14,15 @@ from typing import Any
 from ai_skills_engine.atomic_write import atomic_write
 from ai_skills_engine.install.codex import envelope, plugin
 from ai_skills_engine.install.codex import host as codex_host
+from ai_skills_engine.install.config_keys import Config, decisions
 from ai_skills_engine.install.errors import InstallError
+from ai_skills_engine.install.executable import (
+    FILES,
+    TARGETS,
+    loss,
+    project,
+    verified_entries,
+)
 from ai_skills_engine.install.gateway import (
     DIRECTORIES,
     Gateway,
@@ -24,7 +34,7 @@ from ai_skills_engine.install.gateway import (
 )
 from ai_skills_engine.install.inventory import merge_indexes
 from ai_skills_engine.install.legacy import select_packages
-from ai_skills_engine.install.payload import role_documents, skills
+from ai_skills_engine.install.payload import executable_files, role_documents, skills
 from ai_skills_engine.install.plan import Plan, Request
 from ai_skills_engine.install.policy import Policy
 from ai_skills_engine.install.profile import (
@@ -67,7 +77,7 @@ def _path(profile: Path, name: str) -> Path:
     """Confine journal entries to host directories and the profile."""
     if name == "@profile":
         return profile
-    if not any(
+    if name not in FILES and not any(
         name.startswith(prefix + "/") for prefix in (*managed_prefixes(), envelope.ROOT)
     ):
         raise InstallError(f"invalid managed path: {name}")
@@ -138,6 +148,26 @@ def _link_restore(
     return restore, directories
 
 
+def _restore_configs(profile: Path, records: dict[str, Any], *, partial: bool) -> None:
+    """Replay guarded inverses against fresh host bytes, skipping edited keys."""
+    for name, record in records.items():
+        if name not in FILES:
+            raise InstallError("invalid config rollback path")
+        path = _path(profile, name)
+        actual = _read(path)
+        edit = Config(name, actual.data if actual else None, [])
+        edit.restore(record, partial=partial)
+        for message in edit.drift:
+            print(f"rollback skipped edited key: {message}", file=sys.stderr)
+        if not edit.undo:
+            continue
+        data = edit.render()
+        if _read(path) != actual:
+            raise InstallError(f"config changed during rollback: {path}")
+        mode = actual.mode if actual else record["beforeMode"]
+        _write(path, _Image(data, mode) if data is not None else None)
+
+
 def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
     """Preflight every postimage before restoring any preimage."""
     records = load_object(journal.read_bytes(), source=str(journal))
@@ -156,13 +186,15 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
             raise InstallError("missing skill rename journal entry")
         move.check_files(roots[move.target], records)
     links, directories = _link_restore(records, partial=partial)
+    configs = records.pop("@configs", {})
     native = records.pop("@native", None)
     preserve = records.pop("@preserveMarketplace", False)
     transition = None
     restore = {}
     for name, record in records.items():
         if (
-            not isinstance(record, dict)
+            name in FILES
+            or not isinstance(record, dict)
             or set(record)
             not in (
                 {"before", "after"},
@@ -234,6 +266,7 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
         journal = journal.rename(profile.with_suffix(".pending"))
     if transition:
         transition.detach(partial=partial)
+    _restore_configs(profile, configs, partial=partial)
     restore_profile = profile in restore
     previous = restore.pop(profile, None)
     for path, data in restore.items():
@@ -294,6 +327,7 @@ def _commit(
     path: Path,
     profile: Profile,
     changes: Changes,
+    edits: dict[str, Config],
     links: Links | None = None,
     moves: tuple[Rename, ...] = (),
 ) -> None:
@@ -313,13 +347,21 @@ def _commit(
             "afterMode": after.mode if after else 0o644,
         }
         for name, (before, after) in changes.items()
-        if before != after or any(name.startswith(m.target + "/") for m in moves)
+        if name not in FILES
+        and (before != after or any(name.startswith(m.target + "/") for m in moves))
     }
-    if not records:
+    if not records and not any(edit.undo for edit in edits.values()):
         return
     if "@profile" not in records:
         raise InstallError("destination changes need a new receipt")
     journal: dict[str, Any] = {**records, "@links": links} if links else records
+    configs = {
+        name: edit.journal(before.mode if (before := changes[name][0]) else 0o600)
+        for name, edit in edits.items()
+        if edit.undo
+    }
+    if configs:
+        journal["@configs"] = configs
     if moves:
         journal["@renames"] = [asdict(move) for move in moves]
     transition = plugin.Transition.plan(load_profile(path), profile)
@@ -393,6 +435,8 @@ def _changes(
     for name in sorted({relocate(item, forward) for item in touched}):
         # A checked legacy link is detached once, before writing any child.
         detached = any(name.startswith(link + "/") for link in links)
+        if name in FILES:
+            raise InstallError("config files require key ownership")
         before = None if detached else _read(_path(path, relocate(name, reverse)))
         if name in old:
             digest, mode = old[name]
@@ -481,6 +525,70 @@ def _marketplace(
                 }
 
 
+def _configs(
+    path: Path, previous: Receipts, selected: set[tuple[str, str]], names: set[str]
+) -> tuple[dict[str, Config], Changes]:
+    """Plan all owners together against one preimage per shared file."""
+    claims = [
+        claim for record in previous.values() for claim in record.get("configKeys", [])
+    ]
+    names.update(
+        c["file"]
+        for c in claims
+        if c["file"] in FILES and (c["package"], c["host"]) in selected
+    )
+    edits = {}
+    changes: Changes = {}
+    for name in sorted(names):
+        if name not in FILES:
+            raise InstallError("unsafe config receipt")
+        before = _read(_path(path, name))
+        edits[name] = Config(
+            name,
+            before.data if before else None,
+            deepcopy([c for c in claims if c["file"] == name]),
+        )
+        edits[name].updating = {
+            package
+            for package, host in selected
+            if name in TARGETS.get(host, {}).values()
+        }
+        changes[name] = (before, None)
+    return edits, changes
+
+
+def _finish_configs(
+    edits: dict[str, Config],
+    changes: Changes,
+    selected: set[tuple[str, str]],
+    receipts: Receipts,
+) -> None:
+    """Commit per-key claims and include the shared files in the same journal."""
+    for name, edit in edits.items():
+        edit.retire(selected)
+        for message in edit.drift:
+            print(message, file=sys.stderr)
+        before, _ = changes[name]
+        data = edit.render()
+        changes[name] = (
+            before,
+            (
+                _Image(data, before.mode if before else 0o600)
+                if data is not None
+                else None
+            ),
+        )
+        for package, record in receipts.items():
+            kept = [c for c in record.get("configKeys", []) if c["file"] != name]
+            kept.extend(c for c in edit.claims if c["package"] == package)
+            if kept:
+                record["configKeys"] = sorted(
+                    kept, key=lambda c: (c["file"], c["path"])
+                )
+            else:
+                record.pop("configKeys", None)
+
+
 def _project(
     request: Request,
     result: Plan,
@@ -490,7 +598,14 @@ def _project(
     gateway: Gateway,
     *,
     default: bool,
-) -> tuple[Profile, Changes, Links, tuple[Rename, ...], dict[str, dict[str, str]]]:
+) -> tuple[
+    Profile,
+    Changes,
+    dict[str, Config],
+    Links,
+    tuple[Rename, ...],
+    dict[str, dict[str, str]],
+]:
     """Build the complete operation set without mutating destinations.
 
     A kept capability a host cannot receive is omitted on that host with
@@ -505,7 +620,7 @@ def _project(
         for key, item in projected.items()
         if isinstance(item, str)
     }
-    receipts = dict(result.profile.receipts)
+    receipts = deepcopy(dict(result.profile.receipts))
     modes = dict(profile.modes)
     previous = dict(profile.receipts)
     payloads: dict[str, _Image] = {}
@@ -556,10 +671,50 @@ def _project(
                 scope="user",
                 roles={inventory.capabilities[key]["role"] for key in ids},
             )
+    executables = {
+        package.id: {
+            item["id"]: (item["role"], verified_entries(item, tree), tree)
+            for item, tree in executable_files(request.artifacts, package, kept)
+        }
+        for package, _ in targets
+    }
+    losses = {
+        host: {
+            key: reason
+            for records in executables.values()
+            for key, (role, payload, _) in records.items()
+            if key in ids and (reason := loss(host, role, payload))
+        }
+        for host, ids in delivered.items()
+    }
+    if policy.strict and any(losses.values()):
+        raise InstallError(f"strict projection rejected: {losses}")
     omitted = {
-        host: omissions(inventory=inventory, kept=ids, host=host, refused=refused)
+        host: omissions(
+            inventory=inventory,
+            kept=ids,
+            host=host,
+            refused={**refused, **losses[host]},
+        )
         for host, ids in sorted(delivered.items())
     }
+    selected = {(package.id, host) for package, hosts in targets for host in hosts}
+    names = {
+        TARGETS[host][role]
+        for package, host in selected
+        for key, (role, _, _) in executables[package].items()
+        if key not in omitted[host] and modes[host] != "native-plugin"
+    }
+    rules = (
+        decisions(request.repo_root, profile.config)
+        if any(executables.values())
+        else []
+    )
+    edits, config_changes = _configs(request.profile_path, previous, selected, names)
+    for package_id, host in selected:
+        for identity, (kind, _, _) in executables[package_id].items():
+            if identity not in omitted[host] and modes[host] != "native-plugin":
+                edits[TARGETS[host][kind]].incoming.add(identity)
     for package, hosts in targets:
         native = [_NATIVE[host] for host in hosts if modes[host] == "native-plugin"]
         files: dict[str, str] = {}
@@ -575,6 +730,47 @@ def _project(
             for key, data in sorted(specialists[package.id].items())
             if isinstance(data, bytes)
         ]
+        native_config = (
+            Config(envelope.directory(package.id) + "/.mcp.json", None, [])
+            if native
+            else None
+        )
+        for identity, (kind, registrations, tree) in executables[package.id].items():
+            for host in hosts:
+                if identity in omitted[host]:
+                    continue
+                directory = (
+                    envelope.directory(package.id) + "/payloads"
+                    if modes[host] == "native-plugin"
+                    else role_directory(role=kind, host=host)
+                )
+                prefix = f"{directory}/{identity.replace(':','/')}"
+                edit = (
+                    native_config
+                    if native_config and modes[host] == "native-plugin"
+                    else edits[TARGETS[host][kind]]
+                )
+                for registration in registrations:
+                    key_name, value = project(host, registration, Path.home() / prefix)
+                    edit.put(
+                        host=host,
+                        owner=identity,
+                        package=package.id,
+                        key=key_name,
+                        value=value,
+                        hook=kind == "lifecycle",
+                        rules=rules,
+                    )
+                if any(
+                    c["owner"] == identity
+                    and package.id in edit.wanted.get(tuple(c["path"]), set())
+                    for c in edit.claims
+                ):
+                    for relative_name, (content, permissions) in tree.items():
+                        target = f"{prefix}/{relative_name}"
+                        payloads[target] = _Image(content, permissions)
+                        files[target] = "sha256:" + hashlib.sha256(content).hexdigest()
+                        path_modes[target] = permissions
         for key, role, name, data, mode in entries:
             image = _Image(data, mode)
             digest = "sha256:" + hashlib.sha256(data).hexdigest()
@@ -591,6 +787,13 @@ def _project(
                     raise InstallError(f"destination collision: {relative}")
                 files[relative] = digest
                 path_modes[relative] = mode
+        if native_config and native_config.claims:
+            native_config.retire(selected)
+            content = native_config.text.encode()
+            files[native_config.name] = "sha256:" + hashlib.sha256(content).hexdigest()
+            path_modes[native_config.name] = 0o644
+            payloads[native_config.name] = _Image(content)
+            receipts[package.id]["configKeys"] = native_config.claims
         for route in native:
             manifest, data, registration = route.plan(
                 package.id, package.digest, files, previous
@@ -630,6 +833,8 @@ def _project(
     changes = _changes(
         request.profile_path, previous, receipts, touched, payloads, links, moves
     )
+    _finish_configs(edits, config_changes, selected, receipts)
+    changes.update(config_changes)
     following = replace(
         result.profile,
         receipts=receipts,
@@ -639,6 +844,7 @@ def _project(
     return (
         following,
         changes,
+        edits,
         links,
         moves,
         {key: item for key, item in omitted.items() if item},
@@ -681,7 +887,7 @@ def deliver(
         "native-plugin",
     ):
         raise InstallError("managed artifact delivery requires --scope user")
-    following, changes, links, moves, omitted = _project(
+    following, changes, edits, links, moves, omitted = _project(
         request, result, profile, policy, source, gateway, default=default
     )
     transition = plugin.Transition.plan(profile, following)
@@ -700,7 +906,7 @@ def deliver(
                 raise InstallError("profile changed during install, retry")
             if gateway != pending_imports(profile):
                 raise InstallError("gateway ownership changed during install, retry")
-            _commit(request.profile_path, following, changes, links, moves)
+            _commit(request.profile_path, following, changes, edits, links, moves)
     return replace(
         result,
         profile=following,
@@ -732,7 +938,7 @@ def remove(
     """
     check_journal(path)
     profile = load_profile(path)
-    receipts = dict(profile.receipts)
+    receipts = deepcopy(dict(profile.receipts))
     artifacts = dict(profile.artifacts)
     touched: set[str] = set()
     removed: list[tuple[str, str]] = []
@@ -761,6 +967,12 @@ def remove(
             touched.add(name)
         if remaining:
             receipts[key] = {**record, "hosts": remaining, "paths": retained}
+            if "configKeys" in record:
+                receipts[key]["configKeys"] = [
+                    claim
+                    for claim in record["configKeys"]
+                    if claim["host"] not in selected
+                ]
             for host in selected & _NATIVE.keys():
                 receipts[key].pop(host, None)
                 receipts[key]["mode"] = "user-explode"
@@ -775,6 +987,9 @@ def remove(
     payloads: dict[str, _Image] = {}
     _marketplace(dict(profile.receipts), receipts, touched, payloads)
     changes = _changes(path, dict(profile.receipts), receipts, touched, payloads, {})
+    edits, config_changes = _configs(path, dict(profile.receipts), set(removed), set())
+    _finish_configs(edits, config_changes, set(removed), receipts)
+    changes.update(config_changes)
     following = replace(profile, receipts=receipts, artifacts=artifacts)
     if transition := plugin.Transition.plan(profile, following):
         transition.inspect()
@@ -782,5 +997,5 @@ def remove(
         with profile_lock(path):
             if profile != load_profile(path):
                 raise InstallError("profile changed during remove, retry")
-            _commit(path, following, changes)
+            _commit(path, following, changes, edits)
     return removed

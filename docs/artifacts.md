@@ -510,8 +510,8 @@ Rebuild older indexes containing these roles to supply the required
 Review the local catalog with `sk plan --artifacts DIR`. The command reads
 `index.json` without executing commands or contacting endpoints. It shows
 new entries and a pasteable repository policy for each missing or stale grant.
-Install and update independently check the verified embedded index. Approval
-does not yet project executable roles into host configuration.
+Install and update independently check the verified embedded index. Missing
+or stale grants leave the capability `policy-blocked`.
 
 ```sh
 sk plan --artifacts dist/artifacts
@@ -547,6 +547,93 @@ Standalone policy and profile policy use `apiVersion: ai-skills.dev/policy/v1`
 alongside `trust`. Any `trust: forbid`, disallowed role or denied origin
 overrides all grants. A vendor manifest containing a trust block fails
 validation. Keep consumer grants out of published vendor manifests.
+
+### Installing hooks and MCP servers
+
+Declare a lifecycle directory containing `hooks.json` and the scripts it uses.
+The directory has one digest. This example runs a script when a session starts.
+
+```json
+{
+  "event": "session-start",
+  "command": ["bash", "${CAPABILITY_ROOT}/start.sh"],
+  "blocking": false,
+  "timeoutSeconds": 10
+}
+```
+
+The other events are `prompt-submit`, `pre-tool`, `post-tool` and `stop`.
+A tool hook may include a `matcher`. Use a bare interpreter or invoke a script
+directly. File arguments must start with `${CAPABILITY_ROOT}/` and stay inside
+the directory. Validation rejects absolute paths and traversal.
+
+An integration can declare a local command or an HTTP endpoint. For HTTP,
+set `transport` to `http` and supply `url` in place of `command`. Reference
+secrets by environment variable name. The installer never expands them.
+
+```json
+{
+  "server": "example",
+  "transport": "stdio",
+  "command": ["example-cli", "serve"],
+  "env": { "EXAMPLE_KEY": "${env:EXAMPLE_KEY}" }
+}
+```
+
+For a mapped vendor package, set `lifecycle: hooks/hooks.json` and
+`integration: .mcp.json` relative to the vendor root. The importer translates
+Claude command hooks and named MCP servers. The compatibility bake stores
+declared payloads under `capabilities/` so a host cannot auto-load them
+before approval. Fetch, bake and install never run a payload.
+
+| Host        | User files                                      | Project files in the TypeScript gateway     |
+| ----------- | ----------------------------------------------- | ------------------------------------------- |
+| Claude Code | `~/.claude/settings.json` and `~/.claude.json`  | `.claude/settings.json` and `.mcp.json`     |
+| Cursor      | `~/.cursor/hooks.json` and `~/.cursor/mcp.json` | `.cursor/hooks.json` and `.cursor/mcp.json` |
+| Codex       | `~/.codex/config.toml` for MCP                  | Unavailable                                 |
+
+The managed launcher uses user scope. The gateway can include registrations in
+Claude Code and Cursor user plugins. Managed Codex native plugins require an
+explicit mode for MCP. Discovery alone does not establish invocation. Consult
+the [parity matrix](parity/matrix.yaml) for qualification. The gateway lacks
+adapters for Codex hooks and project-level Codex MCP servers.
+A host that cannot preserve a matcher or veto behavior
+gets a `partial` result. The installer omits that capability and never maps it
+to a different event. Strict projection rejects unverified or lossy routes.
+
+A conflict stops installation and prints a decision you can add to the
+consumer's `ai-skills.yaml` or selection profile. For example, to keep a local
+server and install a second one under another name, use the following rule.
+
+```yaml
+overrides:
+  config:
+    - target: { host: cursor, kind: mcp-server, key: example }
+      capability: acme/tools:integration/example
+      resolution: rename
+      alias: tools-example
+```
+
+Use `keep-existing` without an alias to skip a registration. Use
+`replace-owned` only for an entry that still matches an ai-skills receipt.
+Hooks use `kind: hook` and the host event name as the key. A hook cannot be
+renamed. Update replays the same decisions.
+
+Receipts record the file, server key or event and registration fingerprint,
+capability, written hash and previous hash. Removal and rollback preserve
+edited entries and report drift. Rollback skips each changed registration
+and continues with the remaining keys and files. Crash recovery uses the same
+checks. The journal stores only the managed changes to shared host files,
+so unrelated settings stay in place even when the host rewrites them.
+
+Rollback restores hook registrations and MCP servers at their saved list
+positions in JSON. Codex restores a TOML table after its previous neighbour,
+before its next neighbour if the previous one is gone, or at the end if both
+are gone. Adding a user entry can shift a restored entry by one place.
+Unrelated edits do not count as drift. If removal
+keeps an edited payload, move the named file aside before reinstalling.
+Cursor can reuse a plugin directory containing only `mcp.json` and
+`hooks/hooks.json`. Your own entries remain protected in both files.
 
 ## Host envelopes
 

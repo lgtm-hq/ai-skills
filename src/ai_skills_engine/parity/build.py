@@ -41,6 +41,9 @@ def adapter_digest(root: Path, host: str) -> str:
         engine / name
         for name in ("projection.py", "delivery.py", "gateway.py", "skill_renames.py")
     )
+    files.update(engine.glob("config_*.py"))
+    files.update(engine.glob("executable.py"))
+    files.update(engine.parent.glob("executables.py"))
     sources = {
         p.relative_to(root).as_posix(): digest_bytes(p.read_bytes())
         for p in sorted(files)

@@ -27,14 +27,24 @@ def _supported(policy: Policy, items: list[Mapping[str, Any]]) -> None:
     """Require a current verified cell and preservation of each selected skill."""
     policy.require_modes("codex", {"native-plugin"})
     if not items or any(
-        item["role"] != "skill" or item["hostAttributes"] for item in items
+        item["role"] not in {"skill", "integration"} or item["hostAttributes"]
+        for item in items
     ):
         raise InstallError(
             "Codex native-plugin cannot preserve selected roles or host restrictions"
         )
-    runtime.require_parity(
-        host="codex", roles={"skill"}, mode="native-plugin", scope="user", verified=True
-    )
+    if any(item["role"] == "skill" for item in items):
+        runtime.require_parity(
+            host="codex",
+            roles={"skill"},
+            mode="native-plugin",
+            scope="user",
+            verified=True,
+        )
+    if policy.strict and any(item["role"] == "integration" for item in items):
+        raise InstallError(
+            "partial: Codex native MCP discovery does not verify invocation"
+        )
     if not host.probe():
         raise InstallError("Codex plugin marketplace unavailable")
 
@@ -55,6 +65,9 @@ class Adapter:
         self, policy: Policy, items: list[Mapping[str, Any]], *, required: bool
     ) -> bool:
         """Permit fallback only for a new, implicit choice of mode."""
+        # Only an explicit route may use discovery-only MCP evidence.
+        if not required and any(item["role"] == "integration" for item in items):
+            return False
         try:
             _supported(policy, items)
         except InstallError:
@@ -179,7 +192,10 @@ class State:
             skills = {}
             for path, digest in record["paths"].items():
                 if path.startswith(envelope.ROOT + "/"):
-                    if path.startswith(prefix + "skills/"):
+                    if (
+                        path.startswith((prefix + "skills/", prefix + "payloads/"))
+                        or path == prefix + ".mcp.json"
+                    ):
                         skills[path] = digest
                     elif path not in (envelope.MARKET, prefix + envelope.MANIFEST):
                         raise InstallError("invalid Codex source path")

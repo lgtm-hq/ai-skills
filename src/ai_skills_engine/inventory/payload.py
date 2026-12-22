@@ -1,12 +1,12 @@
 """Safe payload paths and deterministic byte/mode hashing."""
 
 import hashlib
-import json
 import stat
 from pathlib import Path, PurePosixPath
 
 from ai_skills_engine.inventory.payload_file import PayloadFile
 from ai_skills_engine.registry.safe_tree import contained_path, walk_files
+from ai_skills_engine.tree import tree_hash
 
 
 def source_path(*, root: Path, relative: str) -> Path:
@@ -75,6 +75,4 @@ def tree_digest(payload: tuple[PayloadFile, ...]) -> str:
         SHA-256 of compact ASCII JSON triples.
     """
     triples = [(str(item.path), item.sha256, item.mode) for item in payload]
-    return hashlib.sha256(
-        json.dumps(triples, separators=(",", ":")).encode()
-    ).hexdigest()
+    return tree_hash(triples)

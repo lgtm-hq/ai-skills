@@ -8,10 +8,10 @@ from ai_skills_engine.artifacts.format import (
     ARTIFACT_FORMAT,
     Files,
     digest,
-    files_digest,
     validate_index,
 )
 from ai_skills_engine.artifacts.snapshot import package_version
+from ai_skills_engine.tree import files_digest
 
 
 def build_index(

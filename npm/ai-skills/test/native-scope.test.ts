@@ -22,6 +22,7 @@ import { applyPlan } from "../lib/adapters/execute.ts";
 import { nodeReadOnlyFs } from "../lib/adapters/fs.ts";
 import { nativeRecordRefusal } from "../lib/adapters/shared/cli-registrations.ts";
 import {
+  cliUninstallOp,
   directoryIdentity,
   pinnedExecRoot,
   runHostCommand,
@@ -33,7 +34,7 @@ import type { AdapterPlan, Op, ReadOnlyFs } from "../lib/adapters/types.ts";
 import { removeLockedAgentProjection, runDoctor } from "../lib/doctor.ts";
 import { removeSkills, updateSkills } from "../lib/gateway-commands.ts";
 import { batchesFromCliOptions, install } from "../lib/install.ts";
-import { readReceipt } from "../lib/journal/receipts.ts";
+import { readReceipt, writeReceipt } from "../lib/journal/receipts.ts";
 import { recoverState } from "../lib/journal/recover.ts";
 import { rollbackGeneration } from "../lib/journal/rollback.ts";
 import { arePluginEntriesValid, hashFile } from "../lib/lockfile.ts";
@@ -48,6 +49,12 @@ import { editState, readState, skillSources, writeLegacyLock } from "./fixtures/
  * side effect, keep each scope's marketplace apart, record the registration
  * and reuse it (with its project root) on remove, rollback and recovery.
  */
+
+test("project uninstall planning rejects a missing project root", () => {
+  expect(() => cliUninstallOp("claude-code", "review", { hostScope: "project" })).toThrow(
+    "a project-scoped registration needs its project root",
+  );
+});
 
 const claude = {
   agents: ["claude-code"],
@@ -1684,4 +1691,63 @@ describe("round 8", () => {
       }
     },
   );
+});
+
+test("Claude removal transfers the shared marketplace and rollback restores both plugins", async () => {
+  const env = { cwd: projectA, home };
+  for (const bundle of ["review", "git-pr"] as const) {
+    const skills = bundleCatalog.groups[bundle].skills;
+    const sourceSkills = await skillSources(skills, join(root, bundle));
+    await install({ ...claude, ...USER, bundle, skills }, forbidSkillsCli, undefined, env, {
+      exec,
+      sourceSkills,
+      warn: () => {},
+    });
+  }
+  const envelope = envelopeTarget("claude-code", "user", { home, realHome }).root;
+  const path = join(envelope, ".claude-plugin/marketplace.json");
+  const original = await readFile(path, "utf8");
+  const remove = (skills: string[]) =>
+    removeSkills({ ...USER, agents: [], skills, yes: true }, { exec, lockEnvironment: env });
+  await remove(["git-pr"]);
+  const remaining = JSON.parse(await readFile(path, "utf8"));
+  expect(remaining.plugins.map((entry: { name: string }) => entry.name)).toEqual(["review"]);
+  expect((await readReceipt("global", env))!.paths[path]?.owner).toBe("review");
+  await rollbackGeneration({ scope: "global", env, exec });
+  expect(await readFile(path, "utf8")).toBe(original);
+  await remove([]);
+  await expect(access(path)).rejects.toThrow("ENOENT");
+});
+
+test("linked native root permits review lifecycle but refuses links beneath it", async () => {
+  const target = join(root, "elsewhere-native");
+  await mkdir(target);
+  await mkdir(join(home, ".ai-skills"));
+  await symlink(target, join(home, ".ai-skills/native"));
+  const plugin = join(target, "claude-code/review");
+  await installClaude(USER, projectA);
+  await installClaude(USER, projectA, ["lint"]);
+  expect(await exists(join(plugin, "skills/lint/SKILL.md"))).toBe(true);
+  await rename(plugin, join(root, "moved"));
+  await symlink(join(root, "moved"), plugin);
+  await expect(remove(USER, projectA)).rejects.toThrow("symlinked directory");
+  expect(uninstalls()).toEqual([]);
+  await rm(plugin);
+  await rename(join(root, "moved"), plugin);
+  // A pre-fix receipt uses the logical spelling of the linked root.
+  const env = { home, cwd: projectA };
+  const old = (await readReceipt("global", env))!;
+  const resolved = await realpath(target);
+  old.paths = Object.fromEntries(
+    Object.entries(old.paths).map(([path, owned]) => [
+      join(home, ".ai-skills/native", relative(resolved, path)),
+      owned,
+    ]),
+  );
+  await writeReceipt(old, env);
+  await remove(USER, projectA);
+  expect(await exists(plugin)).toBe(false);
+  expect((await readReceipt("global", { home, cwd: projectA }))!.paths).toEqual({});
+  await installClaude(USER, projectA);
+  expect(await exists(join(plugin, "skills/test/SKILL.md"))).toBe(true);
 });

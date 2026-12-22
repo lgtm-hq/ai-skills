@@ -38,6 +38,7 @@ export async function readProfilePolicy(path: string): Promise<PolicyDocument | 
         "policy",
         "receipts",
         "gatewayImports",
+        "overrides",
       ].includes(key)
     ) {
       throw new Error(`${path}: unknown profile key ${key}`);
@@ -360,4 +361,12 @@ function parseModes(raw: unknown, path: string): Record<string, Mode> {
     modes[host] = mode;
   }
   return modes;
+}
+
+/** Persisted consumer answers are validated by the shared config editor. */
+export async function readConfigRules(path: string): Promise<unknown[]> {
+  const value = (await loadDocument(path))?.toJS()?.overrides?.config;
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error("invalid overrides.config");
+  return value;
 }

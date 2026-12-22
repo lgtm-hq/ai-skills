@@ -68,12 +68,14 @@ export interface Receipt {
     policy: string | null;
   };
   paths: Record<string, OwnedPath>;
-  /** Configuration keys owned by key; no adapter writes configuration yet. */
   /**
    * Content owned by key (marker blocks). `created` records that the gateway
    * created the shared file, so it may go once nothing else is left in it.
    */
-  configKeys: Record<string, { owner: string; hash: string; created?: true }>;
+  configKeys: Record<
+    string,
+    { owner: string; hash: string; created?: true; claim?: import("../adapters/config.ts").Claim }
+  >;
   registrations: HostRegistration[];
   aliases: Record<string, string>;
   /**
@@ -213,6 +215,10 @@ export function parseReceipt(text: string, path: string, scope?: Scope): Receipt
   }
   if (!isValidReceipt(value) || (scope !== undefined && value.scope !== scope)) {
     throw new Error(`Invalid install receipt: ${path}`);
+  }
+  // Older native receipts also listed the config file as an owned path.
+  for (const entry of Object.values(value.configKeys)) {
+    if (entry.claim) delete value.paths[entry.claim.file];
   }
   return value;
 }
@@ -462,12 +468,13 @@ function isValidReceipt(
     isRecord(value.paths) &&
     Object.values(value.paths).every(isOwnedPath) &&
     isRecord(value.configKeys) &&
-    Object.values(value.configKeys).every(
-      (item) =>
+    Object.entries(value.configKeys).every(
+      ([key, item]) =>
         isRecord(item) &&
         typeof item.owner === "string" &&
         typeof item.hash === "string" &&
-        (item.created === undefined || item.created === true),
+        (item.created === undefined || item.created === true) &&
+        (item.claim === undefined ? !key.startsWith("config:") : validClaim(key, item)),
     ) &&
     Array.isArray(value.registrations) &&
     value.registrations.every(isRegistration) &&
@@ -548,6 +555,44 @@ function isArgv(value: unknown): boolean {
   return (
     Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string")
   );
+}
+
+function validClaim(key: string, entry: Record<string, unknown>): boolean {
+  const c = entry.claim;
+  if (
+    !isRecord(c) ||
+    c.package !== entry.owner ||
+    c.hash !== entry.hash ||
+    typeof c.file !== "string" ||
+    !isAbsolute(c.file) ||
+    typeof c.host !== "string" ||
+    typeof c.owner !== "string" ||
+    typeof c.hash !== "string" ||
+    !/^sha256:[0-9a-f]{64}$/.test(c.hash) ||
+    !(
+      c.previousHash === null ||
+      (typeof c.previousHash === "string" && /^sha256:[0-9a-f]{64}$/.test(c.previousHash))
+    ) ||
+    !Array.isArray(c.created) ||
+    !c.created.every(
+      (x) =>
+        typeof x === "string" &&
+        (x === "" ||
+          x === "hooks" ||
+          x === "mcpServers" ||
+          (typeof c.file === "string" && basename(c.file) === "hooks.json" && x === "version") ||
+          x.startsWith("hooks.")),
+    ) ||
+    !Array.isArray(c.path) ||
+    !c.path.every((x) => typeof x === "string" && x.length) ||
+    key !== "config:" + JSON.stringify([c.file, ...c.path])
+  )
+    return false;
+  return c.path[0] === "hooks"
+    ? c.path.length === 3 && c.path[2] === c.hash && c.owner.includes(":lifecycle/")
+    : c.path.length === 2 &&
+        c.path[0] === (c.file.endsWith(".toml") ? "mcp_servers" : "mcpServers") &&
+        c.owner.includes(":integration/");
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

@@ -1,10 +1,7 @@
-"""Hooks and MCP servers a vendor plugin declares that no adapter delivers yet.
+"""Report upstream hooks and MCP servers missing from mapped slices.
 
-ADR 0012 section 1 delivers everything in a declared slice in its own role, with
-executable surfaces denied by default under ADR 0011. Until the lifecycle and
-integration adapters exist (lgtm-hq/ai-skills#383), the bake coverage report
-lists each declared hook and MCP server as present upstream and not yet
-deliverable, so nothing is dropped silently.
+Only explicit lifecycle and integration declarations enter the artifact.
+Even declared surfaces need digest-scoped consumer approval under ADR 0011.
 
 Declarations are vendor data, read but never run. Hook events and server names
 are accepted only as short identifiers; everything rendered is escaped. A
@@ -120,14 +117,12 @@ _CAUSES = {
 
 _REASONS = {
     SurfaceKind.HOOK: (
-        "lifecycle role, present upstream, not yet deliverable: no adapter "
-        "writes hook config and a mapped vendor cannot declare lifecycle "
-        "capabilities (lgtm-hq/ai-skills#383)"
+        "lifecycle role, present upstream, not yet deliverable without "
+        "a lifecycle mapping and consumer approval"
     ),
     SurfaceKind.MCP_SERVER: (
-        "integration role, present upstream, not yet deliverable: no adapter "
-        "writes MCP config and a mapped vendor cannot declare integration "
-        "capabilities (lgtm-hq/ai-skills#383)"
+        "integration role, present upstream, not yet deliverable without "
+        "an integration mapping and consumer approval"
     ),
 }
 
@@ -357,7 +352,18 @@ def find_upstream_surfaces(
             )
         )
     # Bake records only what --check accepts: both use UpstreamSurface.valid.
-    ordered = sorted({_checked(item) for item in surfaces})
+    mapped = {
+        (kind, path)
+        for plugin in vendor.plugins
+        for kind, path in (
+            (SurfaceKind.HOOK, plugin.lifecycle),
+            (SurfaceKind.MCP_SERVER, plugin.integration),
+        )
+        if path
+    }
+    ordered = sorted(
+        {_checked(item) for item in surfaces if (item.kind, item.path) not in mapped}
+    )
     if len(ordered) > _MAX_SURFACES_PER_VENDOR:
         ordered = [
             *ordered[: _MAX_SURFACES_PER_VENDOR - 1],

@@ -38,7 +38,7 @@ export async function mkdirDurable(
   path: string,
   sync: (path: string) => Promise<void> = fsyncPath,
 ): Promise<void> {
-  await syncCreatedDirs(path, await mkdir(path, { recursive: true }), sync);
+  await syncCreatedDirs(path, await mkdir(path, { recursive: true, mode: 0o700 }), sync);
 }
 
 /**
@@ -84,7 +84,7 @@ export async function writeDurable(
   await mkdirDurable(directory);
   const temporary = join(directory, `.${randomUUID()}.tmp`);
   try {
-    const handle = await open(temporary, "wx", mode ?? 0o644);
+    const handle = await open(temporary, "wx", mode ?? 0o600);
     try {
       await handle.writeFile(content);
       await handle.sync();
@@ -107,7 +107,7 @@ export async function writeDurable(
  * before returning, so the record survives power loss.
  */
 export async function appendDurable(path: string, line: string): Promise<void> {
-  const handle = await open(path, "a");
+  const handle = await open(path, "a", 0o600);
   try {
     await handle.appendFile(`${line}\n`);
     await handle.sync();

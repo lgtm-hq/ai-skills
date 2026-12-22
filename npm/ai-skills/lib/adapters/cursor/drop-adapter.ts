@@ -1,3 +1,4 @@
+import { CONFIG_ROLES, configSupport } from "../config.ts";
 import nodePath, { dirname, join, relative, sep } from "node:path";
 
 import { assertRealDirectories } from "../../journal/journal.ts";
@@ -57,7 +58,7 @@ function dropSupport(request: SupportRequest): SupportReport {
   const reason = routeGate(request, {
     hosts: DROP_HOSTS,
     modes: ["native-plugin"],
-    roles: ["skill", ...PROJECTED_ROLES],
+    roles: ["skill", ...CONFIG_ROLES, ...PROJECTED_ROLES],
   });
   if (reason) {
     return withScopes(supportReport("cursor-drop", request, { route: "unavailable", reason }));
@@ -69,7 +70,7 @@ function dropSupport(request: SupportRequest): SupportReport {
   if (isProjectedRole(request.role)) {
     return withScopes(roleSupport("cursor-drop", request, supportReport("cursor-drop", request)));
   }
-  return withScopes(supportReport("cursor-drop", request));
+  return withScopes(configSupport(request, supportReport("cursor-drop", request)));
 }
 
 /**
@@ -81,8 +82,8 @@ function dropSupport(request: SupportRequest): SupportReport {
  * touches untracked files outside `skills/`, matching the staging/`.bak` swap
  * in `installCursorPlugin`. Role entries (`rules/`, `agents/`, `commands/`)
  * are replaced or retired only when this package's receipt owns them and they
- * still hold the installed hash. An unowned, non-empty destination refuses
- * the plan.
+ * still hold the installed hash. Unowned plugin files block installation, except for
+ * shared hook and MCP configs guarded by the per-key editor.
  */
 export const cursorDropAdapter: DestinationAdapter = {
   id: "cursor-drop",
@@ -125,7 +126,13 @@ export const cursorDropAdapter: DestinationAdapter = {
       (path) => input.fs.lstat(path).catch(nullIfAbsent),
     );
     const existing = await walkTree(input.fs, pluginDir);
-    const occupied = existing.some((entry) => entry.kind !== "dir");
+    // Shared registrations can outlive an uninstall. The per-key editor
+    // guards these files. All other unowned plugin content still blocks.
+    const occupied = existing.some(
+      (entry) =>
+        entry.kind !== "dir" &&
+        !(entry.kind === "file" && ["mcp.json", "hooks/hooks.json"].includes(entry.relative)),
+    );
     const replace = input.options?.replace ?? input.owned.length > 0;
     if (occupied && !replace) {
       throw new Error(`Refusing to overwrite unowned Cursor plugin at ${pluginDir}`);
@@ -203,6 +210,7 @@ export const cursorDropAdapter: DestinationAdapter = {
         owns: { files: ownedFiles(pluginDir, content), root: pluginDir },
         // Without an inventory the installed role entries and their records stay.
         inventory: input.kept.items === undefined ? ["skill"] : ["skill", ...PROJECTED_ROLES],
+        ...(roleEntries.configs.length ? { configs: roleEntries.configs } : {}),
         ...(Object.keys(roleEntries.aliases).length > 0 ? { aliases: roleEntries.aliases } : {}),
       },
       [...roleEntries.records, ...skillRecords],
@@ -249,7 +257,7 @@ export function isLegacyManifest(path: string, api: PlatformPath = nodePath): bo
 function ownedFiles(pluginDir: string, ops: Op[]): Record<string, string> {
   const files: Record<string, string> = {};
   for (const op of ops) {
-    if (op.kind === "write-file") {
+    if (op.kind === "write-file" && !op.shared) {
       files[relative(pluginDir, op.path).split(sep).join("/")] = op.hash;
     } else if (op.kind === "symlink") {
       files[relative(pluginDir, op.path).split(sep).join("/")] = sha256(`symlink:${op.target}`);

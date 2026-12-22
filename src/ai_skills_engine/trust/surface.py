@@ -241,7 +241,27 @@ def extract_surface(*, role: str, data: dict[str, Any]) -> dict[str, Any]:
     commands: set[tuple[str, ...]] = set()
     endpoints: set[str] = set()
     events: set[str] = set()
-    if role == "lifecycle":
+    if (role == "lifecycle" and "event" in data) or (
+        role == "integration" and "server" in data
+    ):
+        _secrets(value=data, names=names)
+        if "command" in data:
+            argv_value = data["command"]
+            if (
+                not isinstance(argv_value, list)
+                or not argv_value
+                or not all(isinstance(arg, str) for arg in argv_value)
+                or not argv_value[0].strip()
+            ):
+                raise ValueError("command must be a nonempty list of strings")
+            commands.add(tuple(argv_value))
+        if "url" in data:
+            if not isinstance(data["url"], str) or not data["url"].strip():
+                raise ValueError("MCP endpoint must be a nonempty string")
+            endpoints.add(data["url"])
+        if "event" in data:
+            events.add(data["event"])
+    elif role == "lifecycle":
         for event, registrations in data["hooks"].items():
             events.add(event)
             for registration in registrations:

@@ -1,6 +1,7 @@
 """Offline install-plane fixtures built by the real artifact builder."""
 
 import json
+import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -83,6 +84,8 @@ def consumer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home.mkdir()
     work.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    if os.environ.get("AI_SKILLS_STATE_DIR"):
+        monkeypatch.setenv("AI_SKILLS_STATE_DIR", str(tmp_path / "gateway-state"))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.delenv("AI_SKILLS_ARTIFACTS", raising=False)
     monkeypatch.chdir(work)

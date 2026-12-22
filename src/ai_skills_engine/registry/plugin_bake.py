@@ -385,6 +385,35 @@ def _bake_plugin(
         msg = f"plugin {plugin.id} unused renameSkills {unused[0]!r}"
         raise ValueError(msg)
 
+    # Compatibility plugins have no grant step. Retain the declarations in an
+    # inert namespace, never in the host's auto-discovered plugin locations.
+    for role, relative in (
+        ("lifecycle", plugin.lifecycle),
+        ("integration", plugin.integration),
+    ):
+        if not relative:
+            continue
+        source = vendor_root / relative
+        if role == "lifecycle" and relative.endswith("/hooks.json"):
+            source = source.parent
+        target = destination / "capabilities" / role
+        contained_path(path=source, root=vendor_root)
+        for file in walk_files(root=source) if source.is_dir() else [source]:
+            reject_explicit(
+                vendor=vendor.id,
+                exclusions=vendor.preferences,
+                path=file.relative_to(vendor_root).as_posix(),
+                marker=None,
+            )
+            output = target / (
+                file.relative_to(source)
+                if source.is_dir()
+                else Path("hooks.json" if role == "lifecycle" else ".mcp.json")
+            )
+            output.parent.mkdir(exist_ok=True, parents=True)
+            _copy_file_nofollow(source=file, destination=output, budget=budget)
+            sources[output] = file
+    check_executables(destination, plugin)
     _copy_extra_files(
         vendor=vendor,
         plugin=plugin,
@@ -402,7 +431,12 @@ def _bake_plugin(
         sources=sources,
     )
     emptied = bool(offered) and offered.issubset(vendor.blocked)
-    if not ingested and not agent_stems and not emptied:
+    if (
+        not ingested
+        and not agent_stems
+        and not emptied
+        and not (plugin.lifecycle or plugin.integration)
+    ):
         msg = f"plugin {plugin.id} ingested no skills or agents"
         raise ValueError(msg)
     version = plugin_version(sha=vendor.sha, display_ref=vendor.display_ref)
@@ -750,6 +784,20 @@ def _copy_agents(
             raise ValueError(msg)
         sources[target] = source
     return tuple(plugin.agents)
+
+
+def check_executables(root: Path, plugin: VendorPlugin) -> None:
+    """Accept only declared inert role directories with valid payloads."""
+    from ai_skills_engine.inventory.roles import inspect_role
+    from ai_skills_engine.manifest.identity import Role
+
+    folder = root / "capabilities"
+    expected = {name for name in ("lifecycle", "integration") if getattr(plugin, name)}
+    actual = {entry.name for entry in folder.iterdir()} if folder.exists() else set()
+    if actual != expected or (not expected and folder.exists()):
+        raise ValueError(f"{plugin.id}: undeclared or missing executable payload")
+    for role in expected:
+        inspect_role(source=folder / role, role=Role(role))
 
 
 def _copy_extra_files(

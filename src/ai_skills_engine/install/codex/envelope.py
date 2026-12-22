@@ -63,7 +63,11 @@ def plugin(package: str, digest: str, files: Mapping[str, str]) -> tuple[str, by
         hosts=[Host.CODEX],
     )
     document = json.loads(envelopes[MANIFEST])
-    return version, _render({**document, "skills": "./skills/"})
+    if any(path.startswith(directory(package) + "/skills/") for path in files):
+        document["skills"] = "./skills/"
+    if directory(package) + "/.mcp.json" in files:
+        document["mcpServers"] = "./.mcp.json"
+    return version, _render(document)
 
 
 def marketplace(names: list[str]) -> bytes:

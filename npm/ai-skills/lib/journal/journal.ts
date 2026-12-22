@@ -1,3 +1,4 @@
+import { undoConfig } from "../adapters/config.ts";
 import { randomUUID } from "node:crypto";
 import {
   chmod,
@@ -252,6 +253,9 @@ export class JournalTxn {
   readonly intent: Intent;
   private progress: Map<number, OpProgress> = new Map();
   private ops: TxnOp[];
+  // A host document exists only in memory. A crash always compensates these
+  // transactions using the engine inverse, never replays a saved document.
+  private configBytes = new Map<number, Uint8Array>();
   private compensating = false;
   private dynamicSeen = false;
   private failedSeen = false;
@@ -298,12 +302,12 @@ export class JournalTxn {
     const dir = join(args.journalRoot, txn);
     await mkdirDurable(args.journalRoot);
     try {
-      await mkdir(join(staging, "pre"), { recursive: true });
-      await mkdir(join(staging, "post"), { recursive: true });
+      await mkdir(join(staging, "pre"), { recursive: true, mode: 0o700 });
+      await mkdir(join(staging, "post"), { recursive: true, mode: 0o700 });
       const stored: TxnOp[] = [];
       const expectations = await openingExpectations(args.ops.map((item) => item.op));
       for (const [index, item] of args.ops.entries()) {
-        if (item.op.kind === "write-file") {
+        if (item.op.kind === "write-file" && !item.op.config) {
           await putObject(join(staging, "post"), item.op.content, item.op.hash);
         }
         stored.push({
@@ -338,7 +342,11 @@ export class JournalTxn {
       await fsyncPath(join(staging, "post"));
       await rename(staging, dir);
       await fsyncPath(args.journalRoot);
-      return new JournalTxn(dir, intent, []);
+      const transaction = new JournalTxn(dir, intent, []);
+      for (const [index, { op }] of args.ops.entries()) {
+        if (op.kind === "write-file" && op.config) transaction.configBytes.set(index, op.content);
+      }
+      return transaction;
     } catch (error) {
       await rm(staging, { force: true, recursive: true });
       throw error;
@@ -501,7 +509,8 @@ export class JournalTxn {
     const item: TxnOp = { op: storeOp(op), origin, roots, ...(base ? { base } : {}) };
     this.ops.push(item);
     this.dynamicSeen = true;
-    if (op.kind === "write-file") {
+    if (op.kind === "write-file" && op.config) this.configBytes.set(index, op.content);
+    else if (op.kind === "write-file") {
       await putObject(join(this.dir, "post"), op.content, op.hash);
     }
     if (hooks.failBeforeOp === index) {
@@ -522,6 +531,9 @@ export class JournalTxn {
    * @returns null when roll-forward is safe, else the reason it is not.
    */
   async rollForwardBlocker(): Promise<string | null> {
+    if (this.ops.some(({ op }) => "config" in op && op.config)) {
+      return "config transactions require key-level compensation";
+    }
     if (!this.intent.planned || this.hasUnplannedProgress) {
       return "the transaction ran ops decided at run time or an op failed";
     }
@@ -737,6 +749,11 @@ export class JournalTxn {
     if (op.kind !== "write-file") {
       throw new Error(`op ${index} has no content`);
     }
+    if (op.config) {
+      const bytes = this.configBytes.get(index);
+      if (!bytes || sha256(bytes) !== op.hash) throw new Error("Missing or changed config plan");
+      return bytes;
+    }
     return this.readObject("post", op.hash);
   }
 
@@ -787,11 +804,15 @@ export class JournalTxn {
           const content = await this.content(index, op);
           await begin({
             missing: await missingDirs(dirname(op.path)),
-            pre: await this.capture(op.path),
+            ...(op.config ? {} : { pre: await this.capture(op.path) }),
           });
           await makeDirectory(dirname(op.path), io);
           try {
-            await io.writeFile(staging, content);
+            await io.writeFile(
+              staging,
+              content,
+              op.config ? { mode: 0o600, flag: "wx" } : undefined,
+            );
             await fsyncPath(staging);
             if (op.mode !== undefined) {
               await io.chmod(staging, op.mode);
@@ -851,6 +872,17 @@ export class JournalTxn {
           }
           if (current !== op.expectHash) {
             throw new Error(`Refusing to remove ${op.path}: content changed since the plan`);
+          }
+          if (op.config) {
+            await begin({});
+            await hooks.duringOp?.(index);
+            await assertInsideRoots(op.path, op.kind, item.roots, item.base);
+            if ((await currentHash(op.path)) !== op.expectHash)
+              throw new Error("Config changed during removal");
+            await io.unlink(op.path);
+            await fsyncPath(dirname(op.path));
+            await done();
+            return;
           }
           const pre = await this.capture(op.path);
           if (preHash(pre) !== op.expectHash || (await lstatOrNull(trash))) {
@@ -950,6 +982,34 @@ export class JournalTxn {
       // A project directory swapped for a symlink since the op ran would
       // redirect the undo outside the project: refuse before touching it.
       await assertRealDirectories(resolve(item.base), dirname(resolve(op.path)), "compensation");
+    }
+    if ((op.kind === "write-file" || op.kind === "remove-owned") && op.config) {
+      await assertInsideRoots(op.path, op.kind, item.roots, item.base);
+      await io.rm(staging, { force: true });
+      const { op: inverse, notes } = await undoConfig(
+        op.path,
+        item.base ?? dirname(op.path),
+        op.config,
+        true,
+      );
+      report.kept.push(...notes);
+      if (inverse) {
+        if (inverse.kind === "write-file") {
+          await makeDirectory(dirname(op.path), io);
+          await io.writeFile(staging, inverse.content, { flag: "wx", mode: 0o600 });
+          await io.chmod(staging, inverse.mode);
+          await fsyncPath(staging);
+        }
+        await assertInsideRoots(op.path, op.kind, item.roots, item.base);
+        if ((await currentHash(op.path)) !== inverse.expectHash) {
+          throw new Error("Config changed during compensation: " + op.path);
+        }
+        if (inverse.kind === "write-file") await io.rename(staging, op.path);
+        else await io.unlink(op.path);
+        await fsyncPath(dirname(op.path));
+      }
+      await removeCreatedDirs(begin.missing ?? [], io, report);
+      return;
     }
     switch (op.kind) {
       case "mkdir": {
@@ -1718,7 +1778,7 @@ export async function acquireStateLock(
   };
   for (;;) {
     try {
-      const handle = await open(path, "wx", 0o644);
+      const handle = await open(path, "wx", 0o600);
       try {
         try {
           await writeHolder(handle, `${JSON.stringify(holder)}\n`);

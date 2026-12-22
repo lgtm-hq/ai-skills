@@ -296,6 +296,7 @@ def plan(request: Request, *, effective: Policy | None = None) -> Plan:
         exclude=tuple(sorted(set(profile.exclude) | set(request.excludes))),
         deny=tuple(sorted(set(profile.deny) | set(request.denies))),
         modes=dict(profile.modes),
+        config=profile.config,
         gateway_imports=profile.gateway_imports,
         policy=profile.policy,
     )
@@ -305,6 +306,7 @@ def plan(request: Request, *, effective: Policy | None = None) -> Plan:
         exclude=tuple(sorted(set(profile.exclude))),
         deny=tuple(sorted(set(profile.deny))),
         modes=dict(profile.modes),
+        config=profile.config,
         gateway_imports=profile.gateway_imports,
         policy=profile.policy,
     )

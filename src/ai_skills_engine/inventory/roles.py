@@ -5,7 +5,9 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from ai_skills_engine.executables import ROOT, entries, entrypoint
 from ai_skills_engine.frontmatter import read_frontmatter_name, split_frontmatter
+from ai_skills_engine.inventory.payload import source_path
 from ai_skills_engine.manifest.identity import Role
 from ai_skills_engine.trust.frontmatter import frontmatter_surface, parse_frontmatter
 from ai_skills_engine.trust.surface import extract_surface
@@ -52,69 +54,6 @@ def _json_object(path: Path) -> dict[str, Any]:
     return data
 
 
-def _hooks_shape(data: dict[str, Any]) -> bool:
-    """Check actual event registrations, not literal command mentions.
-
-    Args:
-        data: Parsed configuration.
-
-    Returns:
-        Whether the configuration declares events and nonempty command hooks.
-    """
-    events = data.get("hooks")
-    if not isinstance(events, dict) or not events:
-        return False
-    for event, registrations in events.items():
-        if (
-            not isinstance(event, str)
-            or not event
-            or not isinstance(registrations, list)
-            or not registrations
-        ):
-            return False
-        for registration in registrations:
-            if not isinstance(registration, dict):
-                return False
-            hooks = registration.get("hooks")
-            if not isinstance(hooks, list) or not hooks:
-                return False
-            if not all(
-                isinstance(hook, dict)
-                and hook.get("type") == "command"
-                and isinstance(hook.get("command"), str)
-                and bool(hook["command"].strip())
-                for hook in hooks
-            ):
-                return False
-    return True
-
-
-def _integration_shape(data: dict[str, Any]) -> bool:
-    """Check declared MCP commands/endpoints without invoking either.
-
-    Args:
-        data: Parsed configuration.
-
-    Returns:
-        Whether all named servers declare a command or endpoint.
-    """
-    servers = data.get("mcpServers")
-    return (
-        isinstance(servers, dict)
-        and bool(servers)
-        and all(
-            isinstance(name, str)
-            and bool(name)
-            and isinstance(server, dict)
-            and any(
-                isinstance(server.get(key), str) and bool(server[key].strip())
-                for key in ("command", "url")
-            )
-            for name, server in servers.items()
-        )
-    )
-
-
 def inspect_role(*, source: Path, role: Role) -> tuple[Dialect, dict[str, Any]]:
     """Recognize supported shapes only for the explicitly declared role.
 
@@ -154,12 +93,25 @@ def inspect_role(*, source: Path, role: Role) -> tuple[Dialect, dict[str, Any]]:
             Role.WORKFLOW: Dialect.CLAUDE_CODE_COMMAND,
         }[role]
     else:
-        if not source.is_file() or source.suffix.lower() != ".json":
+        directory = source if source.is_dir() else None
+        source = entrypoint(source, role)
+        if (
+            source.is_symlink()
+            or not source.is_file()
+            or source.suffix.lower() != ".json"
+        ):
             raise ValueError(f"{role} requires a declarative JSON file")
         data = _json_object(source)
-        check = _hooks_shape if role == Role.LIFECYCLE else _integration_shape
-        if not check(data):
-            raise ValueError(f"Invalid {role} configuration shape")
+        for registration in entries(role, data):
+            for word in registration.get("command", []):
+                if role == Role.LIFECYCLE and word.startswith(ROOT):
+                    if directory is None:
+                        raise ValueError("declare a directory for ${CAPABILITY_ROOT}")
+                    target = source_path(root=directory, relative=word[len(ROOT) :])
+                    if not target.is_file():
+                        raise ValueError(
+                            "missing or linked hook script inside ${CAPABILITY_ROOT}"
+                        )
         surface = extract_surface(role=role, data=data)
         return (Dialect.CLAUDE_CODE_HOOKS if role == Role.LIFECYCLE else Dialect.MCP), {
             "execSurface": surface
@@ -195,7 +147,10 @@ def destination_names(
     """
     if role in {Role.LIFECYCLE, Role.INTEGRATION}:
         field = "hooks" if role == Role.LIFECYCLE else "mcpServers"
-        return tuple(sorted(_json_object(source)[field]))
+        data = _json_object(entrypoint(source, role))
+        if field in data:
+            return tuple(sorted(data[field]))
+        return (data["event" if role == Role.LIFECYCLE else "server"],)
     name = metadata.get("name")
     return (
         (

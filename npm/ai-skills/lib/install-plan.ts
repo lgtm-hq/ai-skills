@@ -90,6 +90,8 @@ export interface InstallComposition {
    * (and their records) are left as they are; an empty list retires them.
    */
   items?: KeptItem[];
+  policy?: import("./policy/merge.ts").Policy;
+  configRules?: unknown[];
   /** Accepted semantic losses (`overrides.projection`). */
   projection?: ProjectionAcceptance[];
 }
@@ -109,6 +111,11 @@ function receiptOptions(composition: InstallComposition): PlanInput["options"] {
   );
   return {
     aliases: { ...receipt?.aliases },
+    ...(composition.policy ? { policy: composition.policy } : {}),
+    claims: Object.values(receipt?.configKeys ?? {}).flatMap((entry) =>
+      entry.claim ? [entry.claim] : [],
+    ),
+    configRules: composition.configRules ?? [],
     ...(composition.allowMarkerBlock ? { allowMarkerBlock: true } : {}),
     ...(receipt
       ? {
@@ -305,6 +312,14 @@ export function receiptDelivery(
   }
   for (const plan of plans) {
     Object.assign(aliases, plan.aliases ?? {});
+    for (const edit of plan.configs ?? []) {
+      for (const [key, entry] of Object.entries(configKeys))
+        if (entry.claim?.file === edit.file) delete configKeys[key];
+      for (const claim of edit.claims) {
+        const key = "config:" + JSON.stringify([claim.file, ...claim.path]);
+        configKeys[key] = { owner: claim.package, hash: claim.hash, claim };
+      }
+    }
     for (const block of plan.materialize?.blocks ?? []) {
       const key = markerConfigKey(block.path, block.key);
       if (block.body === null) {
@@ -500,6 +515,12 @@ function laneRoles(composition: InstallComposition, agent: string): Role[] {
   );
   // Roles known only through a loss record (identical content found in place,
   // never claimed) are judged too, so their obsolete records clear.
+  const configs: Role[] = Object.values(composition.receipt?.configKeys ?? {}).flatMap(
+    ({ claim }) =>
+      claim?.package === composition.pluginId && claim.host === agent
+        ? [claim.path[0] === "hooks" ? ("lifecycle" as const) : ("integration" as const)]
+        : [],
+  );
   const audited = Object.values(composition.receipt?.projections ?? {}).flatMap((record) =>
     record.owner === composition.pluginId &&
     record.host === agent &&
@@ -509,7 +530,12 @@ function laneRoles(composition: InstallComposition, agent: string): Role[] {
       : [],
   );
   return [
-    ...new Set([...composition.items.map((item) => item.role), ...recorded, ...audited]),
+    ...new Set([
+      ...composition.items.map((item) => item.role),
+      ...recorded,
+      ...configs,
+      ...audited,
+    ]),
   ].sort();
 }
 
