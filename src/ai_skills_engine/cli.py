@@ -21,6 +21,7 @@ from ai_skills_engine.install.managed import maintenance
 from ai_skills_engine.install.plan import Command
 from ai_skills_engine.inventory import cli as inventory_cli
 from ai_skills_engine.manifest import cli as manifest_cli
+from ai_skills_engine.parity import cli as parity_cli
 from ai_skills_engine.publish import catalog as publish_command
 from ai_skills_engine.selection import cli as selection_cli
 from ai_skills_engine.trust import cli as trust_cli
@@ -70,6 +71,7 @@ def main(argv: list[str] | None = None) -> int:
         "validate-skills": validate_skills.main,
         "vendors": manage.main,
         "repin": repin.main,
+        "parity": parity_cli.main,
         "package-sync": package_sync.main,
         "inventory": inventory_cli.main,
         "plan": lambda args: (

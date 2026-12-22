@@ -74,6 +74,14 @@ or under `XDG_CONFIG_HOME`. Updates replay exclusions. If a kept capability
 requires an excluded one, the error shows the chain. Change the selection
 before retrying.
 
+## Report an installed host
+
+Run `sk doctor --report --host cursor --json` to collect
+[parity evidence](parity/evidence-format.md#report-and-recheck-a-cell).
+Omit `--json` for YAML. The command checks managed files and asks whether the
+role fired. Use `--yes` for a noninteractive check. Only a human can confirm
+invocation.
+
 ## Update, remove or recover
 
 For a packaged installation, upgrade the pinned launcher to change releases.

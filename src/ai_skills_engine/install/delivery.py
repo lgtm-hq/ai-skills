@@ -39,6 +39,7 @@ from ai_skills_engine.install.projection import (
 )
 from ai_skills_engine.install.strict_json import load_object
 from ai_skills_engine.install.verify import VerifiedPackage
+from ai_skills_engine.parity.runtime import require_parity
 
 
 @dataclass(frozen=True)
@@ -394,6 +395,14 @@ def _project(
         for host in hosts:
             delivered.setdefault(host, set()).update(carried)
         targets.append((package, hosts))
+    if policy.strict:
+        for host, ids in sorted(delivered.items()):
+            require_parity(
+                host=host,
+                mode="user-explode",
+                scope="user",
+                roles={inventory.capabilities[key]["role"] for key in ids},
+            )
     omitted = {
         host: omissions(inventory=inventory, kept=ids, host=host, refused=refused)
         for host, ids in sorted(delivered.items())
