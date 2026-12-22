@@ -1,6 +1,6 @@
 import { lstat, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { nullIfAbsent } from "./adapters/fs.ts";
 import type { StateScope } from "./adapters/types.ts";
@@ -11,21 +11,97 @@ import { recoverState } from "./journal/recover.ts";
 import { rollbackGeneration } from "./journal/rollback.ts";
 import { getLockfilePath } from "./lockfile.ts";
 import { parseArguments, validateUnattendedCommandOptions } from "./options.ts";
+import { defaultProfilePath, readGatewayDeliveries } from "./profile.ts";
 import { removeSkills } from "./gateway-commands.ts";
 
 /** Prefer the artifact engine's newer rollback generation when both exist. */
 async function hasArtifactJournal(): Promise<boolean> {
-  const xdg = process.env.XDG_CONFIG_HOME;
-  const config = xdg && isAbsolute(xdg) ? xdg : join(homedir(), ".config");
+  const config = dirname(defaultProfilePath(process.env, homedir()));
   for (const suffix of ["pending", "rollback"]) {
-    if (await lstat(join(config, "ai-skills", "selection." + suffix)).catch(nullIfAbsent))
-      return true;
+    if (await lstat(join(config, "selection." + suffix)).catch(nullIfAbsent)) return true;
   }
   return false;
 }
 
+type RunEngine = (args: string[]) => Promise<void>;
+
+/** Remove legacy deliveries with their original adapters, including mixed bundles. */
+async function removeMigrated(argv: string[], scope: StateScope, runEngine?: RunEngine) {
+  const receipt = await readReceipt(scope);
+  if (!receipt?.legacyLockHash) return false;
+  const normalized = argv.flatMap((arg) => {
+    const match = /^(--bundle|--skill|--scope|--agent|--profile)=(.*)$/.exec(arg);
+    return match ? [match[1]!, match[2]!] : [arg];
+  });
+  const index = normalized.indexOf("--profile");
+  const path = index < 0 ? undefined : normalized[index + 1];
+  if (index >= 0) {
+    if (scope === "project" || !path || path.startsWith("-")) return false;
+    normalized.splice(index, 2);
+  }
+  const dry = normalized.includes("--dry-run");
+  const { options } = parseArguments(normalized.filter((arg) => arg !== "--dry-run"));
+  const profile =
+    scope === "global"
+      ? await readGatewayDeliveries(path ?? defaultProfilePath(process.env, homedir()))
+      : null;
+  const selected = (host: string) => !options.agents.length || options.agents.includes(host);
+  const managed: string[] = [];
+  const legacy = new Map<string, string[]>();
+  for (const selector of options.skills) {
+    const name = selector.split("/").at(-1)!;
+    const entry = receipt.plugins[name];
+    const id = entry && `${entry.vendor}/${name}`;
+    if (
+      !id ||
+      !entry?.origin?.startsWith("legacy:") ||
+      (selector !== name && selector !== id) ||
+      (path && !profile?.imported.has(id))
+    ) {
+      if (scope === "project") return false;
+      managed.push(selector);
+      continue;
+    }
+    if (profile?.managed.get(id)?.some(selected)) managed.push(id);
+    // Imported file records are historical. The engine owns those paths
+    // even after removal, so a retry must never unlink a replacement.
+    const active = Object.entries(entry.agents)
+      .filter(([, install]) => !profile?.imported.has(id) || install.mode === "native-plugin")
+      .map(([host]) => host);
+    if (active.some(selected)) legacy.set(name, active);
+  }
+  if (!legacy.size) return false;
+  validateUnattendedCommandOptions(options, { requireAgents: false });
+  // Finish the managed generation first. On failure, native installs stay
+  // intact. A retry after a host failure sees gatewayImports and skips old files.
+  if (managed.length) {
+    if (!runEngine) throw new Error("Managed removal requires the packaged runtime");
+    await runEngine([
+      "remove",
+      "--global",
+      ...(path ? ["--profile", path] : []),
+      ...managed.flatMap((id) => ["--bundle", id]),
+      ...options.agents.flatMap((host) => ["--agent", host]),
+      ...(dry ? ["--dry-run"] : []),
+      ...(options.yes ? ["-y"] : []),
+    ]);
+    if (process.exitCode) return true;
+  }
+  if (dry) {
+    for (const [name, hosts] of legacy) {
+      for (const host of hosts.filter(selected)) console.log(`would remove\t${name}\t${host}`);
+    }
+  } else {
+    await removeSkills(
+      { ...options, skills: [...legacy.keys()] },
+      { migration: { txn: receipt.txn, active: legacy } },
+    );
+  }
+  return true;
+}
+
 /** Gate before either CLI opens a catalog, probes hosts, or writes state. */
-export async function handleMigration(argv: string[]): Promise<boolean> {
+export async function handleMigration(argv: string[], runEngine?: RunEngine): Promise<boolean> {
   const command = argv[0];
   if (!command || argv.some((arg) => ["-h", "--help", "-V", "--version"].includes(arg)))
     return false;
@@ -83,29 +159,13 @@ export async function handleMigration(argv: string[]): Promise<boolean> {
     if (lines) console.log(lines.join("\n"));
     return true;
   }
-  // Managed artifact removals use the engine's profile. Route an explicitly
-  // selected project or native-only legacy bundle to its original adapter.
-  if (command === "remove" && (project || user) && flags.includes("--bundle")) {
-    const scope = project ? "project" : "global";
-    const receipt = await readReceipt(scope);
-    if (receipt?.legacyLockHash) {
-      const { options } = parseArguments(argv);
-      if (
-        options.skills.length &&
-        options.skills.every((name) => {
-          const entry = receipt.plugins[name];
-          return (
-            entry?.origin?.startsWith("legacy:") &&
-            (project ||
-              Object.values(entry.agents).every((install) => install.mode === "native-plugin"))
-          );
-        })
-      ) {
-        validateUnattendedCommandOptions(options);
-        await removeSkills(options);
-        return true;
-      }
-    }
+  if (
+    command === "remove" &&
+    (project || user) &&
+    flags.some((arg) => /^--(bundle|skill)(=|$)/.test(arg)) &&
+    !flags.some((arg) => /^--vendor(=|$)/.test(arg))
+  ) {
+    return removeMigrated(argv, project ? "project" : "global", runEngine);
   }
   if (command === "rollback" && !flags.some((arg) => arg.startsWith("--profile"))) {
     for (const scope of scopes) {

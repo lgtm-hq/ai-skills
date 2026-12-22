@@ -76,7 +76,7 @@ export function isAdapterDryRun(
  * Run the wrapper command.
  */
 export async function runCli(argv: string[]): Promise<void> {
-  if (await handleMigration(argv)) return;
+  if (await handleMigration(argv, delegateArtifactCommand)) return;
   // The packaged engine owns selection, profile exclusions and grant edits.
   if (argv[0] === "trust" || argv[0] === "plan") return delegateArtifactCommand(argv);
   const { command, display, notices, options } = parseArguments(argv);

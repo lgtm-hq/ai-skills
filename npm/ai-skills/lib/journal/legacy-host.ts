@@ -1,24 +1,35 @@
 import { dirname, join } from "node:path";
 
 import { sha256 } from "../adapters/fs.ts";
+import { recordedHostScope, recordedMarketplace } from "../adapters/hosts.ts";
 import { otherScopeHoldsCliRegistration } from "../adapters/shared/cli-registrations.ts";
 import { cliUninstallOp } from "../adapters/shared/native-cli.ts";
 import type { AgentInstall, GatewayLock, LockEnvironment } from "../lockfile.ts";
 import { assertRealDirectories, currentHash } from "./journal.ts";
-import { stateRoot } from "./receipts.ts";
+import { scopeStateDir, stateRoot } from "./receipts.ts";
 import type { PlannedOp } from "./recover.ts";
 
 /** Derive both the host key and the undo command from the adapter, never the lock. */
-function registration(owner: string, host: string, env: LockEnvironment) {
+async function registration(
+  owner: string,
+  host: string,
+  install: AgentInstall,
+  env: LockEnvironment,
+) {
   const base = stateRoot(env);
-  const uninstall = cliUninstallOp(host, owner, { hostScope: "user" });
-  const key = sha256(JSON.stringify(uninstall.argv));
+  const hostScope = recordedHostScope(install);
+  const marketplace = recordedMarketplace(install);
+  const cwd = hostScope === "project" ? (await scopeStateDir("project", env)).root : undefined;
+  const uninstall = cliUninstallOp(host, owner, { hostScope, marketplace, cwd });
+  // Identical project commands register in different working directories.
+  const key = sha256(JSON.stringify(cwd ? [cwd, ...uninstall.argv] : uninstall.argv));
   const path = join(base, "host-installs", key + ".json");
   const content = new TextEncoder().encode(
     JSON.stringify({
       owner,
       host,
-      scope: "user",
+      scope: hostScope,
+      cwd,
       argv: uninstall.compensate,
       compensate: uninstall.argv,
     }) + "\n",
@@ -35,9 +46,9 @@ export async function hostRecord(
   env: LockEnvironment,
   ops: PlannedOp[],
 ): Promise<void> {
-  const { base, key, path, content, hash, origin } = registration(owner, host, env);
-  install.hostScope = "user";
-  install.marketplace = "ai-skills";
+  const { base, key, path, content, hash, origin } = await registration(owner, host, install, env);
+  install.hostScope = recordedHostScope(install);
+  install.marketplace = recordedMarketplace(install);
   install.hostInstall = key;
   await assertRealDirectories(base, dirname(path), "host install");
   const previous = await currentHash(path);
@@ -69,12 +80,13 @@ export async function releasedHostRecords(
   for (const owner of selected) {
     for (const [host, install] of Object.entries(lock.plugins[owner]!.agents)) {
       if (!install.hostInstall || install.root !== `cli:${host}`) continue;
-      const { base, key, path, hash, origin } = registration(owner, host, env);
+      const { base, key, path, hash, origin } = await registration(owner, host, install, env);
       if (
         key !== install.hostInstall ||
         (await otherScopeHoldsCliRegistration({
           agent: host,
-          hostScope: "user",
+          hostScope: recordedHostScope(install),
+          marketplace: recordedMarketplace(install),
           pluginId: owner,
           scope: lock.scope,
           lockEnvironment: env,

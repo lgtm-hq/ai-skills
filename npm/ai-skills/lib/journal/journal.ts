@@ -1289,6 +1289,18 @@ export async function assertRealDirectories(
   replaced: (dir: string) => boolean = () => false,
   lstatPath: (path: string) => Promise<FsStat | null> = lstatOrNull,
 ): Promise<void> {
+  const link = await linkedDirectory(base, dir, kind, replaced, lstatPath);
+  if (link) throw new Error(`Refusing ${kind} through a symlinked directory: ${link}`);
+}
+
+/** Find the first link below a trusted base without traversing it. */
+export async function linkedDirectory(
+  base: string,
+  dir: string,
+  kind: string,
+  replaced: (dir: string) => boolean = () => false,
+  lstatPath: (path: string) => Promise<FsStat | null> = lstatOrNull,
+): Promise<string | null> {
   const offset = relative(base, dir);
   if (offset === ".." || offset.startsWith(`..${sep}`) || isAbsolute(offset)) {
     throw new Error(`Refusing ${kind} outside the project: ${dir}`);
@@ -1303,16 +1315,18 @@ export async function assertRealDirectories(
   for (const part of offset.split(sep).filter(Boolean)) {
     current = join(current, part);
     if (replaced(current)) {
-      return;
+      return null;
     }
     const info = await lstatPath(current);
     if (!info) {
-      return;
+      return null;
     }
-    if (info.isSymbolicLink() || !info.isDirectory()) {
+    if (info.isSymbolicLink()) return current;
+    if (!info.isDirectory()) {
       throw new Error(`Refusing ${kind} through a symlinked directory: ${current}`);
     }
   }
+  return null;
 }
 
 /**

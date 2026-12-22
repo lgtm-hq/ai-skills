@@ -64,9 +64,18 @@ describe("ai-skills.yaml", () => {
   it("rejects a short SHA", () => {
     expect(() =>
       parseVendors({
-        vendors: [{ id: "v", repo: "o/r", sha: "abc", license: "MIT", homepage: "https://e.x" }],
+        vendors: [
+          {
+            id: "v",
+            repo: "o/r",
+            sha: "abc",
+            license: "MIT",
+            homepage: "https://e.x",
+            mapping: { packages: [] },
+          },
+        ],
       }),
-    ).toThrow();
+    ).toThrow(/sha/);
   });
 });
 

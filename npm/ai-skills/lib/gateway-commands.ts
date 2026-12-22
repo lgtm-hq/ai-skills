@@ -533,6 +533,8 @@ export async function removeSkills(
     keepGenerations?: number | null;
   },
   dependencies: {
+    /** The receipt used for routing and hosts still managed by the gateway. */
+    migration?: { txn: string; active: ReadonlyMap<string, string[]> };
     /** Host CLI runner; `options.cwd` is a project registration's recorded root. */
     exec?: import("./adapters/shared/native-cli.ts").ExecFn;
     hash?: typeof hashFile;
@@ -563,7 +565,7 @@ export async function removeSkills(
         : { lockWaitMs: dependencies.journal.lockWaitMs }),
     },
     async (session) => {
-      const lock = session.view;
+      const lock = { ...session.view, plugins: { ...session.view.plugins } };
       // The project root this session validated, pinned for host commands.
       const projectRoot = scope === "project" ? await pinnedExecRoot(session.root) : undefined;
       const selected = Object.keys(await selectPlugins(lock.plugins, options.skills, "remove"));
@@ -571,7 +573,23 @@ export async function removeSkills(
         return [];
       }
       const plugins = { ...lock.plugins };
-      selected.forEach((pluginId) => delete plugins[pluginId]);
+      const migration = dependencies.migration;
+      if (migration && session.receipt?.txn !== migration.txn)
+        throw new Error("Gateway ownership changed during removal, retry");
+      for (const id of selected) {
+        delete plugins[id];
+        if (!migration) continue;
+        const entry = lock.plugins[id]!;
+        const active = migration.active.get(id)!;
+        const chosen = (host: string) => !options.agents.length || options.agents.includes(host);
+        const subset = (hosts: string[]) => ({
+          ...entry,
+          agents: Object.fromEntries(hosts.map((host) => [host, entry.agents[host]!])),
+        });
+        const remaining = active.filter((host) => !chosen(host));
+        if (remaining.length) plugins[id] = subset(remaining);
+        lock.plugins[id] = subset(active.filter(chosen));
+      }
       // Project scope: the shared skill store inside the project is released
       // with its last consumer (decided here, before any write).
       // Project output must stay inside the project: every directory from
@@ -607,12 +625,13 @@ export async function removeSkills(
       ]) {
         await assertRealDirectories(roleBase, dirname(path), "remove");
       }
-      if (base !== null) {
+      const removalBase = migration ? roleBase : base;
+      if (removalBase !== null) {
         for (const path of [
           ...selected.flatMap((pluginId) => installedDestinations(lock.plugins[pluginId]!)),
           ...roleEntries.map(({ path }) => path),
         ]) {
-          await assertRealDirectories(base, dirname(path), "remove");
+          await assertRealDirectories(removalBase, dirname(path), "remove");
         }
       }
       if (repo) {
@@ -664,7 +683,7 @@ export async function removeSkills(
               // Shared files the gateway generated may go once empty.
               ...createdMarkerFiles(selected, session.receipt),
             ],
-            ...(base !== null ? { base } : {}),
+            ...(removalBase !== null ? { base: removalBase } : {}),
           },
           hooks: dependencies.journal,
           keepGenerations: options.keepGenerations,

@@ -19,6 +19,8 @@ try {
   const files = runTar(archive, "list").trim().split("\n");
   assert(files.includes("package/dist/bin/skill.js"));
   assert(files.includes("package/dist/lib/runtime.js"));
+  assert(files.includes("package/dist/lib/migration.js"));
+  assert(files.includes("package/dist/lib/exec-in-root.js"));
   assert(files.includes("package/dist/lib/paths.js"));
   assert(!files.some((path) => path.startsWith("package/data/") || path.endsWith(".ts")));
   assert(!files.some((path) => /\/(cli|skills-runner|attestation|update-check)\.js$/.test(path)));

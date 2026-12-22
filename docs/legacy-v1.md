@@ -13,6 +13,8 @@ With the v2 launcher installed, preview the conversion with
 files and host registrations. Repeat with `--project` in each project.
 The plan identifies tracked project files as committed and other output as
 excluded. It does not grant permission to rewrite tracked files.
+The plan marks linked host directories and external skill checkouts as
+`kept linked`. Migration leaves those files under your control.
 
 The gateway archives an untracked lock beside the original with the suffix
 `.v2.migrated`. Tracked project locks stay in Git. Review the reported edits
@@ -144,6 +146,11 @@ checks ownership and content hashes before replacing a block. It rejects
 unapproved losses of invocation, activation or permission restrictions.
 See [scope evidence](parity/README.md#findings-for-584) for the probe results.
 
-Engine v2 can
-[import user skill ownership](artifacts.md#installing-a-pinned-distribution).
-Keep a copy of the old gateway for existing native and project installations.
+After [migration](#migrate-a-gateway-install), use
+`sk remove --project --bundle tools -y` in the project or
+`sk remove --global --bundle tools -y` for user installs. Replace `tools` with
+the package ID. You can also use `--skill` in place of `--bundle`.
+The launcher removes [managed files](artifacts.md#installing-a-pinned-distribution)
+through the engine and uses the original adapters for native and project
+installs. If a host command fails after file removal, retry the same command
+to finish removing the plugin.

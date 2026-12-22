@@ -9,7 +9,8 @@ async function main(): Promise<void> {
     throw new Error("Missing packaged runtime. Reinstall with optional dependencies enabled.");
   }
   const argv = process.argv.slice(2);
-  if (!(await handleMigration(argv))) await runPackagedRuntime(runtime, argv);
+  const run = (args: string[]) => runPackagedRuntime(runtime, args);
+  if (!(await handleMigration(argv, run))) await run(argv);
 }
 
 main().catch((error: unknown) => {

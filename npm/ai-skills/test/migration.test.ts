@@ -188,7 +188,45 @@ test("two project receipts share one user CLI registration until the last remova
   expect(calls[0]).toContain("uninstall");
 });
 
-test("reject path traversal, forged roots and links outside the store before writes", async () => {
+test("project registrations keep their marketplace and are released independently", async () => {
+  const calls: string[][] = [];
+  const projects = [join(home, "a"), join(home, "b")];
+  const target = { hostScope: "project", marketplace: "custom" } as const;
+  const records = join(stateRoot({ home }), "host-installs");
+  for (const cwd of projects) {
+    await seed({ "claude-code": { ...cli, ...target } }, cwd);
+    const lines = await migrateV2("project", { home, cwd });
+    expect(lines?.join("\n")).toContain("host scope project");
+    const receipt = await readReceipt("project", { home, cwd });
+    expect(receipt?.plugins.tools?.agents["claude-code"]).toMatchObject(target);
+  }
+  expect(await readdir(records)).toHaveLength(2);
+  for (const cwd of projects) {
+    await removeSkills(
+      { agents: [], global: false, project: true, skills: ["tools"], yes: true },
+      {
+        lockEnvironment: { home, cwd },
+        exec: async (command, args, options) => {
+          expect(options?.cwd).toBe(cwd);
+          calls.push([command, ...args]);
+          return { status: 0, stdout: "", stderr: "" };
+        },
+      },
+    );
+    expect(calls.at(-1)).toEqual([
+      "claude",
+      "plugin",
+      "uninstall",
+      "tools@custom",
+      "--scope",
+      "project",
+    ]);
+  }
+  expect(calls).toHaveLength(2);
+  expect(await readdir(records)).toEqual([]);
+});
+
+test("reject path traversal and forged roots but keep externally linked skills", async () => {
   const { root, orphan, lock } = await copyFixture();
   for (const agent of [
     { root: home, files },
@@ -200,7 +238,19 @@ test("reject path traversal, forged roots and links outside the store before wri
   await seed({ codex: { root, files } });
   await rm(join(root, "demo"), { recursive: true });
   await symlink(home, join(root, "demo"));
-  await expect(planMigration("global", { home })).rejects.toThrow("symlink");
+  const plan = await planMigration("global", { home });
+  expect(plan?.lines).toContain(`kept\tlinked\t${join(root, "demo")}`);
+  expect(plan?.next.plugins).toEqual({});
+  expect(plan?.ops.some(({ op }) => "path" in op && op.path === orphan)).toBeFalse();
+  expect(await readFile(orphan, "utf8")).toBe("old");
+});
+
+test("store cleanup cannot rule out a consumer under a linked host root", async () => {
+  const { orphan } = await copyFixture();
+  const root = join(home, ".cursor/skills");
+  await mkdir(dirname(root), { recursive: true });
+  await symlink(join(home, ".agents/skills"), root);
+  expect(await migrateV2("global", { home })).toContain(`kept\tlinked\t${root}`);
   expect(await readFile(orphan, "utf8")).toBe("old");
 });
 
@@ -302,6 +352,12 @@ test("refuses occupied backup and symlinks in the state and cleanup directories"
   await symlink(external, user);
   await expect(migrateV2("global", { home })).rejects.toThrow("symlink");
   await rm(user);
+  const store = join(home, ".agents/skills");
+  await rm(store, { recursive: true });
+  await symlink(external, store);
+  await expect(migrateV2("global", { home })).rejects.toThrow("symlink");
+  await rm(store);
+  await put(orphan, "old");
   const tree = join(home, ".cursor/plugins/local/tools");
   await mkdir(dirname(tree), { recursive: true });
   await symlink(external, tree + ".bak");

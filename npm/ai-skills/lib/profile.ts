@@ -63,6 +63,25 @@ export async function readProfilePolicy(path: string): Promise<PolicyDocument | 
   return origins.length ? { ...policy, deny: { origins } } : policy;
 }
 
+/** After import, only the engine can remove files, even if its receipt is gone. */
+export async function readGatewayDeliveries(path: string) {
+  const profile = (await loadDocument(path))?.toJS();
+  const imports: unknown = profile?.gatewayImports ?? [];
+  if (!Array.isArray(imports) || !imports.every((id) => typeof id === "string"))
+    throw new Error(`${path}: invalid gatewayImports`);
+  const imported = new Set<string>(imports);
+  const managed = new Map<string, string[]>();
+  for (const [id, record] of Object.entries(profile?.receipts ?? {})) {
+    if (record && typeof record === "object" && "transport" in record) {
+      if (!("hosts" in record) || !Array.isArray(record.hosts) || !record.hosts.every(isKnownHost))
+        throw new Error(`${path}: invalid artifact receipt for ${id}`);
+      managed.set(id, record.hosts);
+      imported.add(id);
+    }
+  }
+  return { imported, managed };
+}
+
 /** Engine receipts are committed with their pins in a single profile rename. */
 export async function artifactReceiptLines(path: string): Promise<string[]> {
   const document = await loadDocument(path);

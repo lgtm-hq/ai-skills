@@ -10,7 +10,7 @@ import type { StateScope } from "../adapters/types.ts";
 import { agentSkillsRoot, getLockfilePath, readLockfile, stampDelivery } from "../lockfile.ts";
 import type { LockEnvironment } from "../lockfile.ts";
 import { readRepoContext, trackedAtOrUnder } from "../modes/repo.ts";
-import { assertRealDirectories, currentHash } from "./journal.ts";
+import { assertRealDirectories, currentHash, linkedDirectory } from "./journal.ts";
 import type { NextState } from "./journal.ts";
 import { readReceipt, scopeStateDir, stateRoot } from "./receipts.ts";
 import type { OwnedPath } from "./receipts.ts";
@@ -61,12 +61,13 @@ async function source(scope: StateScope, env: LockEnvironment) {
 
 /** A link to the canonical skill store is the only allowed directory indirection. */
 async function skillLink(base: string, root: string, skill: string, store: string) {
-  await assertRealDirectories(base, root, "migration");
+  const directory = await linkedDirectory(base, root, "migration");
+  if (directory) return { path: directory, hash: null };
   const path = join(root, skill);
   if (!(await stat(path))?.isSymbolicLink()) return null;
   const target = await readlink(path);
   if (resolve(root, target) !== join(store, skill)) {
-    throw new Error(`Refusing unexpected gateway symlink: ${path}`);
+    return { path, hash: null };
   }
   return { path, hash: sha256(`symlink:${target}`) };
 }
@@ -99,6 +100,11 @@ export async function planMigration(
   const clean = new Map<string, Record<string, string>>([[store, {}]]);
   const linked = new Set<string>();
   const live = new Set<string>();
+  const skipped = new Set<string>();
+  const keepLink = (path: string) => {
+    if (!skipped.has(path)) lines.push(`kept\tlinked\t${path}`);
+    skipped.add(path);
+  };
   const own = (file: string, hash: string, owner: string) => {
     if (paths[file] && paths[file].hash !== hash)
       throw new Error(`Conflicting hashes in ${path}: ${file}`);
@@ -116,13 +122,14 @@ export async function planMigration(
       if (root.startsWith("cli:")) {
         if (
           !native ||
+          (install.hostScope === "project" && scope !== "project") ||
           route?.kind !== "cli" ||
           root !== `cli:${host}` ||
           Object.values(files).some((hash) => hash !== "")
         )
           throw invalid();
         await hostRecord(owner, host, install, env, ops);
-        lines.push(`${owner}\t${host}\tnative-plugin\thost scope user`);
+        lines.push(`${owner}\t${host}\tnative-plugin\thost scope ${install.hostScope}`);
         continue;
       }
       if (!isAbsolute(root)) throw invalid();
@@ -130,8 +137,9 @@ export async function planMigration(
         ? route?.kind === "tree" && join(base, route.pluginsDir, owner)
         : agentSkillsRoot(scope, host, env);
       if (root !== expected) throw invalid();
-      await assertRealDirectories(base, root, "migration");
-      live.add(root);
+      const directory = await linkedDirectory(base, root, "migration");
+      if (directory) keepLink(directory);
+      else live.add(root);
       if (native) {
         clean.set(root + ".staging", files);
         clean.set(root + ".bak", files);
@@ -145,8 +153,14 @@ export async function planMigration(
           (!native && parts.length < 2)
         )
           throw invalid();
+        if (directory) continue;
         const skill = parts[0]!;
         const link = native ? null : await skillLink(base, root, skill, store);
+        if (link?.hash === null) {
+          keepLink(link.path);
+          delete files[name];
+          continue;
+        }
         const file = join(link ? store : root, name);
         await assertRealDirectories(base, dirname(file), "migration");
         if ((await stat(file))?.isSymbolicLink()) throw new Error(`Refusing symlink: ${file}`);
@@ -164,15 +178,21 @@ export async function planMigration(
         if (actual !== hash)
           lines.push(`kept\t${actual === null ? "missing" : "modified"}\t${file}`);
       }
+      if (directory || (!native && !Object.keys(files).length)) {
+        delete entry.agents[host];
+        continue;
+      }
       if (mode === "repo-materialize") install.output = committed ? "committed" : "excluded";
       lines.push([owner, host, mode, install.output].filter(Boolean).join("\t"));
     }
+    if (!Object.keys(entry.agents).length) delete plugins[owner];
   }
 
   for (const root of live) {
     for (const item of await walkTree(nodeReadOnlyFs, root)) {
       const file = join(root, item.relative);
-      if (item.kind !== "dir" && !paths[file]) lines.push(`kept\tunowned\t${file}`);
+      if (item.kind !== "dir" && !paths[file] && !skipped.has(file))
+        lines.push(`kept\tunowned\t${file}`);
     }
   }
   for (const [root, hashes] of clean) {
@@ -190,8 +210,11 @@ export async function planMigration(
       }
       if (root === store) {
         for (const host of hostIds()) {
-          if (await skillLink(base, agentSkillsRoot(scope, host, env), skill, store))
-            linked.add(skill);
+          // A linked root may hide a store consumer. Keep the candidate
+          // without walking the link to find out.
+          const link = await skillLink(base, agentSkillsRoot(scope, host, env), skill, store);
+          if (link?.hash === null) keepLink(link.path);
+          if (link) linked.add(skill);
         }
         if (linked.has(skill)) {
           lines.push(`kept\tlinked\t${file}`);
