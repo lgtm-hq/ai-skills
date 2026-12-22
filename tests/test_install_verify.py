@@ -15,7 +15,8 @@ from assertpy import assert_that
 from install_helpers import GOLDEN_DIGEST, profile_path, run
 
 from ai_skills_engine.install import verify
-from ai_skills_engine.install.profile import Profile, write_profile
+from ai_skills_engine.install.delivery import rollback
+from ai_skills_engine.install.profile import Profile, load_profile, write_profile
 from ai_skills_engine.install.selectors import SelectorKind, make_selector
 
 pytest_plugins = ["install_helpers", "artifact_helpers"]
@@ -490,30 +491,143 @@ def test_build_rejects_invalid_skill_destination(
     assert_that(directory.parent.exists()).is_false()
 
 
-def test_update_reports_managed_case_rename(
-    artifact_repo: Path, consumer: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Never advise moving aside a managed skill on a case-insensitive volume."""
-    first = artifact_repo / "first"
-    bake_fixture(root=artifact_repo, destination=first)
+def _rename_fixture(
+    root: Path, capsys: pytest.CaptureFixture[str], old: str, new: str
+) -> Path:
+    """Install a published skill and prepare its next generation."""
+    _set_skill_name(root, "start", old)
+    first = root / "first"
+    bake_fixture(root=root, destination=first)
     status, _, error = run(
         capsys, "install", "--global", "--artifacts", str(first), "-a", "codex", "-y"
     )
     assert_that(status).described_as(error).is_zero()
-    if not (consumer / ".codex/skills/Start").exists():
-        pytest.skip("requires a case-insensitive filesystem")
+    if old == new:
+        return first
+    entry = root / "skills/start/SKILL.md"
+    entry.write_text(entry.read_text().replace(f"name: {old}", f"name: {new}"))
+    second = root / "second"
+    bake_fixture(root=root, destination=second)
+    return second
+
+
+@pytest.mark.parametrize(
+    "old,new", [("start", "Start"), ("café", "cafe\u0301"), ("cafe\u0301", "café")]
+)
+def test_managed_skill_rename(
+    artifact_repo: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    old: str,
+    new: str,
+) -> None:
+    """Update spelling and contents together and undo both on rollback."""
+    second = _rename_fixture(artifact_repo, capsys, old, new)
+    parent = consumer / ".codex/skills"
+    before = _snapshot(parent, profile_path(consumer).parent)
+    before.pop(str(profile_path(consumer).with_suffix(".rollback")))
+    status, _, error = run(capsys, "update", "--global", "--artifacts", str(second))
+    assert_that(status).described_as(error).is_zero()
+    assert_that(sorted(p.name for p in parent.iterdir())).contains_only(new, "peer")
+    assert_that((parent / new / "SKILL.md").read_text()).contains(f"name: {new}")
+    receipt = load_profile(profile_path(consumer)).receipts["fixture/tools"]
+    assert_that(receipt["paths"]).contains_key(f".codex/skills/{new}/SKILL.md")
+    rollback(profile_path(consumer))
+    assert_that(_snapshot(parent, profile_path(consumer).parent)).is_equal_to(before)
+
+
+def test_upgrade_id_based_receipt(
+    artifact_repo: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Recreate the old engine's ID-based receipt without changing the artifact."""
+    directory = _rename_fixture(artifact_repo, capsys, "Start", "Start")
+    parent = consumer / ".codex/skills"
+    (parent / "Start").rename(parent / "stage").rename(parent / "start")
+    path = profile_path(consumer)
+    path.write_text(path.read_text().replace("/Start/", "/start/"))
+    previous = path.read_bytes()
+    for _ in range(2):
+        status, _, error = run(
+            capsys, "update", "--global", "--artifacts", str(directory)
+        )
+        assert_that(status).described_as(error).is_zero()
+        assert_that([p.name for p in parent.iterdir()]).contains_only("Start", "peer")
+        assert_that(path.read_text()).contains("/Start/SKILL.md")
+    rollback(path)
+    assert_that([p.name for p in parent.iterdir()]).contains_only("start", "peer")
+    assert_that(path.read_bytes()).is_equal_to(previous)
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_interrupted_skill_rename(
+    artifact_repo: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    retry: bool,
+) -> None:
+    """A failure between directory moves restores the prior generation."""
+    second = _rename_fixture(artifact_repo, capsys, "start", "Start")
     before = _snapshot(consumer)
-    _set_skill_name(artifact_repo, "start", "Start")
-    second = artifact_repo / "second"
-    bake_fixture(root=artifact_repo, destination=second)
+    rename = Path.rename
+
+    def interrupt(source: Path, target: Path) -> Path:
+        if source.name.startswith(".ai-skills-rename-") and (
+            retry or target.name == "Start"
+        ):
+            raise OSError("interrupted skill rename")
+        return rename(source, target)
+
+    monkeypatch.setattr(Path, "rename", interrupt)
     status, _, error = run(capsys, "update", "--global", "--artifacts", str(second))
     assert_that(status).is_equal_to(1)
-    assert_that(error).contains(
-        "case-only",
-        "managed skill",
-        "not supported yet",
-        "https://github.com/lgtm-hq/ai-skills/issues/772",
-    ).does_not_contain("unowned", "aside")
+    assert_that(error).contains("interrupted skill rename")
+    if retry:
+        assert_that(error).contains("recovery incomplete")
+        monkeypatch.setattr(Path, "rename", rename)
+        rollback(profile_path(consumer))
+    else:
+        assert_that(error).does_not_contain("incomplete")
+    assert_that(_snapshot(consumer)).is_equal_to(before)
+    assert_that([p.name for p in (consumer / ".codex/skills").iterdir()]).contains_only(
+        "start", "peer"
+    )
+
+
+@pytest.mark.parametrize("file", ["SKILL.md", "personal.txt"])
+def test_skill_rename_protects_local_files(
+    artifact_repo: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    file: str,
+) -> None:
+    """Refuse both modified tracked files and extra files before moving."""
+    second = _rename_fixture(artifact_repo, capsys, "start", "Start")
+    (consumer / ".codex/skills/start" / file).write_text("personal")
+    before = _snapshot(consumer)
+    status, _, error = run(capsys, "update", "--global", "--artifacts", str(second))
+    assert_that(status).is_equal_to(1)
+    assert_that(error).contains("edited" if file == "SKILL.md" else "unowned")
+    assert_that(_snapshot(consumer)).is_equal_to(before)
+
+
+def test_unowned_skill_spelling(
+    golden: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A same-key directory with no receipt is never adopted."""
+    entry = consumer / ".codex/skills/Start/SKILL.md"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("personal")
+    before = _snapshot(consumer)
+    status, _, error = run(
+        capsys, "install", "--global", "--artifacts", str(golden), "-a", "codex", "-y"
+    )
+    assert_that(status).is_equal_to(1)
+    assert_that(error).contains("unowned destination", "aside first")
     assert_that(_snapshot(consumer)).is_equal_to(before)
 
 

@@ -48,7 +48,10 @@ retain their spelling. Builds and installs reject names that match after NFC
 normalization and case folding. This includes `Start` and `start`, as well as
 composed and decomposed spellings of `café`. If an older artifact omits `names`,
 the installer uses the last segment of the skill ID. Empty or ambiguous names fail.
-Receipts keep the resolved name across ID migrations.
+Receipts keep the resolved name across ID migrations. When an update changes
+only the case or Unicode normalization of a managed skill directory, the
+installer renames it through a temporary sibling. Rollback restores the original
+spelling. This also applies when upgrading an older ID-based installation.
 
 Manifest vendors resolve their own imports recursively at their declared pins.
 Only explicit package exports carry nested imports to a consumer. For offline
