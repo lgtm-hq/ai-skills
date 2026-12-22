@@ -7,6 +7,8 @@ import ntpath
 import unicodedata
 from pathlib import Path
 
+RENAME_PREFIX = ".ai-skills-rename-"
+
 
 def find_repo_root(start: Path | None = None) -> Path:
     """Walk upward to a directory containing pyproject.toml and skills/.
@@ -97,4 +99,5 @@ def valid_skill_names(names: object) -> bool:
         and isinstance(names[0], str)
         and names[0].isprintable()
         and safe_segment(names[0])
+        and not skill_destination_key(names[0]).startswith(RENAME_PREFIX)
     )

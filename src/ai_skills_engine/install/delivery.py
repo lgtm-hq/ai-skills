@@ -254,8 +254,13 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
     journal.unlink()
 
 
-def _check_journal(profile: Path) -> None:
-    """Check linked journal and profile components before creating the lock."""
+def check_journal(profile: Path, *, recovering: bool = False) -> None:
+    """Reject linked paths and require recovery before planning or committing.
+
+    Args:
+        profile: Managed profile path.
+        recovering: Allow rollback to consume an interrupted transaction.
+    """
     home = Path.home()
     for path in (
         profile,
@@ -266,6 +271,8 @@ def _check_journal(profile: Path) -> None:
             unlinked(home, path.relative_to(home).as_posix())
         elif path.is_symlink() or path.is_junction():
             raise InstallError(f"refusing linked profile or journal: {path}")
+    if not recovering and profile.with_suffix(".pending").exists():
+        raise InstallError("interrupted transaction: run sk rollback before retrying")
 
 
 def rollback(profile: Path) -> None:
@@ -274,7 +281,7 @@ def rollback(profile: Path) -> None:
     Args:
         profile: Profile containing the managed receipts.
     """
-    _check_journal(profile)
+    check_journal(profile, recovering=True)
     with profile_lock(profile):
         pending = profile.with_suffix(".pending")
         if pending.exists():
@@ -292,9 +299,7 @@ def _commit(
 ) -> None:
     """Publish the new profile last, preserving preimages across crashes."""
     pending = path.with_suffix(".pending")
-    _check_journal(path)
-    if pending.exists():
-        raise InstallError("interrupted transaction: run sk rollback before retrying")
+    check_journal(path)
     previous = _read(path)
     changes["@profile"] = (
         previous,
@@ -669,6 +674,7 @@ def deliver(
     Raises:
         InstallError: For an unsupported route or concurrent profile edit.
     """
+    check_journal(request.profile_path)
     if request.scope != "user" or request.mode not in (
         None,
         "user-explode",
@@ -689,7 +695,6 @@ def deliver(
             if any(host in following.receipts[item.id] for item in result.packages):
                 adapter.verify(following.receipts)
     if not dry_run:
-        _check_journal(request.profile_path)
         with profile_lock(request.profile_path):
             if profile != load_profile(request.profile_path):
                 raise InstallError("profile changed during install, retry")
@@ -725,6 +730,7 @@ def remove(
     Returns:
         Removed package and host pairs.
     """
+    check_journal(path)
     profile = load_profile(path)
     receipts = dict(profile.receipts)
     artifacts = dict(profile.artifacts)
@@ -773,7 +779,6 @@ def remove(
     if transition := plugin.Transition.plan(profile, following):
         transition.inspect()
     if not dry_run:
-        _check_journal(path)
         with profile_lock(path):
             if profile != load_profile(path):
                 raise InstallError("profile changed during remove, retry")

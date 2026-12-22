@@ -52,6 +52,13 @@ Receipts keep the resolved name across ID migrations. When an update changes
 only the case or Unicode normalization of a managed skill directory, the
 installer renames it through a temporary sibling. Rollback restores the original
 spelling. This also applies when upgrading an older ID-based installation.
+The installer reserves the prefix `.ai-skills-rename-` in any letter case for
+temporary directories. If a rename is interrupted, run `sk rollback` before
+retrying. Leave the managed and temporary directories in place.
+
+On HFS+, the filesystem stores composed names in decomposed form. After a
+successful rename from NFD to NFC, rollback can refuse the directory because
+its stored spelling differs from the receipt.
 
 Manifest vendors resolve their own imports recursively at their declared pins.
 Only explicit package exports carry nested imports to a consumer. For offline

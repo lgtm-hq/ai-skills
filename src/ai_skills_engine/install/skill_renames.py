@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.gateway import DIRECTORIES, unlinked
-from ai_skills_engine.paths import skill_destination_key
+from ai_skills_engine.paths import RENAME_PREFIX, skill_destination_key
 
 
 def _directories(paths: Collection[str]) -> dict[tuple[str, str], str]:
@@ -54,7 +54,7 @@ class Rename:
             or source.parent != temporary.parent
             or source.name == target.name
             or skill_destination_key(source.name) != skill_destination_key(target.name)
-            or not temporary.name.startswith(".ai-skills-rename-")
+            or not temporary.name.startswith(RENAME_PREFIX)
         ):
             raise InstallError("invalid skill rename journal")
         matches = [
@@ -151,7 +151,7 @@ def plan_renames(
             Rename(
                 source,
                 target,
-                f"{host}/.ai-skills-rename-{uuid4().hex}",
+                f"{host}/{RENAME_PREFIX}{uuid4().hex}",
                 info.st_dev,
                 info.st_ino,
             )

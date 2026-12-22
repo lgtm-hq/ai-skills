@@ -14,7 +14,8 @@ from artifact_helpers import bake_fixture, index_at
 from assertpy import assert_that
 from install_helpers import GOLDEN_DIGEST, profile_path, run
 
-from ai_skills_engine.install import verify
+from ai_skills_engine import cli
+from ai_skills_engine.install import delivery, verify
 from ai_skills_engine.install.delivery import rollback
 from ai_skills_engine.install.profile import Profile, load_profile, write_profile
 from ai_skills_engine.install.selectors import SelectorKind, make_selector
@@ -560,6 +561,54 @@ def test_upgrade_id_based_receipt(
     assert_that(path.read_bytes()).is_equal_to(previous)
 
 
+@pytest.mark.parametrize("step", [1, 2])
+def test_retry_after_rename_crash(
+    artifact_repo: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    step: int,
+) -> None:
+    """A pending rename blocks planning until rollback restores the old generation."""
+    second = _rename_fixture(artifact_repo, capsys, "start", "Start")
+    before = _snapshot(consumer)
+    update = ["update", "--global", "--artifacts", str(second)]
+    rename = Path.rename
+
+    def crash(source: Path, target: Path) -> Path:
+        result = rename(source, target)
+        if (step == 1 and source.name == "start") or (
+            step == 2 and target.name == "Start"
+        ):
+            raise KeyboardInterrupt
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", crash)
+        patch.setattr(delivery, "_restore", lambda *args, **kwargs: None)
+        with pytest.raises(KeyboardInterrupt):
+            cli.main(update)
+    capsys.readouterr()
+    interrupted = _snapshot(consumer)
+    for command in (
+        update,
+        ["install", "--global", "--artifacts", str(second), "-a", "codex", "-y"],
+        ["remove", "--global", "-a", "codex"],
+    ):
+        assert_that(cli.main(command)).is_equal_to(1)
+        assert_that(capsys.readouterr().err).is_equal_to(
+            f"{command[0]}: interrupted transaction: run sk rollback before retrying\n"
+        )
+        assert_that(_snapshot(consumer)).is_equal_to(interrupted)
+
+    assert_that(cli.main(["rollback", "--global"])).is_zero()
+    assert_that(_snapshot(consumer)).is_equal_to(before)
+    assert_that(cli.main(update)).is_zero()
+    assert_that([p.name for p in (consumer / ".codex/skills").iterdir()]).contains_only(
+        "Start", "peer"
+    )
+
+
 @pytest.mark.parametrize("retry", [False, True])
 def test_interrupted_skill_rename(
     artifact_repo: Path,
@@ -692,6 +741,8 @@ def test_install_legacy_skill_without_names(
         ["."],
         [".."],
         [".git"],
+        [".ai-skills-rename-example"],
+        [".AI-SKILLS-RENAME-example"],
         ["bad\nname"],
         ["bad\x7fname"],
     ],

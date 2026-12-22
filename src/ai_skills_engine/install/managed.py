@@ -11,7 +11,7 @@ from pathlib import Path
 from ai_skills_engine.install import attestation
 from ai_skills_engine.install.artifact_index import parse_index
 from ai_skills_engine.install.codex import host as codex_host
-from ai_skills_engine.install.delivery import deliver, rollback
+from ai_skills_engine.install.delivery import check_journal, deliver, rollback
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.gateway import DIRECTORIES, Gateway, pending_imports
 from ai_skills_engine.install.plan import Command, Plan, Request, plan
@@ -149,6 +149,8 @@ def managed(
     Raises:
         InstallError: For invalid source, version or destination selection.
     """
+    if not listing:
+        check_journal(request.profile_path)
     profile = load_profile(request.profile_path)
     policy = load_policy(
         repo_root=request.repo_root,
