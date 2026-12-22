@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from artifact_helpers import bake_fixture, index_at
 from assertpy import assert_that
 from install_helpers import GOLDEN_DIGEST, profile_path, run
 
@@ -17,7 +18,7 @@ from ai_skills_engine.install import verify
 from ai_skills_engine.install.profile import Profile, write_profile
 from ai_skills_engine.install.selectors import SelectorKind, make_selector
 
-pytest_plugins = ["install_helpers"]
+pytest_plugins = ["install_helpers", "artifact_helpers"]
 TAR = "fixture--tools.tar"
 WRONG = "sha256:" + "0" * 64
 
@@ -417,7 +418,7 @@ def test_frozen_installs_only_the_pinned_digest(
     recorded = path.read_bytes()
     status, report, _ = run(capsys, "install", "--artifacts", str(golden), "--frozen")
     assert_that(status).is_zero()
-    assert_that(report["kept"]["capabilities"] if report else None).is_empty()
+    assert_that(report["kept"]["capabilities"] if report else None).is_equal_to([])
     assert_that(report["profile"]["written"] if report else None).is_false()
     _corrupt(golden, "tar-bytes")
     status, _, err = run(capsys, "update", "--artifacts", str(golden), "--frozen")
@@ -429,3 +430,55 @@ def test_frozen_installs_only_the_pinned_digest(
     assert_that(status).is_equal_to(1)
     assert_that(err).contains("--frozen restores recorded pins and selection")
     assert_that(path.read_bytes()).is_equal_to(recorded)
+
+
+@pytest.mark.parametrize("name", ["team_helper", "TeamHelper"])
+def test_install_published_skill_name(
+    artifact_repo: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+) -> None:
+    """Keep the published destination even when it differs from the ID slug."""
+    manifest = artifact_repo / "ai-skills.yaml"
+    manifest.write_text(manifest.read_text().replace("peer", "team-helper"))
+    source = artifact_repo / "skills/team-helper"
+    (artifact_repo / "skills/peer").rename(source)
+    entry = source / "SKILL.md"
+    entry.write_text(entry.read_text().replace("name: peer", f"name: {name}"))
+    directory = artifact_repo / "dist"
+    bake_fixture(root=artifact_repo, destination=directory)
+    capabilities = index_at(directory)["packages"][0]["capabilities"]
+    skill = next(
+        c for c in capabilities if c["id"] == "fixture/tools:skill/team-helper"
+    )
+    assert_that(skill["names"]).is_equal_to([name])
+    for args in (
+        ("install", "--global", "--artifacts", str(directory), "-a", "codex", "-y"),
+        ("update", "--global"),
+    ):
+        status, _, error = run(capsys, *args)
+        assert_that(status).described_as(error).is_zero()
+        assert_that(
+            (consumer / ".codex/skills" / name / "SKILL.md").is_file()
+        ).is_true()
+
+
+@pytest.mark.parametrize(
+    "name", ["../escape", "a/b", "a\\b", ".", "..", ".git", "bad\nname", "bad\x7fname"]
+)
+def test_unsafe_skill_destination(
+    golden: Path, consumer: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    """Even a verified index cannot direct a skill outside one safe segment."""
+    packages = index_at(golden)["packages"]
+    packages[0]["capabilities"][0]["names"] = [name]
+    _rewrite_embedded(golden, {"packages": packages})
+    status, _, error = run(
+        capsys, "install", "--global", "--artifacts", str(golden), "-a", "codex", "-y"
+    )
+    assert_that(status).is_equal_to(1)
+    assert_that(error).matches(
+        "(?s).*(invalid skill destination|unsafe payload path).*"
+    )
+    assert_that((consumer / ".codex").exists()).is_false()

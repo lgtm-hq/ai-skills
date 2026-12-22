@@ -309,3 +309,24 @@ def test_changed_input_requires_new_lineage(published: Path) -> None:
         "Refresh ai-skills.lineage.json", "fx-upstream/tools:resource/helper"
     )
     assert_that([path.read_bytes() for path in paths]).is_equal_to(before)
+
+
+def test_strict_repin_reruns_against_baseline(published: Path) -> None:
+    """Compare the original ancestry even after the first repin advances it."""
+    manifest = published / MANIFEST
+    doc = read_document(manifest)
+    doc["policy"] = {"provenance": {"mode": "strict"}}
+    manifest.write_text(dump_document(doc))
+    base = commit(published, "Require strict provenance")
+    x = published.parent / X
+    (x / "README.md").write_text("No payload changes.\n")
+    revision = commit(x, "Update documentation")
+    summary = published.parent / "summary.md"
+    args = ("repin", "--vendor", X, "--summary-path", str(summary))
+    run(published, *args, "--revision", revision)
+    index = published / "ai-skills.lineage.json"
+    assert_that(index.read_text()).contains(revision)
+    paths = (manifest, published / "ai-skills.lock", index, summary)
+    before = [path.read_bytes() for path in paths]
+    run(published, *args, "--keep-sha", "--baseline-ref", base)
+    assert_that([path.read_bytes() for path in paths]).is_equal_to(before)

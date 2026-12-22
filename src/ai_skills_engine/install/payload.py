@@ -3,7 +3,6 @@
 import hashlib
 import io
 import ntpath
-import re
 import tarfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -157,9 +156,7 @@ def skills(
                 # The builder resolves collision aliases before publishing.
                 # A destination must still be one safe directory segment.
                 names = item["names"]
-                if len(names) != 1 or not re.fullmatch(
-                    r"[a-z0-9]+(?:-[a-z0-9]+)*", names[0]
-                ):
+                if len(names) != 1 or "/" in names[0] or not names[0].isprintable():
                     raise InstallError(f"invalid skill destination for {key}")
                 name = checked_path(names[0])
                 seen = set()

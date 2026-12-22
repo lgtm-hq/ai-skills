@@ -38,8 +38,13 @@ When you run `repin`, the report includes path moves for declared skills outside
 your selected set. For re-exports, the engine can advance an ancestor in
 `ai-skills.lineage.json` when the pinned payload still has the same digest and
 its identity is unchanged or explicitly migrated. Changed bytes require a new
-declaration. Review the index alongside the manifest and lock. Managed installs
-keep the resolved skill destination name in the receipt across ID migrations.
+declaration. Review the index alongside the manifest and lock. To repeat a
+comparison after a repin, use `--keep-sha --baseline-ref <commit>`. The baseline
+uses the manifest, lock and optional lineage index from that commit.
+
+Managed installs use the published skill name or collision alias as the directory
+name. It must be one safe path segment. Names such as `team_helper` and `TeamHelper`
+retain their spelling. Receipts keep the resolved name across ID migrations.
 
 Manifest vendors resolve their own imports recursively at their declared pins.
 Only explicit package exports carry nested imports to a consumer. For offline

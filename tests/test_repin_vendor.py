@@ -34,6 +34,7 @@ from ai_skills_engine.bake import vendor_indexes
 from ai_skills_engine.lockfile import read_lock
 from ai_skills_engine.manifest.edit import dump_document
 from ai_skills_engine.manifest.load import read_document
+from ai_skills_engine.repin import catalog
 from ai_skills_engine.repin import declined as declined_module
 from ai_skills_engine.repin import run as run_module
 from ai_skills_engine.repin.change import Change
@@ -884,6 +885,44 @@ def _git(root: Path, *args: str) -> str:
             "GIT_CONFIG_NOSYSTEM": "1",
         },
     ).stdout
+
+
+@pytest.mark.parametrize("in_base", [False, True])
+def test_baseline_lineage_present_on_only_one_side(
+    offline: Offline, monkeypatch: pytest.MonkeyPatch, in_base: bool
+) -> None:
+    """A missing index stays missing on its own side of the comparison."""
+    root = offline({OLD_SHA: BEFORE, NEW_SHA: AFTER}, consumer_document())
+    index = root / "ai-skills.lineage.json"
+    content = b"[]\r\n"
+    if in_base:
+        index.write_bytes(content)
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    if in_base:
+        index.unlink()
+    else:
+        index.write_bytes(content)
+    observed = []
+    observe = catalog.observe
+
+    def capture(**kwargs: Any) -> Any:
+        """Record the index visible to each real catalog load."""
+        observed.append(index.read_bytes() if index.exists() else None)
+        return observe(**kwargs)
+
+    monkeypatch.setattr(catalog, "observe", capture)
+    report = repin_vendor(
+        root=root,
+        vendor_id="example",
+        revision=NEW_SHA,
+        baseline=repin_cli.baseline_at_ref(repo_root=root, git_ref="HEAD"),
+    )
+    assert_that(report.failed).is_false()
+    working = None if in_base else content
+    assert_that(observed).is_equal_to([content if in_base else None, working])
+    assert_that(index.read_bytes() if index.exists() else None).is_equal_to(working)
 
 
 def test_cli_keep_sha_baseline_ref_summarizes_base_branch(

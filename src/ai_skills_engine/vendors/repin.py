@@ -30,6 +30,7 @@ from ai_skills_engine.lockfile import LOCK_FILENAME
 from ai_skills_engine.manifest import legacy
 from ai_skills_engine.manifest.load import read_document
 from ai_skills_engine.paths import resolve_repo_root
+from ai_skills_engine.provenance.ingest import INDEX
 from ai_skills_engine.registry.ingest_checks import safe_diagnostic
 from ai_skills_engine.registry.registry import load_registry
 from ai_skills_engine.registry.vendor import Vendor
@@ -178,47 +179,8 @@ def _vendors_from_registry_text(*, text: str) -> tuple[Vendor, ...]:
         return load_registry(registry_path=path)
 
 
-def _text_at_ref(*, repo_root: Path, git_ref: str, name: str) -> str | None:
-    """Return a tracked file at ``git_ref``.
-
-    Args:
-        repo_root: Repository root.
-        git_ref: Commit SHA or other git revision.
-        name: Repository-relative file name.
-
-    Returns:
-        File contents, or None when the revision has no such file.
-
-    Raises:
-        ValueError: If ``git_ref`` is empty or looks like an option/path.
-        RuntimeError: If git cannot resolve the revision.
-    """
-    if not git_ref or git_ref.startswith("-") or ":" in git_ref:
-        msg = f"invalid baseline-ref {git_ref!r}"
-        raise ValueError(msg)
-    try:
-        subprocess.check_output(  # nosec B603 B607 - fixed git argv
-            ["git", "rev-parse", "--verify", "--quiet", f"{git_ref}^{{commit}}"],
-            cwd=repo_root,
-            text=True,
-        )
-    except (OSError, subprocess.CalledProcessError) as error:
-        msg = f"could not resolve baseline-ref {git_ref}: {error}"
-        raise RuntimeError(msg) from error
-    try:
-        # Bytes, then UTF-8: text mode would translate CRLF and break byte
-        # equality with the committed manifest and lock.
-        return subprocess.check_output(  # nosec B603 B607 - fixed git argv
-            ["git", "show", f"{git_ref}:{name}"],
-            cwd=repo_root,
-            stderr=subprocess.DEVNULL,
-        ).decode("utf-8")
-    except subprocess.CalledProcessError:
-        return None
-
-
 def baseline_at_ref(*, repo_root: Path, git_ref: str) -> Baseline:
-    """Read the manifest and lock committed at the baseline revision.
+    """Read the manifest, lock and lineage committed at the baseline revision.
 
     Args:
         repo_root: Repository root.
@@ -228,16 +190,41 @@ def baseline_at_ref(*, repo_root: Path, git_ref: str) -> Baseline:
         Baseline declarations.
 
     Raises:
-        RuntimeError: If the revision has no ``ai-skills.yaml``.
+        ValueError: If the ref is empty or looks like an option or path.
+        RuntimeError: If the revision or its manifest cannot be read.
     """
-    manifest = _text_at_ref(repo_root=repo_root, git_ref=git_ref, name=MANIFEST)
+    if not git_ref or git_ref.startswith("-") or ":" in git_ref:
+        msg = f"invalid baseline-ref {git_ref!r}"
+        raise ValueError(msg)
+    try:
+        revision = subprocess.check_output(  # nosec B603 B607 - fixed git argv
+            ["git", "rev-parse", "--verify", "--quiet", f"{git_ref}^{{commit}}"],
+            cwd=repo_root,
+            text=True,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError) as error:
+        msg = f"could not resolve baseline-ref {git_ref}: {error}"
+        raise RuntimeError(msg) from error
+
+    def read(name: str) -> bytes | None:
+        """Read exact bytes from the same commit, or None for a missing file."""
+        try:
+            return subprocess.check_output(  # nosec B603 B607 - fixed git argv
+                ["git", "show", f"{revision}:{name}"],
+                cwd=repo_root,
+                stderr=subprocess.DEVNULL,
+            )
+        except subprocess.CalledProcessError:
+            return None
+
+    manifest = read(MANIFEST)
     if manifest is None:
         msg = f"could not read {MANIFEST} at {git_ref}"
         raise RuntimeError(msg)
-    lock = _text_at_ref(repo_root=repo_root, git_ref=git_ref, name=LOCK_FILENAME)
     return Baseline(
-        manifest_text=manifest,
-        lock_bytes=None if lock is None else lock.encode("utf-8"),
+        manifest_text=manifest.decode("utf-8"),
+        lock_bytes=read(LOCK_FILENAME),
+        lineage_bytes=read(INDEX),
     )
 
 
@@ -306,7 +293,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--baseline-ref",
         default=None,
-        help="Git revision whose ai-skills.yaml and ai-skills.lock are the baseline",
+        help="Git revision supplying the baseline manifest, lock and lineage index",
     )
     parser.add_argument(
         "--vendor-root",
