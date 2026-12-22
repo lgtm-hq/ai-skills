@@ -97,7 +97,7 @@ def _verify(files: dict[str, str], modes: dict[str, int]) -> bool:
                     != digest
                 ):
                     return False
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             return False
     return True
 

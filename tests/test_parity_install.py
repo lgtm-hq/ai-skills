@@ -158,3 +158,52 @@ def test_missing_product_is_not_invented(
     captured = capsys.readouterr()
     assert_that(captured.out).is_empty()
     assert_that(captured.err).contains("codex version")
+
+
+def test_damaged_directory_preserves_other_observations(
+    consumer: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A regular file replacing an owned directory affects only its cell."""
+    assert_that(run(capsys, *INSTALL, "-a", "cursor", "-a", "codex")[0]).is_zero()
+    folder = consumer / ".codex/skills/peer"
+    folder.rename(consumer / "backup")
+    folder.write_bytes(b"damage")
+    identities = {
+        "cursor": _cursor("cursor"),
+        "codex": {
+            "host": "codex",
+            "interface": "cli",
+            "version": "0.164.0",
+            "os": "linux-x86_64",
+        },
+    }
+    monkeypatch.setattr(report, "product", identities.__getitem__)
+    assert_that(cli.main(["doctor", "--report", "--json", "--yes"])).is_zero()
+    records = json.loads(capsys.readouterr().out)
+    assert_that({r["host"]: r["observed"] for r in records}).is_equal_to(
+        {"cursor": "discovered", "codex": "absent"}
+    )
+
+
+def test_os_independent_policy_can_deny_but_never_certify(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Resolve the attested Cursor setting separately from the personal IDE."""
+    clock = Mock(wraps=date)
+    clock.today.return_value = date(2026, 12, 1)
+    monkeypatch.setattr(runtime, "date", clock)
+    monkeypatch.setattr(
+        runtime,
+        "product",
+        lambda host: {
+            **_cursor(host),
+            "policy": "local-plugin-import-disabled",
+            "os": "linux-x86_64",
+        },
+    )
+    with pytest.raises(ValueError, match="policy-blocked skill"):
+        runtime.require_parity(
+            host="cursor", roles={"skill"}, mode="native-plugin", scope="user"
+        )

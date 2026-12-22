@@ -84,13 +84,15 @@ def effective_state(
     """
     if (
         not version
-        or not cell.get("version")
         or cell["tier"] == "unverified"
         or date.fromisoformat(cell["checkedOn"]) > today
         or not interval(cell["versions"]).overlaps(interval(version))
         or reasons(cell, today=today, digest=digest, version=version)
     ):
         return "unverified"
+    # An OS-independent policy definition can deny a route, never certify it.
+    if cell["os"] == "*" or not cell.get("version"):
+        return "policy-blocked" if cell["state"] == "policy-blocked" else "unverified"
     return str(cell["state"])
 
 
@@ -110,6 +112,7 @@ def require_parity(*, host: str, roles: set[str], mode: str, scope: str) -> None
         return
     identity = product(host)
     version = identity.pop("version")
+    system = identity.pop("os")
     identity.update(scope=scope, mode=mode)
     path = ENGINE / "data/parity.json"
     role = ",".join(sorted(roles))
@@ -121,10 +124,13 @@ def require_parity(*, host: str, roles: set[str], mode: str, scope: str) -> None
                 cell
                 for cell in matrix["cells"]
                 if cell["role"] == role
+                and cell["os"] in (system, "*")
                 and all(cell.get(k) == v for k, v in identity.items())
                 and version
                 and interval(cell["versions"]).overlaps(interval(version))
             ]
+            # A matching platform-specific assessment takes precedence.
+            matches = [cell for cell in matches if cell["os"] == system] or matches
             state = "unverified"
             if len(matches) == 1:
                 state = effective_state(
@@ -141,7 +147,7 @@ def require_parity(*, host: str, roles: set[str], mode: str, scope: str) -> None
                 host,
                 identity["interface"],
                 version or "unknown",
-                identity["os"],
+                system,
                 scope,
                 mode,
                 role,
