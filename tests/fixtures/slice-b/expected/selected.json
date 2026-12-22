@@ -1,0 +1,6 @@
+{
+  "capabilities": [
+    "fx-relay/bundle:skill/fx-own"
+  ],
+  "resources": []
+}

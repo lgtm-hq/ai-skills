@@ -24,12 +24,41 @@ Provenance is an authenticated declaration, not a detector of copying. An import
 `ai-skills.lineage.json` index is an array of records governed by
 [`schema/lineage.v1.schema.json`](../schema/lineage.v1.schema.json). The engine checks
 its last origin and revision against the import pin and binds its last path and
-tree digest to observed bytes. Caller-supplied offline snapshots still receive a
+tree digest to observed bytes. A committed index can use `rev: null` on its final
+hop because it cannot embed its own commit SHA. The importing pin supplies that
+revision. Ancestors must still carry explicit revisions, and a conflicting final
+revision fails verification. Caller-supplied offline snapshots still receive a
 pin-unverified warning: a claimed revision does not authenticate those bytes.
 The schema ships in the engine wheel; ingestion never relies on the caller's
 working directory. `plan --json` embeds each record's ordered chains and claims;
 text plans print all hops. Multiple chains retain the union of known ancestry.
 Denies run before any subsequent content deduplication.
+
+When you run `repin`, the report includes path moves for declared skills outside
+your selected set. For re-exports, the engine can advance an ancestor in
+`ai-skills.lineage.json` when the pinned payload still has the same digest and
+its identity is unchanged or explicitly migrated. Changed bytes require a new
+declaration. Review the index alongside the manifest and lock. To repeat a
+comparison after a repin, use `--keep-sha --baseline-ref <commit>`. The baseline
+uses the manifest, lock and optional lineage index from that commit.
+
+Managed installs use the published skill name or collision alias as the directory
+name. It must be one safe path segment. Names such as `team_helper` and `TeamHelper`
+retain their spelling. Builds and installs reject names that match after NFC
+normalization and case folding. This includes `Start` and `start`, as well as
+composed and decomposed spellings of `café`. If an older artifact omits `names`,
+the installer uses the last segment of the skill ID. Empty or ambiguous names fail.
+Receipts keep the resolved name across ID migrations. When an update changes
+only the case or Unicode normalization of a managed skill directory, the
+installer renames it through a temporary sibling. Rollback restores the original
+spelling. This also applies when upgrading an older ID-based installation.
+The installer reserves the prefix `.ai-skills-rename-` in any letter case for
+temporary directories. If a rename is interrupted, run `sk rollback` before
+retrying. Leave the managed and temporary directories in place.
+
+On HFS+, the filesystem stores composed names in decomposed form. After a
+successful rename from NFD to NFC, rollback can refuse the directory because
+its stored spelling differs from the receipt.
 
 Manifest vendors resolve their own imports recursively at their declared pins.
 Only explicit package exports carry nested imports to a consumer. For offline

@@ -1,0 +1,18 @@
+---
+apiVersion: ai-skills.dev/v1
+publisher: {id: fx-upstream, repo: fixture/fx-upstream}
+packages:
+  - id: tools
+    capabilities:
+      - id: fx-alpha
+        path: skills/fx-alpha
+        resources: [fx-upstream/tools:resource/helper]
+      - id: fx-beta
+        path: skills/fx-beta
+        requires: [fx-upstream/tools:skill/fx-alpha]
+      - id: fx-gamma
+        path: skills/fx-gamma
+    resources:
+      - id: helper
+        path: _shared/helper
+exports: [tools]

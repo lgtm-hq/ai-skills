@@ -210,6 +210,11 @@ def _stable_record(record: Mapping[str, Any]) -> dict[str, Any]:
         source digest and the link records then describe the content.
     """
     stable = {**record, "lineage": _stable_lineage(record)}
+    if record.get("resources"):
+        stable["resources"] = [
+            {**resource, "lineage": _stable_lineage(resource)}
+            for resource in record["resources"]
+        ]
     if record.get("links"):
         stable["links"] = _stable_links(record)
         stable.pop("treeDigest", None)

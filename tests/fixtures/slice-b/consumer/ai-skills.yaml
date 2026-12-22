@@ -1,0 +1,7 @@
+---
+apiVersion: ai-skills.dev/v1
+publisher: {id: consumer, repo: fixture/consumer}
+policy:
+  provenance: {mode: strict}
+  deny:
+    origins: [github.com/fixture/fx-upstream]
