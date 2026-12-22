@@ -6,7 +6,7 @@ import { CODEX_HOST } from "./host.ts";
 const EVIDENCE = "docs/parity/evidence/codex";
 
 const NO_NATIVE: Pick<RoleCell, "state" | "reason"> = {
-  reason: "the gateway registers no Codex native plugin route yet (#384)",
+  reason: "Codex managed native delivery only projects verified skills",
   state: "adapter-missing",
 };
 

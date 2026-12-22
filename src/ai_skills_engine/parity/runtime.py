@@ -96,7 +96,9 @@ def effective_state(
     return str(cell["state"])
 
 
-def require_parity(*, host: str, roles: set[str], mode: str, scope: str) -> None:
+def require_parity(
+    *, host: str, roles: set[str], mode: str, scope: str, verified: bool = False
+) -> None:
     """Authorize only current, fully supported routes under strict policy.
 
     Args:
@@ -104,26 +106,47 @@ def require_parity(*, host: str, roles: set[str], mode: str, scope: str) -> None
         roles: Roles retained for the host.
         mode: Effective delivery mode.
         scope: Effective scope.
+        verified: Require verified tier even outside strict policy.
 
     Raises:
         InstallError: For unavailable or ambiguous qualification.
     """
     if not roles:
         return
+    path = ENGINE / "data/parity.json"
+    try:
+        matrix = load_object(path.read_bytes(), source="parity.json")
+        validate(matrix, "compiled")
+    except (ValueError, OSError) as exc:
+        raise InstallError(
+            f"policy-blocked: parity {host}/{scope}/{mode}: {exc}"
+        ) from exc
+    # Avoid launching a host on implicit installs when no verified route exists.
+    if verified and not roles <= {
+        cell["role"]
+        for cell in matrix["cells"]
+        if cell["host"] == host
+        and cell["scope"] == scope
+        and cell["mode"] == mode
+        and cell["tier"] == "verified"
+        and cell["state"] == "supported"
+    }:
+        raise InstallError(
+            f"policy-blocked: parity {host}/{scope}/{mode}: "
+            f"unverified {','.join(sorted(roles))}"
+        )
     identity = product(host)
     version = identity.pop("version")
     system = identity.pop("os")
     identity.update(scope=scope, mode=mode)
-    path = ENGINE / "data/parity.json"
     role = ",".join(sorted(roles))
     try:
-        matrix = load_object(path.read_bytes(), source="parity.json")
-        validate(matrix, "compiled")
         for role in sorted(roles):
             matches = [
                 cell
                 for cell in matrix["cells"]
                 if cell["role"] == role
+                and (not verified or cell["tier"] == "verified")
                 and cell["os"] in (system, "*")
                 and all(cell.get(k) == v for k, v in identity.items())
                 and version

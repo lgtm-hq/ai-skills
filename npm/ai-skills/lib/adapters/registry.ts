@@ -195,6 +195,7 @@ export function assertPlanConforms(registry: AdapterRegistry, plan: AdapterPlan)
 /** Adapter IDs the gateway ships, for exhaustiveness checks. */
 export const BUILTIN_ADAPTER_IDS: readonly AdapterId[] = [
   "claude-cli",
+  "codex-cli",
   "copilot-cli",
   "cursor-drop",
   "skill-explode",

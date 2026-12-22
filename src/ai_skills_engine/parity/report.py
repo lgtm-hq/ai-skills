@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from ai_skills_engine.install.codex import envelope, plugin
+from ai_skills_engine.install.codex import host as codex_host
 from ai_skills_engine.install.gateway import unlinked
 from ai_skills_engine.install.profile import Profile
 from ai_skills_engine.install.projection import ROLE_DIRECTORIES, role_directory
@@ -125,17 +127,28 @@ def report(profile: Profile, *, hosts: list[str], yes: bool, as_json: bool) -> N
                 directory = role_directory(role=role, host=host)
                 if not directory:
                     continue
+                native = host == "codex" and "codex" in record
+                if native:
+                    directory = envelope.directory(package)
                 files = {
                     path: digest
                     for path, digest in record["paths"].items()
                     if path.startswith(directory + "/")
                 }
                 if files:
-                    cell = (host, role, record["scope"], record["mode"])
+                    mode = "native-plugin" if native else "user-explode"
+                    cell = (host, role, record["scope"], mode)
                     passed = _verify(files, record.get("pathModes", {}))
+                    if native:
+                        try:
+                            state = plugin.State.read(profile.receipts)
+                            plugin.Transition(state, state).inspect()
+                            codex_host.verify(state.versions)
+                        except (OSError, ValueError):
+                            passed = False
                     # Prefer the first failing artifact to a passing representative.
                     if cell not in cells or (cells[cell][2] and not passed):
-                        cells[cell] = (package, record, passed)
+                        cells[cell] = (package, {**record, "mode": mode}, passed)
     for (host, role, _, _), (package, record, passed) in sorted(cells.items()):
         if host not in products:
             products[host] = product(host)

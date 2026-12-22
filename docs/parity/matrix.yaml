@@ -675,14 +675,14 @@ cells:
       sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
   - host: codex
     interface: cli
-    versions: '*'
-    os: '*'
+    versions: '>=0.164 <0.165'
+    os: linux-x86_64
     scope: user
     mode: native-plugin
     role: skill
     tier: unverified
     required: false
-    evidence: docs
+    evidence: evidence/codex/skill-user-native-plugin.yaml
     adapterDigest: >-
       sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
   - host: codex

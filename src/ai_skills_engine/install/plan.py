@@ -82,6 +82,7 @@ class Plan:
         result: Kept and removed sets.
         profile: Profile after this command.
         changed: Whether ``profile`` differs from the loaded profile.
+        operations: Reversible host registration steps for the verified plan.
         omitted: Host to kept capabilities managed delivery leaves out there
             (no projection for the role, or a requirement on one), with
             reasons. Empty until delivery plans destinations.
@@ -92,6 +93,7 @@ class Plan:
     profile: Profile
     changed: bool
     omitted: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    operations: tuple[dict[str, Any], ...] = ()
 
 
 def _packages(request: Request, profile: Profile, catalog: Sequence[str]) -> list[str]:

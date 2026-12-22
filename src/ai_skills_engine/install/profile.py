@@ -19,6 +19,7 @@ from typing import Any, get_args
 import yaml
 
 from ai_skills_engine.atomic_write import atomic_write
+from ai_skills_engine.install.codex import envelope
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.policy import Document, validate_policy
 from ai_skills_engine.install.selectors import (
@@ -165,7 +166,7 @@ def _artifacts(value: object) -> dict[str, str]:
 def _managed(record: dict[str, Any]) -> bool:
     """Require the complete managed receipt before trusting any owned paths."""
     return (
-        set(record) - {"pathModes"}
+        set(record) - {"pathModes", "codex"}
         == {
             "digest",
             "attestation",
@@ -181,7 +182,6 @@ def _managed(record: dict[str, Any]) -> bool:
         }
         and record["transport"] in ("npm", "git", "file", "release-asset")
         and record["scope"] == "user"
-        and record["mode"] == "user-explode"
         and isinstance(record["defaultSource"], bool)
         and all(
             isinstance(record[key], str) and record[key]
@@ -211,6 +211,25 @@ def _managed(record: dict[str, Any]) -> bool:
     )
 
 
+def _route(record: dict[str, Any]) -> bool:
+    """Native metadata can only authorize the Codex portion of a user receipt."""
+    if "codex" not in record:
+        return record["mode"] == "user-explode" and not any(
+            path.startswith(envelope.ROOT + "/") for path in record["paths"]
+        )
+    meta = record["codex"]
+    return (
+        record["mode"] == "native-plugin"
+        and "codex" in record["hosts"]
+        and "pathModes" in record
+        and isinstance(meta, dict)
+        and set(meta) == {"version", "marketplaceOwned"}
+        and isinstance(meta["marketplaceOwned"], bool)
+        and isinstance(meta["version"], str)
+        and bool(envelope.VERSION.fullmatch(meta["version"]))
+    )
+
+
 def _receipts(value: object, pins: Mapping[str, str]) -> dict[str, dict[str, Any]]:
     """Reject detached or malformed records without using them as trust inputs."""
     if not isinstance(value, dict):
@@ -219,7 +238,10 @@ def _receipts(value: object, pins: Mapping[str, str]) -> dict[str, dict[str, Any
         if (
             package not in pins
             or not isinstance(record, dict)
-            or (set(record) != {"digest", "attestation"} and not _managed(record))
+            or (
+                set(record) != {"digest", "attestation"}
+                and not (_managed(record) and _route(record))
+            )
             or record["digest"] != pins[package]
             or record["attestation"] not in ("verified", "none")
         ):

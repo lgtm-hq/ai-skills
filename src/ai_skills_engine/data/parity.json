@@ -1,9 +1,9 @@
 {
   "adapterDigests": {
-    "claude-code": "sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba",
-    "codex": "sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00",
-    "copilot": "sha256:63a64438975e86e5687ed2975d41f048332997122802c61c11e54242b0eab4e1",
-    "cursor": "sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba"
+    "claude-code": "sha256:2a097c03ab3541d31702eeb8c57fee1f0744d888c9e52bbd4ac0f436a4e0bad4",
+    "codex": "sha256:7cc4ab81f270428ccb0afc8bedd34ba186b88ee400079eff4202e232fd731f0f",
+    "copilot": "sha256:32f19d2ff93640e252b660b6120c0497882e69122b81d2912b8c07d7bd1d0f4c",
+    "cursor": "sha256:7ac6a0142fe5049d52fb86e4cb10e75e025662a88a704ace5b4dd855a1eaf6ea"
   },
   "apiVersion": "ai-skills.dev/parity/v1",
   "cells": [
@@ -953,22 +953,6 @@
       "os": "*",
       "policyMarkers": [],
       "required": false,
-      "role": "skill",
-      "scope": "user",
-      "state": "unverified",
-      "tier": "unverified",
-      "versions": "*"
-    },
-    {
-      "adapterDigest": "sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00",
-      "evidence": "docs",
-      "host": "codex",
-      "interface": "cli",
-      "lostFields": [],
-      "mode": "native-plugin",
-      "os": "*",
-      "policyMarkers": [],
-      "required": false,
       "role": "specialist",
       "scope": "user",
       "state": "unverified",
@@ -1184,6 +1168,28 @@
       "scope": "project",
       "state": "supported",
       "tier": "verified",
+      "version": "0.164.0",
+      "versions": ">=0.164 <0.165"
+    },
+    {
+      "adapterDigest": "sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00",
+      "checkedOn": "2026-11-01",
+      "evidence": "evidence/codex/skill-user-native-plugin.yaml",
+      "host": "codex",
+      "interface": "cli",
+      "lostFields": [
+        "invocation"
+      ],
+      "mode": "native-plugin",
+      "observed": "invoked",
+      "os": "linux-x86_64",
+      "policyMarkers": [],
+      "recheckBy": "2027-02-01",
+      "required": false,
+      "role": "skill",
+      "scope": "user",
+      "state": "partial",
+      "tier": "unverified",
       "version": "0.164.0",
       "versions": ">=0.164 <0.165"
     },

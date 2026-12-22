@@ -36,6 +36,7 @@ def adapter_digest(root: Path, host: str) -> str:
     for directory in (adapters / "shared", lib / "roles", lib / "modes"):
         files.update(directory.rglob("*.ts"))
     engine = root / "src/ai_skills_engine/install"
+    files.update((engine / host).rglob("*.py"))
     files.update(
         engine / name for name in ("projection.py", "delivery.py", "gateway.py")
     )

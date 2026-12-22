@@ -17,6 +17,7 @@ import {
 import { readInstallState } from "./journal/receipts.ts";
 import { recoverState } from "./journal/recover.ts";
 import {
+  findHost,
   hostIds,
   hostPluginsRoot,
   isKnownHost,
@@ -116,6 +117,19 @@ export async function probeHost(
     version?: string;
   } = {},
 ): Promise<{ capability: "native" | "explode" | "ambiguous"; version: string }> {
+  const probe = findHost(agent)?.engineProbe;
+  if (probe && environment.scope !== "project") {
+    const version = environment.version ?? (await hostVersion(agent, environment));
+    try {
+      const result = await (environment.exec ?? spawnExec)(probe.binary, probe.args);
+      if (result.status === 0 && Array.isArray(JSON.parse(result.stdout)?.[probe.list])) {
+        return { capability: PROJECTOR_NATIVE, version };
+      }
+    } catch {
+      // A stale binary, a missing command and non-JSON responses cannot authorize native.
+    }
+    return { capability: PROJECTOR_EXPLODE, version };
+  }
   const route = nativeRoute(agent);
   if (!route) {
     return { capability: PROJECTOR_EXPLODE, version: environment.version ?? "n/a" };
@@ -210,6 +224,10 @@ export async function resolveDoctorCapabilities(
   const capabilities: Record<string, "native" | "explode"> = { ...environment.hostCapabilities };
   const cache = environment.cache ?? (await readDoctorCache(environment));
   for (const agent of agents) {
+    if (findHost(agent)?.engineProbe && environment.scope !== "project") {
+      capabilities[agent] = PROJECTOR_EXPLODE;
+      continue;
+    }
     if (capabilities[agent]) {
       continue;
     }
@@ -322,7 +340,7 @@ export async function runDoctor(
         policy,
         agent,
         deliveryScope,
-        capability.capability,
+        findHost(agent)?.engineProbe ? PROJECTOR_EXPLODE : capability.capability,
         markers,
       )[0];
       log(
@@ -438,12 +456,15 @@ async function hostVersion(
     }
     return `${scope}:${capable ? "present" : "absent"}:nocli`;
   }
-  if (!route) {
+  const binary =
+    route?.binary ??
+    (environment.scope === "project" ? undefined : findHost(agent)?.engineProbe?.binary);
+  if (!binary) {
     return "n/a";
   }
   const exec = environment.exec ?? spawnExec;
   try {
-    const result = await exec(route.binary, ["--version"]);
+    const result = await exec(binary, ["--version"]);
     const text = (result.stdout || result.stderr).trim().split("\n")[0] ?? "";
     return text ? text.slice(0, 80) : "unknown";
   } catch (error) {

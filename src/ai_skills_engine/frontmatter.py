@@ -13,6 +13,10 @@ import re
 
 from ai_skills_engine.registry.registry import load_unique_yaml_text
 
+PORTABLE_SKILL_FIELDS = frozenset(
+    {"name", "description", "license", "compatibility", "metadata"}
+)
+
 _FENCE_OPEN = "---\n"
 _FENCE_CLOSE = "\n---\n"
 _NAME_LINE = re.compile(r"^['\"]?name['\"]?\s*:.*$", re.MULTILINE)

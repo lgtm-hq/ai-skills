@@ -60,11 +60,22 @@ describe("probeHost", () => {
     }
   });
 
-  test("keeps Codex exploded", async () => {
-    expect(await probeHost("codex")).toEqual({
-      capability: "explode" as const,
-      version: "n/a",
+  test.each([
+    [0, '{"marketplaces":[]}', "native"],
+    [0, "registered", "explode"],
+    [0, '{"marketplaces":{}}', "explode"],
+    [1, '{"marketplaces":[]}', "explode"],
+  ] as const)("checks Codex JSON capability %#", async (status, stdout, capability) => {
+    const calls: string[][] = [];
+    const result = await probeHost("codex", {
+      version: "0.164.0",
+      exec: async (binary, args) => {
+        calls.push([binary, ...args]);
+        return { status, stderr: "", stdout };
+      },
     });
+    expect(calls).toEqual([["codex", "plugin", "marketplace", "list", "--json"]]);
+    expect(result.capability).toBe(capability);
   });
 
   test("treats an unrecognized plugin subcommand as explode", async () => {
@@ -399,6 +410,7 @@ describe("ensureHostCapability", () => {
     const warnings: string[] = [];
     try {
       const result = await ensureHostCapability("codex", {
+        exec: async () => ({ status: 127, stderr: "", stdout: "" }),
         home,
         warn: (message) => warnings.push(message),
         write: async () => {
