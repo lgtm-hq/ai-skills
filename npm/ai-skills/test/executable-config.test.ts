@@ -12,14 +12,14 @@ import { CHECKOUT_ROOT } from "../lib/paths.ts";
 const base = JSON.parse(
   await readFile(join(CHECKOUT_ROOT, "tests/fixtures/artifacts/golden/index.json"), "utf8"),
 );
-async function fixture(root: string, hook = false) {
+async function fixture(root: string, hook = false, blocking = false) {
   const role = hook ? "lifecycle" : "integration";
   const id = `fixture/${PLUGIN}:${role}/test`;
   const source = join(root, role);
   await mkdir(source);
   const command = hook ? ["bash", "${CAPABILITY_ROOT}/start.sh"] : ["example-cli", "run"];
   const data = hook
-    ? { event: "session-start", command, timeoutSeconds: 10, blocking: false }
+    ? { event: "session-start", command, timeoutSeconds: 10, blocking }
     : { server: "example", command, transport: "stdio" };
   const files: Record<string, string> = { "config.json": JSON.stringify(data) };
   if (hook) files["start.sh"] = "exit 99\n";
@@ -111,12 +111,17 @@ test("Cursor native plugin contains only granted registrations", async () => {
         },
       }),
     );
-    await installWith(world, {
+    const call = {
       agents: ["cursor"],
       items: items.map((x) => x.item),
-      scope: "user",
-      mode: "native-plugin",
-    });
+      scope: "user" as const,
+      mode: "native-plugin" as const,
+    };
+    await installWith(world, call);
+    await installWith(world, { ...call, items: [] });
+    const receipt = await readReceipt("global", { cwd: world.repo, home: world.home });
+    expect(Object.values(receipt!.configKeys).filter((entry) => entry.claim)).toHaveLength(0);
+    await installWith(world, call);
     const root = join(world.home, ".cursor/plugins/local", PLUGIN);
     expect(await readFile(join(root, "hooks/hooks.json"), "utf8")).toContain("sessionStart");
     expect(await readFile(join(root, "mcp.json"), "utf8")).toContain("example-cli");
@@ -166,5 +171,32 @@ test.each([
     expect(JSON.parse(await readFile(file, "utf8")).mcpServers.renamed.command).toBe("example-cli");
     await removeFrom(world);
     expect(await readFile(file, "utf8")).toBe(before);
+  });
+});
+
+test("a lossy hook does not block unrelated granted registrations", async () => {
+  await withWorld({}, async (world) => {
+    const items = [await fixture(world.root), await fixture(world.root, true, true)];
+    await mkdir(dirname(world.profile), { recursive: true });
+    await writeFile(
+      world.profile,
+      JSON.stringify({
+        apiVersion: "ai-skills.dev/selection/v1",
+        policy: {
+          apiVersion: "ai-skills.dev/policy/v1",
+          trust: { grants: items.map((x) => x.grant) },
+        },
+      }),
+    );
+    const notes: string[] = [];
+    await installWith(world, {
+      agents: ["cursor"],
+      items: items.map((x) => x.item),
+      scope: "user",
+      warn: (message) => notes.push(message),
+    });
+    expect(notes.join(" ")).toContain("partial: cannot preserve blocking");
+    expect(await readFile(join(world.home, ".cursor/mcp.json"), "utf8")).toContain("example-cli");
+    await expect(readFile(join(world.home, ".cursor/hooks.json"))).rejects.toThrow("ENOENT");
   });
 });

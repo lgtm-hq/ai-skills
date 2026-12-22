@@ -6,7 +6,7 @@
  * Host knowledge stays in `lib/adapters/<host>/roles.ts`; this module only
  * looks tables up by host ID.
  */
-import { configSupport, configOps, CONFIG_ROLES, isConfig } from "./config.ts";
+import { configSupport, configOps, CONFIG_ROLES, destination, isConfig } from "./config.ts";
 import { dirname, join } from "node:path";
 
 import { CLAUDE_CODE_ROLES } from "./claude-code/roles.ts";
@@ -268,7 +268,19 @@ export async function envelopeRoleOps(
   const configs: NonNullable<AdapterPlan["configs"]> = [];
   if (input.kept.items !== undefined) {
     for (const role of CONFIG_ROLES) {
-      if (!items.some((item) => item.role === role)) continue;
+      if (!items.some((item) => item.role === role)) {
+        // staleRoleEntryOps retires the native files for an empty inventory.
+        // Release their per-key receipts in the same journal transaction.
+        const target = destination({ ...input, role });
+        if (target) {
+          const file = join(pluginDir, target);
+          if (
+            input.options?.claims?.some((c) => c.package === input.kept.pluginId && c.file === file)
+          )
+            configs.push({ file, claims: [] });
+        }
+        continue;
+      }
       // Executable plugin routes still lack strict parity qualification.
       if (input.options?.policy?.strict) throw new Error("strict projection rejected");
       const request = { ...input, role };

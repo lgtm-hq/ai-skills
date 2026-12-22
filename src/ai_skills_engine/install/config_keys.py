@@ -70,7 +70,8 @@ class Config:
     claims: list[Record]
     text: str = field(init=False)
     created: set[str] = field(init=False)
-    wanted: set[tuple[str, ...]] = field(default_factory=set)
+    wanted: dict[tuple[str, ...], set[str]] = field(default_factory=dict)
+    updating: set[str] = field(default_factory=set)
     drift: list[str] = field(default_factory=list)
     incoming: set[str] = field(default_factory=set)
 
@@ -166,7 +167,13 @@ class Config:
             else ["mcp_servers" if self.toml else "mcpServers", key]
         )
         current = self.current(path)
-        old = next((c for c in self.claims if c["path"] == path), None)
+        owners = [c for c in self.claims if c["path"] == path]
+        old = owners[0] if owners else None
+        if any(
+            c["hash"] != owners[0]["hash"] or c["owner"] != owners[0]["owner"]
+            for c in owners
+        ):
+            raise InstallError(f"conflicting receipts: {self.name} {key}")
         if action == "keep-existing":
             if (
                 old
@@ -174,7 +181,7 @@ class Config:
                 and current is not None
                 and old["hash"] == fingerprint(current)
             ):
-                self.wanted.add(tuple(path))
+                self.wanted.setdefault(tuple(path), set()).add(package)
             return
         if hook and any(
             claim["owner"] == owner and self.current(claim["path"]) is None
@@ -205,7 +212,20 @@ class Config:
             not old or (old["owner"] != owner and action != "replace-owned")
         ):
             raise _conflict(target, owner)
-        if tuple(path) in self.wanted:
+        # Multiple selected archives can carry the same dependency. Each
+        # package holds a claim, but the host receives one registration.
+        chosen = self.wanted.get(tuple(path), set())
+        if chosen and (not old or old["owner"] != owner or current != value):
+            raise _conflict(target, owner)
+        if (
+            old
+            and old["owner"] == owner
+            and current != value
+            and any(
+                c["package"] != package and c["package"] not in self.updating
+                for c in owners
+            )
+        ):
             raise _conflict(target, owner)
         if hook and host == "cursor":
             if "version" not in self.data:
@@ -213,9 +233,14 @@ class Config:
                 self.created.add("version")
             elif type(self.data["version"]) is not int or self.data["version"] != 1:
                 raise InstallError("unsupported Cursor hooks version")
-        self.wanted.add(tuple(path))
-        if old:
-            self.claims.remove(old)
+        self.wanted.setdefault(tuple(path), set()).add(package)
+        for existing in owners:
+            if (
+                existing["package"] == package
+                or existing["owner"] != owner
+                or current != value
+            ):
+                self.claims.remove(existing)
         if current != value:
             self._edit(path, value)
         self.claims.append(
@@ -238,9 +263,14 @@ class Config:
         """Forget only selected claims, preserving and reporting drift."""
         for claim in self.claims.copy():
             path = claim["path"]
-            if (claim["package"], claim["host"]) not in selected or tuple(
-                path
-            ) in self.wanted:
+            if (claim["package"], claim["host"]) not in selected or claim[
+                "package"
+            ] in self.wanted.get(tuple(path), set()):
+                continue
+            if any(
+                other is not claim and other["path"] == path for other in self.claims
+            ):
+                self.claims.remove(claim)
                 continue
             before, created = self.text, self.created.copy()
             try:

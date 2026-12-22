@@ -484,6 +484,11 @@ def _configs(
             before.data if before else None,
             deepcopy([c for c in claims if c["file"] == name]),
         )
+        edits[name].updating = {
+            package
+            for package, host in selected
+            if name in TARGETS.get(host, {}).values()
+        }
         changes[name] = (before, None)
     return edits, changes
 
@@ -686,7 +691,8 @@ def _project(
                         rules=rules,
                     )
                 if any(
-                    c["owner"] == identity and tuple(c["path"]) in edit.wanted
+                    c["owner"] == identity
+                    and package.id in edit.wanted.get(tuple(c["path"]), set())
                     for c in edit.claims
                 ):
                     for relative_name, (content, permissions) in tree.items():

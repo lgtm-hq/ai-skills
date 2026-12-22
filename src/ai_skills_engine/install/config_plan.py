@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from ai_skills_engine.install.config_keys import Config, overrides
-from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.executable import loss, project, verified_entries
 
 
@@ -23,6 +22,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     )
     edit.incoming = {item["record"]["id"] for item in request["items"]}
     rules = overrides({"config": request["rules"]})
+    notes = []
     for item in request["items"]:
         record = item["record"]
         tree = {
@@ -31,7 +31,8 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
         }
         registrations = verified_entries(record, tree)
         if reason := loss(host, record["role"], registrations):
-            raise InstallError(reason)
+            notes.append(f"{record['id']}: {reason}")
+            continue
         for registration in registrations:
             key, value = project(host, registration, Path(item["root"]))
             edit.put(
@@ -48,7 +49,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     return {
         "text": result.decode() if result is not None else None,
         "claims": edit.claims,
-        "notes": edit.drift,
+        "notes": notes + edit.drift,
     }
 
 

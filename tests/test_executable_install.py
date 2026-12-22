@@ -416,3 +416,29 @@ def test_native_codex_server(
         assert_that(binary.config.read_text()).does_not_contain("example-cli")
     assert_that(cli.main(["remove", "--global", "-a", "codex"])).is_zero()
     assert_that((binary.source / ".mcp.json").exists()).is_false()
+
+
+def test_shared_executable_is_removed_only_after_last_package() -> None:
+    """Two root packages may carry one identical executable dependency."""
+    config = Config(".claude.json", None, [])
+    packages = ("example/one", "example/two")
+    for package in packages:
+        config.put(
+            host="claude-code",
+            owner="example/shared:integration/service",
+            package=package,
+            key="service",
+            value={"command": "server"},
+            hook=False,
+            rules=[],
+        )
+    config.retire(set())
+    assert_that(config.claims).is_length(2)
+    assert_that(config.text.count("server")).is_equal_to(1)
+    original = config.render()
+    config = Config(config.name, original, config.claims)
+    config.retire({(packages[0], "claude-code")})
+    assert_that(config.render()).is_equal_to(original)
+    assert_that(config.claims).is_length(1)
+    config.retire({(packages[1], "claude-code")})
+    assert_that(config.render()).is_none()
