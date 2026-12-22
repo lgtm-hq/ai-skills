@@ -1,9 +1,9 @@
 {
   "adapterDigests": {
-    "claude-code": "sha256:8dbec7ce77b8a65f834d6e62cbabd025e8c695aed24bef77e164e9eb01696e84",
-    "codex": "sha256:d3f11f46c2cc455c0dbe4a110e4448825c80b05974a73ba4116ba9aedb0e6bbb",
-    "copilot": "sha256:9797a5a36148f3bacdc64d976b7954f45aa2103144ca0bf618af0ac999591f7d",
-    "cursor": "sha256:b58c7acc0e82d51c26dcc1e676311169f555125e4f86fa35acf9239aab4d61ea"
+    "claude-code": "sha256:550ce457250c2779009f751f93ba7d8a2a621f1f4b1936e624bfec674bcd1780",
+    "codex": "sha256:4d8d1c8f420f984d5b36769671f457e4d89d47e0e2189a2e2d67cdaae65b5e10",
+    "copilot": "sha256:191f5283463a4ee6b542b9ab38140bee278ca1c8d9f976c660c2a257b330b5e5",
+    "cursor": "sha256:ccd5a5dc69bc02bd4afef9e139a2b75d68db2feb252f42fe3548b1ca500f9548"
   },
   "apiVersion": "ai-skills.dev/parity/v1",
   "cells": [
