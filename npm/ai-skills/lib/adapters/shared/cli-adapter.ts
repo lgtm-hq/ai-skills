@@ -1,3 +1,4 @@
+import { CONFIG_ROLES } from "../config.ts";
 import { join } from "node:path";
 
 import { PROJECTED_ROLES } from "../../roles/cells.ts";
@@ -98,7 +99,7 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
     const reason = routeGate(request, {
       hosts,
       modes: ["native-plugin"],
-      roles: ["skill", ...PROJECTED_ROLES],
+      roles: ["skill", ...CONFIG_ROLES, ...PROJECTED_ROLES],
     });
     // An unsupported host scope is refused whatever the role.
     const scoped = reason ? null : nativeScopeGate(request);
@@ -217,6 +218,7 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
           pluginId: input.kept.pluginId,
           recovery: "compensating",
           roots: [root],
+          ...(roleEntries.configs.length ? { configs: roleEntries.configs } : {}),
           ...(Object.keys(roleEntries.aliases).length > 0 ? { aliases: roleEntries.aliases } : {}),
           ops: [
             ...stale.ops,

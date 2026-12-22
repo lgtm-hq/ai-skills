@@ -68,6 +68,7 @@ export async function loadPolicy(inputs: PolicyInputs = {}): Promise<Policy> {
     sources.push({ path, document: parsePolicy(await read(path), path) });
   }
   const repo = join(await repository(inputs.cwd ?? process.cwd()), REPO_POLICY_FILE);
+  let configRules: unknown[] = [];
   if (await present(repo)) {
     const manifest = await read(repo);
     if (
@@ -75,6 +76,11 @@ export async function loadPolicy(inputs: PolicyInputs = {}): Promise<Policy> {
       manifest.apiVersion !== manifestSchema.properties.apiVersion.const
     ) {
       throw new Error(`${repo}: unknown manifest apiVersion`);
+    }
+    const config = (manifest.overrides as { config?: unknown } | undefined)?.config;
+    if (config !== undefined) {
+      if (!Array.isArray(config)) throw new Error("invalid overrides.config");
+      configRules = config;
     }
     if ("policy" in manifest)
       sources.push({ path: repo, document: parsePolicy(manifest.policy, repo, true) });
@@ -84,5 +90,5 @@ export async function loadPolicy(inputs: PolicyInputs = {}): Promise<Policy> {
     const document = await readProfilePolicy(profile);
     if (document) sources.push({ path: profile, document });
   }
-  return mergePolicy(sources);
+  return { ...mergePolicy(sources), ...(configRules.length ? { configRules } : {}) };
 }

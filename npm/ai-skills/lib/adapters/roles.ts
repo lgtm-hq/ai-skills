@@ -6,6 +6,7 @@
  * Host knowledge stays in `lib/adapters/<host>/roles.ts`; this module only
  * looks tables up by host ID.
  */
+import { configSupport, configOps, CONFIG_ROLES, isConfig } from "./config.ts";
 import { dirname, join } from "node:path";
 
 import { CLAUDE_CODE_ROLES } from "./claude-code/roles.ts";
@@ -102,6 +103,7 @@ export function roleSupport(
   request: SupportRequest,
   base: SupportReport,
 ): SupportReport {
+  if (isConfig(request.role)) return configSupport(request, base);
   if (!isProjectedRole(request.role) || base.route === "unavailable") {
     return base;
   }
@@ -180,7 +182,15 @@ function fileProjection(role: ProjectedRole): RoleProjection {
 export const ROLE_FILE_PROJECTIONS: readonly RoleProjection[] = PROJECTED_ROLES.map(fileProjection);
 
 /** Plugin-root directories role entries may occupy inside a native envelope. */
-export const ENVELOPE_ROLE_DIRS = ["agents", "commands", "rules"] as const;
+export const ENVELOPE_ROLE_DIRS = [
+  "agents",
+  "commands",
+  "rules",
+  "payloads",
+  "hooks",
+  "mcp.json",
+  ".mcp.json",
+] as const;
 
 /**
  * Refuse a cell whose host configuration moves it off the measured location.
@@ -239,6 +249,7 @@ export async function envelopeRoleOps(
   aliases: Record<string, string>;
   notes: string[];
   written: Set<string>;
+  configs: NonNullable<AdapterPlan["configs"]>;
 }> {
   const roles = hostRoles(input.host);
   const ops: Op[] = [];
@@ -254,7 +265,22 @@ export async function envelopeRoleOps(
   if (items.length > 0) {
     assertRoleEnvironment(input);
   }
+  const configs: NonNullable<AdapterPlan["configs"]> = [];
+  if (input.kept.items !== undefined) {
+    for (const role of CONFIG_ROLES) {
+      if (!items.some((item) => item.role === role)) continue;
+      // Executable plugin routes still lack strict parity qualification.
+      if (input.options?.policy?.strict) throw new Error("strict projection rejected");
+      const request = { ...input, role };
+      const registration = await configOps(request, pluginDir);
+      configs.push(...registration.configs);
+      ops.push(...registration.ops);
+      notes.push(...registration.notes);
+      for (const op of registration.ops) if (op.kind !== "host-exec") written.add(op.path);
+    }
+  }
   for (const item of items) {
+    if (isConfig(item.role)) continue;
     if (!isProjectedRole(item.role)) {
       throw new Error(`${item.id}: role ${item.role} has no native projection`);
     }
@@ -335,7 +361,7 @@ export async function envelopeRoleOps(
   if (unowned.length > 0) {
     throw new CollisionError(unowned);
   }
-  return { aliases, notes, ops, records, written };
+  return { aliases, notes, ops, records, written, configs };
 }
 
 /**

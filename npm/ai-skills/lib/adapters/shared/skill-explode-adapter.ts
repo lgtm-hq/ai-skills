@@ -24,6 +24,7 @@ import {
 } from "../../modes/files.ts";
 import { modeScopeGate } from "../../modes/plan.ts";
 import { trackedAtOrUnder } from "../../modes/repo.ts";
+import { CONFIG_ROLES, configSupport, isConfig, configOps } from "../config.ts";
 import { isProjectedRole, requireSupportedCell } from "../../roles/cells.ts";
 import {
   assertRoleEnvironment,
@@ -58,14 +59,14 @@ function explodeSupport(request: SupportRequest) {
   const reason = routeGate(request, {
     hosts: EXPLODE_HOSTS,
     modes: FILE_MODES,
-    roles: ["skill", ...FILE_PROJECTIONS.roles()],
+    roles: ["skill", ...CONFIG_ROLES, ...FILE_PROJECTIONS.roles()],
   });
   const base = supportReport(
     "skill-explode",
     request,
     reason ? { route: "unavailable", reason } : {},
   );
-  return roleSupport("skill-explode", request, base);
+  return configSupport(request, roleSupport("skill-explode", request, base));
 }
 
 /**
@@ -109,6 +110,12 @@ export const skillExplodeAdapter: DestinationAdapter = {
       scope: input.scope,
       support,
     };
+    if (isConfig(input.role)) {
+      assertRoleEnvironment(input);
+      if (input.options?.policy?.strict && support.state !== "supported")
+        throw new Error("strict projection rejected: " + support.state);
+      return { ...header, ...(await configOps(input, fileModeBase(input))) };
+    }
     const projection = input.role === "skill" ? undefined : FILE_PROJECTIONS.get(input.role);
     if (projection) {
       const items = keptItemsOf(input, input.role);

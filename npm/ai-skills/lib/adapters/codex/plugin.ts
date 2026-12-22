@@ -25,6 +25,19 @@ export const codexPluginAdapter: DestinationAdapter = {
   recovery: "compensating",
   support(request) {
     const reason = request.scope === "project" ? project : routeGate(request, this);
+    if (!reason && request.role === "integration") {
+      return supportReport(this.id, request, {
+        state: "unverified",
+        reason: "Managed Codex plugin MCP discovery has no verified invocation evidence.",
+      });
+    }
+    if (request.role === "lifecycle") {
+      return supportReport(this.id, request, {
+        route: "unavailable",
+        state: "platform-unavailable",
+        reason: "No verified Codex plugin hook surface.",
+      });
+    }
     return {
       ...supportReport(
         this.id,

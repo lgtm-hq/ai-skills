@@ -10,6 +10,7 @@ export interface PolicySource {
 }
 
 export interface Policy {
+  configRules?: unknown[];
   trust: Trust;
   sources: string[];
   modes: Map<string, Mode[]>;

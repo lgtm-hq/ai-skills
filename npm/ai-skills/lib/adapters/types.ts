@@ -288,6 +288,8 @@ export interface KeptItem {
   source: string;
   /** Source dialect from the artifact index; the role's default when absent. */
   dialect?: string;
+  /** Full artifact index, checked by evaluateTrust before projecting a config. */
+  index?: unknown;
 }
 
 /** Filtered capabilities this install delivers (first-party or baked vendor). */
@@ -397,6 +399,9 @@ export interface PlanInput {
   owned: string[];
   /** Adapter-specific knobs that do not change the interface. */
   options?: {
+    policy?: import("../policy/merge.ts").Policy;
+    claims?: import("./config.ts").Claim[];
+    configRules?: unknown[];
     copy?: boolean;
     destRoots?: string[];
     /** Tree drop: this lock already owns the destination. */
@@ -459,6 +464,7 @@ export interface PlanInput {
 
 /** A composed, inspectable plan. */
 export interface AdapterPlan {
+  configs?: { file: string; claims: import("./config.ts").Claim[] }[];
   adapter: AdapterId;
   host: HostId;
   role: Role;

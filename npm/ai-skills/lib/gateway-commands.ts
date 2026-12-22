@@ -1,3 +1,4 @@
+import { configImage, retireConfig, destination, type Claim } from "./adapters/config.ts";
 import { lstat, readdir, readlink, rmdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -615,6 +616,29 @@ export async function removeSkills(
         base: roleBase,
         scope: scopeFromState(scope),
       });
+      const claims = Object.values(session.receipt?.configKeys ?? {}).flatMap((entry) =>
+        entry.claim ? [entry.claim] : [],
+      );
+      const files = new Set(
+        claims
+          .filter(
+            (c) =>
+              selected.includes(c.package) && isLooseConfig(c, roleBase, scopeFromState(scope)),
+          )
+          .map((c) => c.file),
+      );
+      const configEdits = await Promise.all(
+        [...files].map(async (file) => {
+          const { original, expectHash } = await configImage(nodeReadOnlyFs, roleBase, file);
+          const result = retireConfig(
+            file,
+            original,
+            claims.filter((c) => c.file === file),
+            selected,
+          );
+          return { file, expectHash, ...result };
+        }),
+      );
       // At user scope too, every directory from the home down to a role entry
       // or a marker block's shared file must be real: a symlinked rules
       // directory, plugin tree or `~/.codex` would send the change outside
@@ -647,7 +671,9 @@ export async function removeSkills(
             // committed output that is the ownership check, so a tracked shared
             // file may lose its block; excluded output still never edits a
             // tracked file.
-            ...(repo.output === "excluded" ? markerFiles(selected, session.receipt) : []),
+            ...(repo.output === "excluded"
+              ? [...files, ...markerFiles(selected, session.receipt)]
+              : []),
           ],
           repo,
           new Set(Object.keys(session.receipt?.paths ?? {})),
@@ -659,6 +685,19 @@ export async function removeSkills(
           dynamic: async (ops) => {
             // Before the plugin trees: a native tree's folder is removed only
             // once its role entries are gone.
+            for (const edit of configEdits) {
+              for (const message of edit.notes) warn(message);
+              if (edit.expectHash === null) continue;
+              if (edit.text === null) await ops.removeFile(edit.file, edit.expectHash, roleBase);
+              else
+                await ops.writeShared(
+                  edit.file,
+                  Buffer.from(edit.text),
+                  edit.expectHash,
+                  true,
+                  roleBase,
+                );
+            }
             await removeRoleEntries(roleEntries, ops, warn, roleBase);
             for (const pluginId of selected) {
               await removePlugin(pluginId, lock.plugins[pluginId]!, ops, {
@@ -681,6 +720,7 @@ export async function removeSkills(
               ...new Set(roleEntries.map(({ path }) => dirname(path))),
               ...(store.root ? [store.root] : []),
               // Shared files the gateway generated may go once empty.
+              ...files,
               ...createdMarkerFiles(selected, session.receipt),
             ],
             ...(removalBase !== null ? { base: removalBase } : {}),
@@ -895,15 +935,21 @@ function ownedRoleEntries(
   context: { base: string; scope: "user" | "project" },
 ): Array<{ path: string; hash: string }> {
   const owners = new Set(removed);
-  const dirs = new Set(
-    roleEntryDirs(
-      context.scope,
-      context.base,
-      removed.flatMap((pluginId) => installRoots(plugins[pluginId]!)),
-    ),
-  );
+  const roots = removed.flatMap((pluginId) => installRoots(plugins[pluginId]!));
+  const dirs = new Set(roleEntryDirs(context.scope, context.base, roots));
   return Object.entries(receipt?.paths ?? {})
-    .filter(([path, owned]) => owners.has(owned.owner) && dirs.has(dirname(path)))
+    .filter(
+      ([path, owned]) =>
+        owners.has(owned.owner) &&
+        (dirs.has(dirname(path)) ||
+          roots.some(
+            (root) =>
+              path.startsWith(join(root, "payloads") + sep) ||
+              path === join(root, "mcp.json") ||
+              path === join(root, ".mcp.json"),
+          ) ||
+          path.startsWith(join(context.base, ".ai-skills/executables") + sep)),
+    )
     .map(([path, owned]) => ({ hash: owned.hash, path }))
     .sort((left, right) => (left.path < right.path ? -1 : 1));
 }
@@ -2005,4 +2051,14 @@ async function updateComposition(
     storeRoot: dependencies.storeRoot ?? defaultStoreRoot(scope, environment),
     version: entry.vendor === "lgtm-hq" ? getPackageVersion() : (baked?.version ?? entry.sha),
   };
+}
+
+function isLooseConfig(claim: Claim, base: string, scope: "user" | "project") {
+  const target = destination({
+    host: claim.host,
+    role: claim.path[0] === "hooks" ? "lifecycle" : "integration",
+    scope,
+    mode: scope === "user" ? "user-explode" : "repo-materialize",
+  });
+  return target !== null && join(base, target) === claim.file;
 }

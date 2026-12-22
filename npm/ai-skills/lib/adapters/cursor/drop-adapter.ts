@@ -1,3 +1,4 @@
+import { CONFIG_ROLES, configSupport } from "../config.ts";
 import nodePath, { dirname, join, relative, sep } from "node:path";
 
 import { assertRealDirectories } from "../../journal/journal.ts";
@@ -57,7 +58,7 @@ function dropSupport(request: SupportRequest): SupportReport {
   const reason = routeGate(request, {
     hosts: DROP_HOSTS,
     modes: ["native-plugin"],
-    roles: ["skill", ...PROJECTED_ROLES],
+    roles: ["skill", ...CONFIG_ROLES, ...PROJECTED_ROLES],
   });
   if (reason) {
     return withScopes(supportReport("cursor-drop", request, { route: "unavailable", reason }));
@@ -69,7 +70,7 @@ function dropSupport(request: SupportRequest): SupportReport {
   if (isProjectedRole(request.role)) {
     return withScopes(roleSupport("cursor-drop", request, supportReport("cursor-drop", request)));
   }
-  return withScopes(supportReport("cursor-drop", request));
+  return withScopes(configSupport(request, supportReport("cursor-drop", request)));
 }
 
 /**
@@ -203,6 +204,7 @@ export const cursorDropAdapter: DestinationAdapter = {
         owns: { files: ownedFiles(pluginDir, content), root: pluginDir },
         // Without an inventory the installed role entries and their records stay.
         inventory: input.kept.items === undefined ? ["skill"] : ["skill", ...PROJECTED_ROLES],
+        ...(roleEntries.configs.length ? { configs: roleEntries.configs } : {}),
         ...(Object.keys(roleEntries.aliases).length > 0 ? { aliases: roleEntries.aliases } : {}),
       },
       [...roleEntries.records, ...skillRecords],
