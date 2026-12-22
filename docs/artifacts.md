@@ -595,8 +595,9 @@ before approval. Fetch, bake and install never run a payload.
 The managed launcher uses user scope. The gateway can include registrations in
 Claude Code and Cursor user plugins. Managed Codex native plugins require an
 explicit mode for MCP. Discovery alone does not establish invocation. Consult
-the [parity matrix](parity/matrix.yaml) for qualification. Codex hooks are
-`platform-unavailable`. A host that cannot preserve a matcher or veto behavior
+the [parity matrix](parity/matrix.yaml) for qualification. The gateway lacks
+adapters for Codex hooks and project-level Codex MCP servers.
+A host that cannot preserve a matcher or veto behavior
 gets a `partial` result. The installer omits that capability and never maps it
 to a different event. Strict projection rejects unverified or lossy routes.
 
@@ -624,6 +625,11 @@ edited entries and report drift. Rollback skips each changed registration
 and continues with the remaining keys and files. Crash recovery uses the same
 checks. The journal stores only the managed changes to shared host files,
 so unrelated settings stay in place even when the host rewrites them.
+
+Rollback restores the order of hook registrations and MCP servers. If removal
+keeps an edited payload, move the named file aside before reinstalling.
+Cursor can reuse a plugin directory containing only `mcp.json` and
+`hooks/hooks.json`. Your own entries remain protected in both files.
 
 ## Host envelopes
 

@@ -33,7 +33,7 @@ import type { AdapterPlan, Op, ReadOnlyFs } from "../lib/adapters/types.ts";
 import { removeLockedAgentProjection, runDoctor } from "../lib/doctor.ts";
 import { removeSkills, updateSkills } from "../lib/gateway-commands.ts";
 import { batchesFromCliOptions, install } from "../lib/install.ts";
-import { readReceipt } from "../lib/journal/receipts.ts";
+import { readReceipt, writeReceipt } from "../lib/journal/receipts.ts";
 import { recoverState } from "../lib/journal/recover.ts";
 import { rollbackGeneration } from "../lib/journal/rollback.ts";
 import { arePluginEntriesValid, hashFile } from "../lib/lockfile.ts";
@@ -1710,4 +1710,37 @@ test("Claude removal transfers the shared marketplace and rollback restores both
   expect(await readFile(path, "utf8")).toBe(original);
   await remove([]);
   await expect(access(path)).rejects.toThrow("ENOENT");
+});
+
+test("linked native root permits review lifecycle but refuses links beneath it", async () => {
+  const target = join(root, "elsewhere-native");
+  await mkdir(target);
+  await mkdir(join(home, ".ai-skills"));
+  await symlink(target, join(home, ".ai-skills/native"));
+  const plugin = join(target, "claude-code/review");
+  await installClaude(USER, projectA);
+  await installClaude(USER, projectA, ["lint"]);
+  expect(await exists(join(plugin, "skills/lint/SKILL.md"))).toBe(true);
+  await rename(plugin, join(root, "moved"));
+  await symlink(join(root, "moved"), plugin);
+  await expect(remove(USER, projectA)).rejects.toThrow("symlinked directory");
+  expect(uninstalls()).toEqual([]);
+  await rm(plugin);
+  await rename(join(root, "moved"), plugin);
+  // A pre-fix receipt uses the logical spelling of the linked root.
+  const env = { home, cwd: projectA };
+  const old = (await readReceipt("global", env))!;
+  const resolved = await realpath(target);
+  old.paths = Object.fromEntries(
+    Object.entries(old.paths).map(([path, owned]) => [
+      join(home, ".ai-skills/native", relative(resolved, path)),
+      owned,
+    ]),
+  );
+  await writeReceipt(old, env);
+  await remove(USER, projectA);
+  expect(await exists(plugin)).toBe(false);
+  expect((await readReceipt("global", { home, cwd: projectA }))!.paths).toEqual({});
+  await installClaude(USER, projectA);
+  expect(await exists(join(plugin, "skills/test/SKILL.md"))).toBe(true);
 });

@@ -34,7 +34,7 @@ export interface Claim {
   created: string[];
 }
 export interface ConfigUndo {
-  keys: { path: string[]; before: unknown; after: string | null }[];
+  keys: { path: string[]; before: unknown; position?: number | null; after: string | null }[];
   created: string[];
   beforeMode: number;
 }
@@ -287,7 +287,9 @@ export async function configOps(input: PlanInput, base: string) {
         (input.options?.ownerOf?.[path] !== input.kept.pluginId ||
           input.options?.ownedHashes?.[path] !== existing.expectHash)
       )
-        throw new Error("unowned or edited payload: " + path);
+        throw new Error(
+          `unowned or edited payload: ${path}. Move this file aside before reinstalling to keep your edits.`,
+        );
       const content = Buffer.from(data, "base64");
       written.add(path);
       ops.push(

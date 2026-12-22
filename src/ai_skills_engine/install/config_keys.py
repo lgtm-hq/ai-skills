@@ -119,13 +119,16 @@ class Config:
             raise InstallError("config drift: duplicate hook")
         return matches[0] if matches else None
 
-    def _edit(self, path: list[str], value: Any) -> None:
+    def _edit(self, path: list[str], value: Any, position: int | None = None) -> None:
         """Apply one guarded change and verify it by reading the resulting key."""
         before = self.current(path)
+        previous = None
         if path == ["version"]:
             self.text = splice(self.text, path, value)
         elif self.toml:
-            self.text = edit_table(self.text, path[1], before, value)
+            self.text, previous = edit_table(
+                self.text, path[1], before, value, position
+            )
         else:
             data = self.data
             if value is not None:
@@ -133,7 +136,16 @@ class Config:
                     self.created.add(path[0])
                 if len(path) == 3 and path[1] not in data.get("hooks", {}):
                     self.created.add("hooks." + path[1])
-            self.text = splice(self.text, path, value, hook=len(path) == 3)
+            if before is not None:
+                group = data[path[0]]
+                previous = (
+                    [fingerprint(entry) for entry in group[path[1]]].index(path[2])
+                    if len(path) == 3
+                    else list(group).index(path[1])
+                )
+            self.text = splice(
+                self.text, path, value, hook=len(path) == 3, position=position or 0
+            )
             if value is None:
                 for n in range(len(path) - 1, 0, -1):
                     prefix = path[:n]
@@ -151,6 +163,7 @@ class Config:
             {
                 "path": path,
                 "before": before,
+                "position": previous,
                 "after": fingerprint(value) if value is not None else None,
             }
         )
@@ -282,7 +295,13 @@ class Config:
         """Apply inverses in reverse order against the current document."""
         self.created = set(record["created"])
         for key in reversed(record["keys"]):
-            self.guarded_edit(key["path"], key["after"], key["before"], partial=partial)
+            self.guarded_edit(
+                key["path"],
+                key["after"],
+                key["before"],
+                partial=partial,
+                position=key.get("position"),
+            )
 
     def guarded_edit(
         self,
@@ -291,6 +310,7 @@ class Config:
         value: Any,
         *,
         partial: bool = False,
+        position: int | None = None,
     ) -> None:
         """Undo one claim only if the installed value still matches its receipt."""
         before, created = self.text, self.created.copy()
@@ -312,7 +332,7 @@ class Config:
                 and ("hooks" in self.created or self.drift)
             ):
                 return
-            self._edit(path, value)
+            self._edit(path, value, position)
         except (ValueError, TypeError):
             self.text, self.created = before, created
             key = path[1] if len(path) > 1 else path[0]
@@ -320,20 +340,7 @@ class Config:
 
     def retire(self, selected: set[tuple[str, str]]) -> None:
         """Forget only selected claims, preserving and reporting drift."""
-        # Splice prepends hook entries and restore replays inverses backwards.
-        # Retire in document order so undo preserves the order of owned hooks,
-        # independent of how the receipt serialized the claims.
-        order: dict[tuple[str, ...], int] = {}
-        if any(len(claim["path"]) == 3 for claim in self.claims):
-            hooks = self.data.get("hooks")
-            if isinstance(hooks, dict):
-                for event, registrations in hooks.items():
-                    if isinstance(registrations, list):
-                        for index, value in enumerate(registrations):
-                            order[("hooks", event, fingerprint(value))] = index
-        for claim in sorted(
-            self.claims, key=lambda item: order.get(tuple(item["path"]), 0)
-        ):
+        for claim in self.claims.copy():
             path = claim["path"]
             if (claim["package"], claim["host"]) not in selected or claim[
                 "package"

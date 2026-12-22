@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { recoverState } from "../lib/journal/recover.ts";
 import { rollbackGeneration } from "../lib/journal/rollback.ts";
-import { mkdir, readFile, writeFile, readdir, stat } from "node:fs/promises";
+import { mkdir, readFile, writeFile, readdir, stat, symlink } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { sha256 } from "../lib/adapters/fs.ts";
 import { readReceipt, scopeStateDir, stateRoot } from "../lib/journal/receipts.ts";
@@ -517,8 +517,8 @@ for (const [host, mode, scope, mcpTarget, hookTarget] of routes) {
       const reason = cursor
         ? "Cursor plugins are user-only"
         : hook
-          ? "Codex has no hook adapter"
-          : "Codex MCP requires user-explode";
+          ? "ai-skills has no Codex hook adapter"
+          : "ai-skills supports Codex MCP only in user-explode";
       test.skip(title + " — " + reason, () => {});
       continue;
     }
@@ -546,20 +546,29 @@ for (const [host, mode, scope, mcpTarget, hookTarget] of routes) {
           );
           const env = { home: world.home, cwd: world.repo };
           const state = project ? "project" : "global";
-          const exec = async () => ({ status: 0, stdout: "ok", stderr: "" });
+          const cli = native && !cursor;
+          const linked = cli && !project;
+          const nativeDir = join(world.home, linked ? "elsewhere-native" : ".ai-skills/native");
+          if (linked) {
+            await mkdir(nativeDir);
+            await mkdir(join(world.home, ".ai-skills"), { recursive: true });
+            await symlink(nativeDir, join(world.home, ".ai-skills/native"));
+          }
+          const calls: string[][] = [];
+          let fail = false;
+          const exec = async (command: string, args: string[]) => {
+            calls.push([command, ...args]);
+            return fail
+              ? { status: 1, stderr: "host failure", stdout: "" }
+              : { status: 0, stdout: "ok", stderr: "" };
+          };
           const root = !native
             ? project
               ? world.repo
               : world.home
             : cursor
               ? join(world.home, ".cursor/plugins/local", PLUGIN)
-              : join(
-                  world.home,
-                  ".ai-skills/native",
-                  project ? join("projects", sha256(world.repo)) : "",
-                  host,
-                  PLUGIN,
-                );
+              : join(nativeDir, project ? join("projects", sha256(world.repo)) : "", host, PLUGIN);
           const file = join(root, target);
           const payload = join(root, native ? "payloads" : ".ai-skills/executables");
           const namespace = codex ? "mcp_servers" : "mcpServers";
@@ -577,14 +586,28 @@ for (const [host, mode, scope, mcpTarget, hookTarget] of routes) {
             scope,
             items: entries.slice(0, count).map((e) => e.item),
           });
-          const install = (count: number) => installWith(world, { ...call(count), exec });
-          const remove = () =>
-            removeSkills(
+          const market = project ? "ai-skills-" + sha256(dirname(root)).slice(0, 12) : "ai-skills";
+          const registration = [PLUGIN + "@" + market, "--scope", scope];
+          const add = ["claude", "plugin", "marketplace", "add", dirname(root), "--scope", scope];
+          const register = ["claude", "plugin", "install", ...registration];
+          const unregister = ["claude", "plugin", "uninstall", ...registration];
+          const checkCalls = (...expected: string[][]) =>
+            expect(calls.splice(0)).toEqual(cli ? expected : []);
+          const install = async (count: number) => {
+            await installWith(world, { ...call(count), exec });
+            checkCalls(add, register);
+          };
+          const remove = async () => {
+            await removeSkills(
               { agents: [], global: !project, project, skills: [], yes: true },
               { lockEnvironment: env, exec },
             );
-          const undo = async () =>
+            checkCalls(unregister);
+          };
+          const undo = async (...expected: string[][]) => {
             expect((await rollbackGeneration({ scope: state, env, exec })).kept).toEqual([]);
+            checkCalls(...expected);
+          };
           const installed = new Set<string>();
           const verify = async (count: number) => {
             const receipt = await readReceipt(state, env);
@@ -674,7 +697,7 @@ for (const [host, mode, scope, mcpTarget, hookTarget] of routes) {
           await verify(2);
           await remove();
           await verify(0);
-          await undo();
+          await undo(register);
           await verify(2);
           await install(2);
           await verify(2);
@@ -682,7 +705,7 @@ for (const [host, mode, scope, mcpTarget, hookTarget] of routes) {
           await verify(0);
           await install(1);
           await verify(1);
-          await undo();
+          await undo(unregister);
           await verify(0);
           await install(1);
           await verify(1);
@@ -692,23 +715,165 @@ for (const [host, mode, scope, mcpTarget, hookTarget] of routes) {
           await verify(1);
           await remove();
           await verify(0);
-          const marker = hook ? "start.sh" : "example-cli";
-          const crash = Bun.spawnSync(
-            [
-              process.execPath,
-              join(import.meta.dir, "fixtures/config-child.ts"),
-              JSON.stringify({ world, file, call: call(2), marker }),
-            ],
-            { env: { ...process.env, HOME: world.home, AI_SKILLS_STATE_DIR: stateRoot(env) } },
-          );
-          expect(crash.signalCode).toBe("SIGKILL");
-          expect(await readFile(file, "utf8")).toContain(marker);
-          await checkPrivate(stateRoot(env));
-          expect((await recoverState(env, { exec })).join(" ")).toContain("compensated");
-          await verify(0);
+          const crashDuring = async (
+            operation: "install" | "update" | "remove" | "rollback",
+            count: number,
+          ) => {
+            const log = join(world.root, "commands");
+            await writeFile(log, "");
+            const original = await readFile(file, "utf8");
+            const crash = Bun.spawnSync(
+              [
+                process.execPath,
+                join(import.meta.dir, "fixtures/config-child.ts"),
+                JSON.stringify({ world, file, call: call(2), operation, log, original }),
+              ],
+              {
+                env: {
+                  ...process.env,
+                  HOME: world.home,
+                  AI_SKILLS_STATE_DIR: process.env.AI_SKILLS_STATE_DIR ? stateRoot(env) : undefined,
+                },
+              },
+            );
+            expect(crash.signalCode).toBe("SIGKILL");
+            expect(await readFile(file, "utf8")).not.toBe(original);
+            calls.push(
+              ...(await readFile(log, "utf8"))
+                .split("\n")
+                .filter(Boolean)
+                .map((line) => JSON.parse(line)),
+            );
+            checkCalls(...(operation === "remove" ? [unregister] : []));
+            await checkPrivate(stateRoot(env));
+            expect((await recoverState(env, { exec })).join(" ")).toContain("compensated");
+            checkCalls(...(operation === "remove" ? [register] : []));
+            await verify(count);
+          };
+          await crashDuring("install", 0);
+          await install(1);
+          await crashDuring("update", 1);
+          await install(2);
+          const both = await readFile(file, "utf8");
+          await installWith(world, { ...call(2), items: [entries[1]!.item], exec });
+          checkCalls(add, register);
+          expect(await readFile(file, "utf8")).not.toBe(both);
+          await undo();
+          await verify(2);
+          expect(await readFile(file, "utf8")).toBe(both);
+          await crashDuring("remove", 2);
+          if (cli) {
+            fail = true;
+            await expect(remove()).rejects.toThrow("host failure");
+            fail = false;
+            checkCalls(unregister);
+            await verify(2);
+          }
+          await remove();
+          await crashDuring("rollback", 0);
+          await undo(register);
+          await verify(2);
+          if (hook && !native && !project) {
+            const edited = join(
+              payload,
+              host,
+              "lifecycle",
+              sha256(PLUGIN),
+              sha256(entries[0]!.item.id),
+              "start.sh",
+            );
+            await writeFile(edited, "my edits");
+            await remove();
+            await expect(install(1)).rejects.toThrow(edited + ". Move this file aside");
+            expect(await readFile(edited, "utf8")).toBe("my edits");
+          }
         });
       },
       60000,
     );
   }
 }
+
+test.each([
+  ["claude-code", "repo-materialize", "project", ".mcp.json", ".claude/settings.json"],
+  ["cursor", "native-plugin", "user", "mcp.json", "hooks/hooks.json"],
+] as const)(
+  "config lifecycle %s restores mixed hook and server positions around user entries",
+  async (host, mode, scope, servers, settings) => {
+    await withWorld({}, async (world) => {
+      const cursor = host === "cursor";
+      if (cursor) await writeCatalog(world);
+      const root = cursor ? join(world.home, ".cursor/plugins/local", PLUGIN) : world.repo;
+      const event = cursor ? "sessionStart" : "SessionStart";
+      const serverFile = join(root, servers);
+      const hookFile = join(root, settings);
+      const mine = { command: "mine" };
+      const originalHooks = JSON.stringify({
+        ...(cursor ? { version: 1 } : { permissions: { allow: ["Read"] } }),
+        hooks: { [event]: [mine] },
+      });
+      const originalServers = JSON.stringify({ mcpServers: { mine } });
+      await mkdir(dirname(hookFile), { recursive: true });
+      await writeFile(hookFile, originalHooks);
+      await writeFile(serverFile, originalServers);
+      const entries = await Promise.all([
+        fixture(world.root, false, false, "x"),
+        fixture(world.root, false, false, "y"),
+        fixture(world.root, true, false, "a"),
+        fixture(world.root, true, false, "b"),
+      ]);
+      await mkdir(dirname(world.profile), { recursive: true });
+      await writeFile(
+        world.profile,
+        JSON.stringify({
+          apiVersion: "ai-skills.dev/selection/v1",
+          policy: {
+            apiVersion: "ai-skills.dev/policy/v1",
+            trust: { grants: entries.map((e) => e.grant) },
+          },
+        }),
+      );
+      const env = { home: world.home, cwd: world.repo };
+      const exec = async (): Promise<never> => {
+        throw new Error("file delivery must not invoke a host CLI");
+      };
+      const install = (...indices: number[]) =>
+        installWith(world, {
+          agents: [host],
+          mode,
+          scope,
+          exec,
+          items: indices.map((i) => entries[i]!.item),
+        });
+      const snapshot = () =>
+        Promise.all([readFile(serverFile, "utf8"), readFile(hookFile, "utf8")]);
+      // Cursor deliberately adopts a directory containing only these shared files.
+      await install(0, 1, 2, 3);
+      const both = await snapshot();
+      expect(Object.keys(JSON.parse(both[0]).mcpServers)).toEqual(["y", "x", "mine"]);
+      const hooks = JSON.parse(both[1]).hooks[event];
+      expect(hooks).toHaveLength(3);
+      expect(hooks[2]).toEqual(mine);
+      await install(0, 3);
+      const reduced = await snapshot();
+      expect(Object.keys(JSON.parse(reduced[0]).mcpServers)).toEqual(["x", "mine"]);
+      expect(JSON.parse(reduced[1]).hooks[event]).toEqual([hooks[0], mine]);
+      expect(
+        (await rollbackGeneration({ scope: cursor ? "global" : "project", env, exec })).kept,
+      ).toEqual([]);
+      expect(await snapshot()).toEqual(both);
+      await removeSkills(
+        { agents: [], global: cursor, project: !cursor, skills: [], yes: true },
+        { lockEnvironment: env, exec },
+      );
+      expect(await snapshot()).toEqual([originalServers, originalHooks]);
+      if (cursor) {
+        const collision = JSON.stringify({ mcpServers: { x: mine } });
+        await writeFile(serverFile, collision);
+        await expect(install(0, 2)).rejects.toThrow("config conflict");
+        expect(await snapshot()).toEqual([collision, originalHooks]);
+      }
+    });
+  },
+  30000,
+);

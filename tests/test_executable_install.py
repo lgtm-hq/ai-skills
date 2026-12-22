@@ -694,3 +694,32 @@ def test_rename_with_config_recovery(
     assert_that((skills / "demo/SKILL.md").read_text()).contains("name: demo")
     assert_that(target.exists()).is_false()
     assert_that(profile.read_bytes()).is_equal_to(before)
+
+
+@pytest.mark.parametrize("ending", ["", "\n"])
+def test_restore_table_position_after_foreign_edit(ending: str) -> None:
+    """Changing an earlier user setting must not shift a restored server."""
+    original = '# mine\nmodel = "x"' + ending
+    config = Config("config.toml", original.encode(), [])
+    for name in ("x", "y"):
+        config.put(
+            host="codex",
+            owner=f"example/shared:integration/{name}",
+            package=name,
+            key=name,
+            value={"command": name},
+            hook=False,
+            rules=[],
+        )
+    config.retire(set())
+    updated = Config(config.name, config.render(), config.claims)
+    updated.retire({("x", "codex")})
+    changed = updated.text.replace('model = "x"', 'model = "longer"')
+    restored = Config(config.name, changed.encode(), updated.claims)
+    restored.restore(updated.journal(0o600), partial=False)
+    assert_that(restored.text).is_equal_to(
+        config.text.replace('model = "x"', 'model = "longer"')
+    )
+    recovered = Config(config.name, restored.render(), [])
+    recovered.restore(restored.journal(0o600), partial=False)
+    assert_that(recovered.text).is_equal_to(changed)

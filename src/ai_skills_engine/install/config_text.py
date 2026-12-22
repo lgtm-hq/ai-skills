@@ -63,7 +63,9 @@ def _wrap(key: str, value: str, array: bool) -> str:
     return value if array else json.dumps(key) + ":" + value
 
 
-def splice(text: str, path: list[str], value: object, *, hook: bool = False) -> str:
+def splice(
+    text: str, path: list[str], value: object, *, hook: bool = False, position: int = 0
+) -> str:
     """Add or remove exactly one named key or fingerprinted array entry.
 
     Args:
@@ -71,6 +73,7 @@ def splice(text: str, path: list[str], value: object, *, hook: bool = False) -> 
         path: Object keys ending in the fingerprint for a hook.
         value: New value, or None to remove.
         hook: The final container is an array.
+        position: Original sibling index when restoring a deleted member.
 
     Returns:
         Edited JSON retaining the original foreign tokens.
@@ -94,7 +97,11 @@ def splice(text: str, path: list[str], value: object, *, hook: bool = False) -> 
                     if hook and j == len(path) - 1
                     else "{" + _wrap(path[j], part, False) + "}"
                 )
-            addition = _wrap(key, part, array) + ("," if members else "")
+            addition = _wrap(key, part, array)
+            if last and members and position > 0:
+                offset = members[min(position, len(members)) - 1][3]
+                return text[:offset] + "," + addition + text[offset:]
+            addition += "," if members else ""
             return text[: start + 1] + addition + text[start + 1 :]
         if len(matches) != 1:
             raise InstallError("missing or duplicate host config entry")
@@ -121,26 +128,44 @@ def table(key: str, value: dict[str, Any]) -> str:
 
 
 def edit_table(
-    text: str, key: str, before: dict[str, Any] | None, after: dict[str, Any] | None
-) -> str:
+    text: str,
+    key: str,
+    before: dict[str, Any] | None,
+    after: dict[str, Any] | None,
+    position: int | None = None,
+) -> tuple[str, int | None]:
     """Splice only the canonical table we emitted, then reparse the whole file.
 
     A match in a string, duplicate match or edited table layout fails closed.
     """
     expected = parse(text, toml=True)
     servers = expected.setdefault("mcp_servers", {})
+    previous = None
     if before is not None:
         block = "\n" + table(key, before)
         if text.count(block) != 1:
             raise InstallError(f"config drift: cannot safely remove TOML table {key}")
+        offset = text.index(block)
+        previous = text.count("\n", 0, offset)
         text = text.replace(block, "", 1)
         del servers[key]
     if after is not None:
-        text += "\n" + table(key, after)
+        # Record the line of our leading separator, not a byte offset.
+        # Editing a setting above it can change the length of that line.
+        if before is None:
+            offset = len(text)
+            if position is not None and 0 <= position < text.count("\n"):
+                lines = text.split("\n")
+                offset = sum(len(line) + 1 for line in lines[:position])
+                # The original document may have lacked a final newline.
+                if lines[position] and lines[position + 1].startswith("[mcp_servers."):
+                    offset += len(lines[position])
+        block = "\n" + table(key, after)
+        text = text[:offset] + block + text[offset:]
         servers[key] = after
     actual = parse(text, toml=True)
     if not servers and "mcp_servers" not in actual:
         del expected["mcp_servers"]
     if actual != expected:
         raise InstallError("TOML edit changed foreign keys")
-    return text
+    return text, previous

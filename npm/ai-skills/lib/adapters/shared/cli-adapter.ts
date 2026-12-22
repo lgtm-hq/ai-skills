@@ -12,13 +12,7 @@ import {
   staleRoleEntryOps,
   withProjections,
 } from "../roles.ts";
-import {
-  canonicalPath,
-  ENVELOPE_MARKETPLACE,
-  envelopeTarget,
-  marketplaceFor,
-  renderEnvelopeOps,
-} from "../envelope.ts";
+import { ENVELOPE_MARKETPLACE, resolveEnvelope, renderEnvelopeOps } from "../envelope.ts";
 import { nativeScopeGate, routeGate, supportReport, withScopes } from "../support.ts";
 import type {
   AdapterId,
@@ -154,12 +148,13 @@ export function createCliAdapter(host: HostDefinition): DestinationAdapter {
       // validated and pinned; it is never resolved again here.
       const pinned = hostScope === "project" ? await pinnedProjectRoot(input) : undefined;
       const projectRoot = pinned?.cwd;
-      const { root } = envelopeTarget(input.host, hostScope, input.env, projectRoot);
-      // A derived name is bound to the fully resolved directory, every linked
-      // ancestor included, and that canonical directory is what is registered:
-      // a repointed `~/.ai-skills/native` gets another name and path.
-      const canonicalRoot = await canonicalPath(input.fs, root);
-      const marketplace = marketplaceFor(input.host, hostScope, canonicalRoot);
+      const { root, canonicalRoot, marketplace } = await resolveEnvelope(
+        input.fs,
+        input.host,
+        hostScope,
+        input.env,
+        projectRoot,
+      );
       const derived = !(hostScope === "user" && route.userMarketplace !== undefined);
       const plugin = `${input.kept.pluginId}@${marketplace}`;
       const scope = cliScopeArgs(input.host, hostScope);

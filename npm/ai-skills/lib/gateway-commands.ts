@@ -59,7 +59,7 @@ import {
   resolveTrackedPath,
   unlinkDestSkillSymlink,
 } from "./adapters/shared/skill-explode.ts";
-import { envelopeTarget, mergeSharedIndexes } from "./adapters/envelope.ts";
+import { resolveEnvelope, mergeSharedIndexes } from "./adapters/envelope.ts";
 import { jsonBytes, nodeReadOnlyFs, sha256 } from "./adapters/fs.ts";
 import type { AdapterPlan, CliRegistration, RepoContext } from "./adapters/types.ts";
 import {
@@ -603,17 +603,11 @@ export async function removeSkills(
         roleBase,
         warn,
       );
-      const nativeRoot = (host: string, plugin: string, root: string) =>
-        root.startsWith("cli:")
-          ? join(
-              envelopeTarget(host, scopeFromState(scope), { home }, projectRoot?.cwd).root,
-              plugin,
-            )
-          : root;
+      const envelopes = new Map<string, string>();
+      let nativeBase = home;
       // Unregister first, so rollback restores the complete local plugin
       // (including config and payloads) before asking the CLI to install it.
       const uninstall: PlannedOp[] = [];
-      const envelopes = new Map<string, string>();
       for (const id of selected) {
         const entry = lock.plugins[id]!;
         for (const agent of partitionLockedLanes(entry).cliNative) {
@@ -650,17 +644,29 @@ export async function removeSkills(
               scope: hostScope,
               role: "integration",
             })
-          )
-            envelopes.set(id, nativeRoot(agent, id, install.root));
+          ) {
+            const target = await resolveEnvelope(
+              nodeReadOnlyFs,
+              agent,
+              hostScope,
+              { home },
+              projectRoot?.cwd,
+            );
+            nativeBase = target.base;
+            envelopes.set(id, join(target.root, id));
+          }
         }
       }
-      const roleEntries = ownedRoleEntries(selected, lock.plugins, session.receipt, {
+      // Older installs recorded the link spelling. Translate only paths
+      // beneath this scope's envelope, before matching receipt ownership.
+      const nativeReceipt = resolvedNativeReceipt(session.receipt, home, nativeBase, envelopes);
+      const roleEntries = ownedRoleEntries(selected, lock.plugins, nativeReceipt, {
         base: roleBase,
-        home,
+        nativeBase,
         envelopes,
         scope: scopeFromState(scope),
       });
-      const claims = Object.values(session.receipt?.configKeys ?? {}).flatMap((entry) =>
+      const claims = Object.values(nativeReceipt?.configKeys ?? {}).flatMap((entry) =>
         entry.claim ? [entry.claim] : [],
       );
       // Validate destinations independently of whole-file ownership. CLI plugins
@@ -677,8 +683,10 @@ export async function removeSkills(
         };
         if (install.projector === "native") {
           const target = destination({ ...context, mode: "native-plugin" });
-          const root = nativeRoot(claim.host, claim.package, install.root);
-          if (target && join(root, target) === claim.file) files.set(claim.file, home);
+          const cli = install.root.startsWith("cli:");
+          const root = cli ? envelopes.get(claim.package) : install.root;
+          if (root && target && join(root, target) === claim.file)
+            files.set(claim.file, cli ? nativeBase : home);
         } else {
           const target = destination({
             ...context,
@@ -801,7 +809,7 @@ export async function removeSkills(
           ops: [
             ...uninstall,
             ...(await releasedHostRecords(selected, lock, environment, warn)),
-            ...(await retireMarketplace(envelopes, session.receipt, home, warn)),
+            ...(await retireMarketplace(envelopes, nativeReceipt, nativeBase, warn)),
             ...configEdits.filter((entry) => entry !== null),
           ],
         });
@@ -988,6 +996,37 @@ interface RoleRemoval {
   pruneTo?: string;
 }
 
+function resolvedNativeReceipt(
+  receipt: Receipt | null,
+  home: string,
+  base: string,
+  envelopes: Map<string, string>,
+): Receipt | null {
+  const plugin = envelopes.values().next().value;
+  const native = join(home, ".ai-skills/native");
+  if (!receipt || !plugin || native === base) return receipt;
+  const root = dirname(plugin);
+  const logical = join(native, relative(base, root));
+  const resolveFile = (file: string) =>
+    file.startsWith(logical + sep) && resolve(file) === file
+      ? join(root, relative(logical, file))
+      : file;
+  return {
+    ...receipt,
+    paths: Object.fromEntries(
+      Object.entries(receipt.paths).map(([file, owned]) => [resolveFile(file), owned]),
+    ),
+    configKeys: Object.fromEntries(
+      Object.entries(receipt.configKeys).map(([key, entry]) => [
+        key,
+        entry.claim
+          ? { ...entry, claim: { ...entry.claim, file: resolveFile(entry.claim.file) } }
+          : entry,
+      ]),
+    ),
+  };
+}
+
 /**
  * Role entries (rules, agents, commands) the removed plugins own: receipt
  * paths in a role directory of this scope or of a removed native tree.
@@ -998,7 +1037,7 @@ function ownedRoleEntries(
   receipt: Receipt | null,
   context: {
     base: string;
-    home: string;
+    nativeBase: string;
     scope: "user" | "project";
     envelopes: Map<string, string>;
   },
@@ -1022,7 +1061,7 @@ function ownedRoleEntries(
       if (!removed.includes(owner)) return [];
       const plugin = context.envelopes.get(owner);
       if (plugin && path.startsWith(plugin + sep))
-        return [{ path, hash, base: context.home, pruneTo: plugin }];
+        return [{ path, hash, base: context.nativeBase, pruneTo: plugin }];
       const payload = payloads.find((p) => p.owner === owner && path.startsWith(p.prefix));
       if (payload) return [{ path, hash, base: context.base, pruneTo: payload.root }];
       return dirs.has(dirname(path)) ||
@@ -1218,7 +1257,7 @@ async function removePlugin(
 async function retireMarketplace(
   envelopes: Map<string, string>,
   receipt: Receipt | null,
-  home: string,
+  nativeBase: string,
   warn: (line: string) => void,
 ): Promise<PlannedOp[]> {
   const plugin = envelopes.values().next().value;
@@ -1226,7 +1265,7 @@ async function retireMarketplace(
   const path = join(dirname(plugin), ".claude-plugin/marketplace.json");
   const owned = receipt.paths[path];
   if (!owned) return [];
-  const { original, expectHash } = await configImage(nodeReadOnlyFs, home, path);
+  const { original, expectHash } = await configImage(nodeReadOnlyFs, nativeBase, path);
   if (!original || expectHash !== owned.hash) {
     warn(`kept modified or missing marketplace ${path}`);
     return [];
@@ -1239,7 +1278,7 @@ async function retireMarketplace(
     remaining.find((entry: { name: string }) => receipt.plugins[entry.name])?.name ?? owned.owner;
   return [
     {
-      base: home,
+      base: nativeBase,
       roots: [path],
       origin: { adapter: "gateway", host: "", owner },
       op: remaining.length

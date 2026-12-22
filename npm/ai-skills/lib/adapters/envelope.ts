@@ -6,9 +6,11 @@ import {
   existsNoFollow,
   jsonBytes,
   ownedPathHash,
+  nullIfAbsent,
   sha256,
   walkTree,
 } from "./fs.ts";
+import { assertRealDirectories } from "../journal/journal.ts";
 import { nativeRoute } from "./hosts.ts";
 import { ENVELOPE_ROLE_DIRS } from "./roles.ts";
 import { FIRST_PARTY_MARKETPLACE } from "./shared/native-cli.ts";
@@ -69,6 +71,34 @@ export function envelopeTarget(
       join(env.realHome ?? env.home, relative(env.home, root)),
     ),
     root,
+  };
+}
+
+/** Resolve the supported native link once. No descendant may redirect an operation. */
+export async function resolveEnvelope(
+  fs: ReadOnlyFs,
+  host: string,
+  scope: Scope,
+  env: { home: string; realHome?: string },
+  projectRoot?: string,
+) {
+  const logical = envelopeTarget(host, scope, env, projectRoot).root;
+  const native = join(env.home, ".ai-skills/native");
+  const resolved = await canonicalPath(fs, native);
+  // Keep the caller's spelling of home (e.g. /var vs /private/var) in
+  // receipts unless the native directory itself is redirected.
+  const realHome = env.realHome ?? (await canonicalPath(fs, env.home));
+  const base = resolved === join(realHome, ".ai-skills/native") ? native : resolved;
+  const root = join(base, relative(native, logical));
+  const canonicalRoot = join(resolved, relative(native, logical));
+  await assertRealDirectories(base, root, "native plugin", undefined, (path) =>
+    fs.lstat(path).catch(nullIfAbsent),
+  );
+  return {
+    root,
+    canonicalRoot,
+    base,
+    marketplace: marketplaceFor(host, scope, canonicalRoot),
   };
 }
 
