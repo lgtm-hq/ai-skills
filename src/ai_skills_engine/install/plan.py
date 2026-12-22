@@ -17,6 +17,7 @@ from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.filter import FilterResult, filter_inventory
 from ai_skills_engine.install.inventory import merge_indexes
 from ai_skills_engine.install.legacy import select_packages
+from ai_skills_engine.install.payload import skill_destinations
 from ai_skills_engine.install.policy import Policy, load_policy
 from ai_skills_engine.install.profile import MODES, Profile, load_profile
 from ai_skills_engine.install.selectors import DenyRule, Selector, SelectorKind
@@ -265,6 +266,8 @@ def plan(request: Request, *, effective: Policy | None = None) -> Plan:
         denies=rules,
         policy=policy,
     )
+    # Different package archives can contribute to the same host directory.
+    skill_destinations(inventory.capabilities[key] for key in result.capabilities)
     if effective is None and policy.strict:
         from ai_skills_engine.parity.runtime import require_parity
 

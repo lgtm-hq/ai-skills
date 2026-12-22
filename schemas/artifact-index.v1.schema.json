@@ -248,6 +248,10 @@
     },
     "capability": {
       "type": "object",
+      "anyOf": [
+        { "required": ["names"] },
+        { "properties": { "role": { "const": "skill" } } }
+      ],
       "additionalProperties": false,
       "if": {
         "properties": {
@@ -301,7 +305,6 @@
         "license",
         "notices",
         "portability",
-        "names",
         "aliases",
         "hostAttributes",
         "executionSurface"

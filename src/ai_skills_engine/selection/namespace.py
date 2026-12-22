@@ -156,7 +156,10 @@ def check_namespace(
     for identity, capability in capabilities.items():
         if identity in kept or identity in reserved:
             for name in names[identity]:
-                owners[(str(capability.role), name)].add(identity)
+                # Keep the published spelling, but reserve the same directory
+                # on case-sensitive and case-insensitive hosts.
+                destination = name.casefold() if capability.role == Role.SKILL else name
+                owners[(str(capability.role), destination)].add(identity)
     report = tuple(
         (role, name, tuple(sorted(ids))) for (role, name), ids in sorted(owners.items())
     )

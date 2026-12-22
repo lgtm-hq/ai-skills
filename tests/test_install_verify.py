@@ -465,20 +465,91 @@ def test_install_published_skill_name(
 
 
 @pytest.mark.parametrize(
-    "name", ["../escape", "a/b", "a\\b", ".", "..", ".git", "bad\nname", "bad\x7fname"]
+    "name, error",
+    [
+        ("Start", "selection.namespace-collision skill/start"),
+        ("a/b", "invalid skill destination"),
+    ],
 )
-def test_unsafe_skill_destination(
-    golden: Path, consumer: Path, capsys: pytest.CaptureFixture[str], name: str
+def test_build_rejects_invalid_skill_destination(
+    artifact_repo: Path, name: str, error: str
 ) -> None:
-    """Even a verified index cannot direct a skill outside one safe segment."""
+    """Reject collisions and unsafe names before creating the output parent."""
+    entry = artifact_repo / "skills/peer/SKILL.md"
+    entry.write_text(entry.read_text().replace("name: peer", f"name: {name}"))
+    directory = artifact_repo / "dist/artifacts"
+    with pytest.raises(ValueError, match=error):
+        bake_fixture(root=artifact_repo, destination=directory)
+    assert_that(directory.parent.exists()).is_false()
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_install_rejects_case_colliding_skills(
+    golden: Path, consumer: Path, capsys: pytest.CaptureFixture[str], legacy: bool
+) -> None:
+    """Reject collisions with a published name or legacy ID before writing."""
     packages = index_at(golden)["packages"]
-    packages[0]["capabilities"][0]["names"] = [name]
+    for skill in packages[0]["capabilities"]:
+        if skill["id"].endswith("/peer"):
+            skill["names"] = ["Start"]
+        elif legacy:
+            del skill["names"]
     _rewrite_embedded(golden, {"packages": packages})
     status, _, error = run(
         capsys, "install", "--global", "--artifacts", str(golden), "-a", "codex", "-y"
     )
     assert_that(status).is_equal_to(1)
-    assert_that(error).matches(
-        "(?s).*(invalid skill destination|unsafe payload path).*"
+    assert_that(error).contains(
+        "skill destination collision", "skill/peer", "skill/start"
     )
-    assert_that((consumer / ".codex").exists()).is_false()
+    assert_that(list(consumer.iterdir())).is_empty()
+
+
+def test_install_legacy_skill_without_names(
+    golden: Path, consumer: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Both the catalog and embedded index may lack the legacy skill name."""
+    catalog = index_at(golden)
+    for skill in catalog["packages"][0]["capabilities"]:
+        del skill["names"]
+    (golden / "index.json").write_text(json.dumps(catalog))
+    _rewrite_embedded(golden, {"packages": catalog["packages"]})
+    status, _, error = run(
+        capsys, "install", "--global", "--artifacts", str(golden), "-a", "codex", "-y"
+    )
+    assert_that(status).described_as(error).is_zero()
+    for name in ("peer", "start"):
+        assert_that(
+            (consumer / ".codex/skills" / name / "SKILL.md").is_file()
+        ).is_true()
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        [],
+        [""],
+        ["one", "two"],
+        ["../escape"],
+        ["a/b"],
+        ["a\\b"],
+        ["."],
+        [".."],
+        [".git"],
+        ["bad\nname"],
+        ["bad\x7fname"],
+    ],
+)
+def test_install_rejects_invalid_skill_names(
+    golden: Path, consumer: Path, capsys: pytest.CaptureFixture[str], names: list[str]
+) -> None:
+    """Only an absent names field permits falling back to the ID."""
+    packages = index_at(golden)["packages"]
+    packages[0]["capabilities"][0]["names"] = names
+    _rewrite_embedded(golden, {"packages": packages})
+    status, _, error = run(
+        capsys, "install", "--global", "--artifacts", str(golden), "-a", "codex", "-y"
+    )
+    assert_that(status).is_equal_to(1)
+    assert_that(error).contains("invalid skill destination")
+    assert_that(list(consumer.iterdir())).is_empty()

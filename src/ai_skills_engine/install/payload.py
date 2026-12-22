@@ -2,15 +2,15 @@
 
 import hashlib
 import io
-import ntpath
 import tarfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
 from ai_skills_engine.install.artifact_index import artifact_name
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.verify import VerifiedPackage
+from ai_skills_engine.paths import safe_segment, valid_skill_names
 from ai_skills_engine.trust.frontmatter import document_surface
 
 
@@ -45,17 +45,7 @@ def checked_path(name: str) -> str:
     Raises:
         InstallError: For absolute, ambiguous or unsafe paths.
     """
-    if (
-        any(
-            part in ("", ".", "..")
-            or part.endswith((" ", "."))
-            or part.casefold() == ".git"
-            or ntpath.isreserved(part)
-            for part in name.split("/")
-        )
-        or "\\" in name
-        or ":" in name
-    ):
+    if not all(safe_segment(part) for part in name.split("/")):
         raise InstallError(f"unsafe payload path: {name}")
     return name
 
@@ -125,6 +115,39 @@ def role_documents(
                 yield key, item, data.decode("utf-8")
 
 
+def skill_destinations(
+    records: Iterable[Mapping[str, Any]],
+) -> dict[str, str]:
+    """Resolve kept skill directories before projecting any files.
+
+    Args:
+        records: Kept capabilities across the selected packages.
+
+    Returns:
+        Original destination spelling by skill ID.
+
+    Raises:
+        InstallError: For unsafe, ambiguous or colliding skill destinations.
+    """
+    owners: dict[str, str] = {}
+    destinations: dict[str, str] = {}
+    for item in records:
+        if item["role"] != "skill":
+            continue
+        key = item["id"]
+        names = item.get("names", [key.rsplit("/", 1)[1]])
+        if not valid_skill_names(names):
+            raise InstallError(f"invalid skill destination for {key}")
+        name = names[0]
+        owner = owners.setdefault(name.casefold(), key)
+        if owner != key:
+            raise InstallError(
+                f"skill destination collision: {owner} and {key} ({name})"
+            )
+        destinations[key] = name
+    return destinations
+
+
 def skills(
     directory: Path, package: VerifiedPackage, kept: frozenset[str]
 ) -> Iterator[tuple[str, str, bytes, int]]:
@@ -143,6 +166,12 @@ def skills(
     Raises:
         InstallError: For changed bytes, executable skills or unsafe trees.
     """
+    destinations = skill_destinations(
+        item
+        for record in package.index["packages"]
+        for item in record["capabilities"]
+        if item["id"] in kept
+    )
     with _archive(directory, package) as archive:
         members = archive.getmembers()
         for record in package.index["packages"]:
@@ -153,12 +182,7 @@ def skills(
                 if item["executionSurface"]:
                     raise InstallError(f"unsupported projection: {key}")
                 prefix = checked_path(item["path"]) + "/"
-                # The builder resolves collision aliases before publishing.
-                # A destination must still be one safe directory segment.
-                names = item["names"]
-                if len(names) != 1 or "/" in names[0] or not names[0].isprintable():
-                    raise InstallError(f"invalid skill destination for {key}")
-                name = checked_path(names[0])
+                name = destinations[key]
                 seen = set()
                 for member in members:
                     if not member.name.startswith(prefix) or member.isdir():
