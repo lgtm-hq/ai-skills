@@ -22,6 +22,7 @@ import { applyPlan } from "../lib/adapters/execute.ts";
 import { nodeReadOnlyFs } from "../lib/adapters/fs.ts";
 import { nativeRecordRefusal } from "../lib/adapters/shared/cli-registrations.ts";
 import {
+  cliUninstallOp,
   directoryIdentity,
   pinnedExecRoot,
   runHostCommand,
@@ -48,6 +49,12 @@ import { editState, readState, skillSources, writeLegacyLock } from "./fixtures/
  * side effect, keep each scope's marketplace apart, record the registration
  * and reuse it (with its project root) on remove, rollback and recovery.
  */
+
+test("project uninstall planning rejects a missing project root", () => {
+  expect(() => cliUninstallOp("claude-code", "review", { hostScope: "project" })).toThrow(
+    "a project-scoped registration needs its project root",
+  );
+});
 
 const claude = {
   agents: ["claude-code"],

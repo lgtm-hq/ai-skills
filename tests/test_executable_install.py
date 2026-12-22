@@ -11,6 +11,7 @@ from install_helpers import profile_path, run
 
 from ai_skills_engine import cli
 from ai_skills_engine.install.config_keys import Config
+from ai_skills_engine.install.config_text import edit_table, table
 from ai_skills_engine.install.delivery import rollback
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.executable import TARGETS
@@ -723,3 +724,16 @@ def test_restore_table_position_after_foreign_edit(ending: str) -> None:
     recovered = Config(config.name, restored.render(), [])
     recovered.restore(restored.journal(0o600), partial=False)
     assert_that(recovered.text).is_equal_to(changed)
+
+
+@pytest.mark.parametrize("ending", ["", "\n"])
+def test_restore_table_ignores_headers_in_strings(ending: str) -> None:
+    """A multiline value cannot impersonate the missing predecessor."""
+    value = {"command": "x"}
+    block = "\n" + table("x", value)
+    following = "\n" + table("y", {"command": "y"})
+    original = '[profiles.mine]\nmodel = "x"\n' + block + following
+    _, neighbours = edit_table(original, "x", value, None)
+    prefix = 'note = """\n[profiles.mine]\n"""\n[other]\nkey = 1' + ending
+    restored, _ = edit_table(prefix + following, "x", None, value, neighbours)
+    assert_that(restored).is_equal_to(prefix + block + following)

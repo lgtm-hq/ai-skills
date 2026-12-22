@@ -877,3 +877,68 @@ test.each([
   },
   30000,
 );
+
+test.each(["prepend", "drop previous", "drop both", "edit server", "insert between"] as const)(
+  "Codex rollback after unrelated config changes: %s",
+  async (change) => {
+    await withWorld({}, async (world) => {
+      const x = await fixture(world.root, false, false, "x");
+      const y = await fixture(world.root, false, false, "y");
+      await mkdir(dirname(world.profile), { recursive: true });
+      await writeFile(
+        world.profile,
+        JSON.stringify({
+          apiVersion: "ai-skills.dev/selection/v1",
+          policy: {
+            apiVersion: "ai-skills.dev/policy/v1",
+            trust: { grants: [x.grant, y.grant] },
+          },
+        }),
+      );
+      const file = join(world.home, ".codex/config.toml");
+      await mkdir(dirname(file), { recursive: true });
+      const previous = '[profiles."my.profile"]\nmodel = "mine"\n';
+      const next = '[profiles.next]\nmodel = "other"\n';
+      const extra = '[profiles.new]\nmodel = "new"\n';
+      const model = 'model = "m"\n';
+      const original = change === "prepend" ? model : model + previous;
+      await writeFile(file, original);
+      const install = (...items: KeptItem[]) =>
+        installWith(world, { agents: ["codex"], scope: "user", items });
+      await install(x.item, y.item);
+      const installed = await readFile(file, "utf8");
+      const split = installed.indexOf("\n[mcp_servers.y]");
+      expect(split).toBeGreaterThan(original.length);
+      const server = installed.slice(original.length, split);
+      const remaining = installed.slice(split);
+      // Put a user table after x so deleting both neighbours leaves y intact.
+      const successor = change === "prepend" ? "" : next;
+      await writeFile(file, original + server + successor + remaining);
+      await install(y.item);
+      expect(await readFile(file, "utf8")).toBe(original + successor + remaining);
+      const prefix = "# my note\n" + model;
+      const edited = server.replace("example-cli", "my-cli");
+      const [before, after] = (
+        {
+          prepend: [prefix + extra, remaining],
+          "drop previous": [prefix + extra, next + remaining],
+          "drop both": [prefix + extra + remaining, ""],
+          "edit server": [prefix + previous + edited, next + remaining],
+          "insert between": [prefix + previous, extra + next + remaining],
+        } as const
+      )[change];
+      await writeFile(file, before + after);
+      const env = { home: world.home, cwd: world.repo };
+      const { kept } = await rollbackGeneration({ scope: "global", env });
+      if (change === "edit server") {
+        expect(kept.join(" ")).toContain("config drift");
+        expect(await readFile(file, "utf8")).toBe(before + after);
+        return;
+      }
+      expect(kept).toEqual([]);
+      expect(await readFile(file, "utf8")).toBe(before + server + after);
+      await install(x.item, y.item);
+    });
+  },
+  30000,
+);

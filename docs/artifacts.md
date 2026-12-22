@@ -626,7 +626,11 @@ and continues with the remaining keys and files. Crash recovery uses the same
 checks. The journal stores only the managed changes to shared host files,
 so unrelated settings stay in place even when the host rewrites them.
 
-Rollback restores the order of hook registrations and MCP servers. If removal
+Rollback restores hook registrations and MCP servers at their saved list
+positions in JSON. Codex restores a TOML table after its previous neighbour,
+before its next neighbour if the previous one is gone, or at the end if both
+are gone. Adding a user entry can shift a restored entry by one place.
+Unrelated edits do not count as drift. If removal
 keeps an edited payload, move the named file aside before reinstalling.
 Cursor can reuse a plugin directory containing only `mcp.json` and
 `hooks/hooks.json`. Your own entries remain protected in both files.

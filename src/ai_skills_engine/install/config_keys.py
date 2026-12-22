@@ -8,7 +8,13 @@ from typing import Any
 import yaml
 from jsonschema import Draft202012Validator
 
-from ai_skills_engine.install.config_text import edit_table, fingerprint, parse, splice
+from ai_skills_engine.install.config_text import (
+    Neighbours,
+    edit_table,
+    fingerprint,
+    parse,
+    splice,
+)
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.registry.registry import load_unique_yaml_text
 
@@ -119,15 +125,21 @@ class Config:
             raise InstallError("config drift: duplicate hook")
         return matches[0] if matches else None
 
-    def _edit(self, path: list[str], value: Any, position: int | None = None) -> None:
+    def _edit(
+        self, path: list[str], value: Any, position: int | Neighbours | None = None
+    ) -> None:
         """Apply one guarded change and verify it by reading the resulting key."""
         before = self.current(path)
-        previous = None
+        previous: int | Neighbours | None = None
         if path == ["version"]:
             self.text = splice(self.text, path, value)
         elif self.toml:
             self.text, previous = edit_table(
-                self.text, path[1], before, value, position
+                self.text,
+                path[1],
+                before,
+                value,
+                position if isinstance(position, dict) else None,
             )
         else:
             data = self.data
@@ -144,7 +156,11 @@ class Config:
                     else list(group).index(path[1])
                 )
             self.text = splice(
-                self.text, path, value, hook=len(path) == 3, position=position or 0
+                self.text,
+                path,
+                value,
+                hook=len(path) == 3,
+                position=position if isinstance(position, int) else 0,
             )
             if value is None:
                 for n in range(len(path) - 1, 0, -1):
@@ -310,7 +326,7 @@ class Config:
         value: Any,
         *,
         partial: bool = False,
-        position: int | None = None,
+        position: int | Neighbours | None = None,
     ) -> None:
         """Undo one claim only if the installed value still matches its receipt."""
         before, created = self.text, self.created.copy()

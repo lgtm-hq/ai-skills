@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from typing import Any
 
 import tomlkit
@@ -127,13 +128,61 @@ def table(key: str, value: dict[str, Any]) -> str:
     return doc.as_string()
 
 
+type Neighbours = dict[str, list[str] | None]
+
+
+def _headers(text: str) -> list[tuple[list[str], int]]:
+    """Locate physical table boundaries, including quoted names and array tables."""
+    headers: list[tuple[list[str], int]] = []
+    start = 0
+    for match in re.finditer(r"(?m)^[ \t]*\[.*$", text):
+        try:
+            node: Any = tomlkit.parse(match.group() + "\n").unwrap()
+            # A header-shaped line inside a string or array has an incomplete
+            # preceding section. Never splice into such a value.
+            tomlkit.parse(text[start : match.start()])
+        except TOMLKitError:
+            continue
+        path = []
+        while node:
+            if isinstance(node, list):
+                node = node[0]
+            else:
+                name, node = next(iter(node.items()))
+                path.append(name)
+        start = match.start()
+        headers.append((path, start))
+    return headers
+
+
+def _restore_offset(text: str, neighbours: Neighbours) -> int:
+    """Prefer the preceding table, then the following one, then EOF."""
+    headers = _headers(text)
+    following = len(headers)
+    for index, (path, _) in enumerate(headers):
+        if path == neighbours.get("previous"):
+            following = index + 1
+            # For an array of tables, use the last matching predecessor.
+            continue
+        if path == neighbours.get("next") and following == len(headers):
+            following = index
+    if following == len(headers):
+        return len(text)
+    offset = headers[following][1]
+    # The leading newline belongs to the next managed block, even when
+    # the original user file lacked a terminal newline.
+    if offset and text.startswith("[mcp_servers.", offset):
+        offset -= 1
+    return offset
+
+
 def edit_table(
     text: str,
     key: str,
     before: dict[str, Any] | None,
     after: dict[str, Any] | None,
-    position: int | None = None,
-) -> tuple[str, int | None]:
+    position: Neighbours | None = None,
+) -> tuple[str, Neighbours | None]:
     """Splice only the canonical table we emitted, then reparse the whole file.
 
     A match in a string, duplicate match or edited table layout fails closed.
@@ -146,20 +195,18 @@ def edit_table(
         if text.count(block) != 1:
             raise InstallError(f"config drift: cannot safely remove TOML table {key}")
         offset = text.index(block)
-        previous = text.count("\n", 0, offset)
+        headers = _headers(text)
+        index = headers.index((["mcp_servers", key], offset + 1))
+        end = offset + len(block)
+        previous = {
+            "previous": headers[index - 1][0] if index else None,
+            "next": next((path for path, pos in headers if pos >= end), None),
+        }
         text = text.replace(block, "", 1)
         del servers[key]
     if after is not None:
-        # Record the line of our leading separator, not a byte offset.
-        # Editing a setting above it can change the length of that line.
         if before is None:
-            offset = len(text)
-            if position is not None and 0 <= position < text.count("\n"):
-                lines = text.split("\n")
-                offset = sum(len(line) + 1 for line in lines[:position])
-                # The original document may have lacked a final newline.
-                if lines[position] and lines[position + 1].startswith("[mcp_servers."):
-                    offset += len(lines[position])
+            offset = _restore_offset(text, position) if position else len(text)
         block = "\n" + table(key, after)
         text = text[:offset] + block + text[offset:]
         servers[key] = after

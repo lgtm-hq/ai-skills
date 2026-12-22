@@ -622,7 +622,8 @@ def _gateway(home: Path, *, receipt: bool, linked: bool) -> Path:
     path.parent.mkdir(parents=True)
     if receipt:
         path.write_text("stale lock must be ignored")
-        path = home / ".ai-skills/state/user/receipt.json"
+        state = Path(os.environ.get("AI_SKILLS_STATE_DIR") or home / ".ai-skills/state")
+        path = state / "user/receipt.json"
         path.parent.mkdir(parents=True)
         record.update(root=str(home.resolve()), generation=1, txn="test", paths=paths)
     path.write_text(json.dumps(record))
