@@ -44,9 +44,10 @@ uses the manifest, lock and optional lineage index from that commit.
 
 Managed installs use the published skill name or collision alias as the directory
 name. It must be one safe path segment. Names such as `team_helper` and `TeamHelper`
-retain their spelling. Builds and installs reject skill names that differ only
-in case, such as `Start` and `start`. If an older artifact omits `names`, the
-installer uses the last segment of the skill ID. Empty or ambiguous names fail.
+retain their spelling. Builds and installs reject names that match after NFC
+normalization and case folding. This includes `Start` and `start`, as well as
+composed and decomposed spellings of `café`. If an older artifact omits `names`,
+the installer uses the last segment of the skill ID. Empty or ambiguous names fail.
 Receipts keep the resolved name across ID migrations.
 
 Manifest vendors resolve their own imports recursively at their declared pins.

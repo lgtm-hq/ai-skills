@@ -44,6 +44,7 @@ from ai_skills_engine.install.projection import (
 from ai_skills_engine.install.strict_json import load_object
 from ai_skills_engine.install.verify import VerifiedPackage
 from ai_skills_engine.parity.runtime import require_parity
+from ai_skills_engine.paths import skill_destination_key
 
 
 @dataclass(frozen=True)
@@ -346,6 +347,28 @@ def _claims(receipts: Receipts) -> dict[str, tuple[str, int | None]]:
     return claims
 
 
+def _managed_skill_alias(name: str, old: dict[str, tuple[str, int | None]]) -> bool:
+    """Recognize a managed skill directory under another spelling on this volume."""
+    parts = name.split("/", 3)
+    if len(parts) != 4 or "/".join(parts[:2]) not in DIRECTORIES.values():
+        return False
+    key = skill_destination_key(parts[2])
+    for prior in old:
+        previous = prior.split("/", 3)
+        if (
+            len(previous) == 4
+            and previous[:2] == parts[:2]
+            and previous[3] == parts[3]
+            and skill_destination_key(previous[2]) == key
+        ):
+            directory = Path.home().joinpath(*previous[:3])
+            if directory.is_dir() and directory.samefile(
+                Path.home().joinpath(*parts[:3])
+            ):
+                return True
+    return False
+
+
 def _changes(
     path: Path,
     previous: Receipts,
@@ -371,6 +394,12 @@ def _changes(
             ):
                 raise InstallError(f"edited or missing destination: {name}")
         elif before is not None:
+            if _managed_skill_alias(name, old):
+                raise InstallError(
+                    "A case-only rename or normalization change of a managed skill "
+                    f"is not supported yet: {name} "
+                    "(https://github.com/lgtm-hq/ai-skills/issues/772)"
+                )
             raise InstallError(
                 f"unowned destination: move {Path.home() / name} aside first"
             )

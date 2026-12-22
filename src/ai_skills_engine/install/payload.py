@@ -10,7 +10,11 @@ from typing import Any
 from ai_skills_engine.install.artifact_index import artifact_name
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.verify import VerifiedPackage
-from ai_skills_engine.paths import safe_segment, valid_skill_names
+from ai_skills_engine.paths import (
+    safe_segment,
+    skill_destination_key,
+    valid_skill_names,
+)
 from ai_skills_engine.trust.frontmatter import document_surface
 
 
@@ -139,7 +143,7 @@ def skill_destinations(
         if not valid_skill_names(names):
             raise InstallError(f"invalid skill destination for {key}")
         name = names[0]
-        owner = owners.setdefault(name.casefold(), key)
+        owner = owners.setdefault(skill_destination_key(name), key)
         if owner != key:
             raise InstallError(
                 f"skill destination collision: {owner} and {key} ({name})"

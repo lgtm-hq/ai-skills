@@ -464,36 +464,78 @@ def test_install_published_skill_name(
         ).is_true()
 
 
+def _set_skill_name(root: Path, slug: str, name: str) -> None:
+    """Change only the published spelling in a fixture skill."""
+    entry = root / "skills" / slug / "SKILL.md"
+    entry.write_text(entry.read_text().replace(f"name: {slug}", f"name: {name}"))
+
+
 @pytest.mark.parametrize(
-    "name, error",
+    "start, peer, error",
     [
-        ("Start", "selection.namespace-collision skill/start"),
-        ("a/b", "invalid skill destination"),
+        ("start", "Start", "selection.namespace-collision skill/start"),
+        ("café", "cafe\u0301", "selection.namespace-collision skill/café"),
+        ("start", "a/b", "invalid skill destination"),
     ],
 )
 def test_build_rejects_invalid_skill_destination(
-    artifact_repo: Path, name: str, error: str
+    artifact_repo: Path, start: str, peer: str, error: str
 ) -> None:
     """Reject collisions and unsafe names before creating the output parent."""
-    entry = artifact_repo / "skills/peer/SKILL.md"
-    entry.write_text(entry.read_text().replace("name: peer", f"name: {name}"))
+    _set_skill_name(artifact_repo, "start", start)
+    _set_skill_name(artifact_repo, "peer", peer)
     directory = artifact_repo / "dist/artifacts"
     with pytest.raises(ValueError, match=error):
         bake_fixture(root=artifact_repo, destination=directory)
     assert_that(directory.parent.exists()).is_false()
 
 
-@pytest.mark.parametrize("legacy", [False, True])
+def test_update_reports_managed_case_rename(
+    artifact_repo: Path, consumer: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Never advise moving aside a managed skill on a case-insensitive volume."""
+    first = artifact_repo / "first"
+    bake_fixture(root=artifact_repo, destination=first)
+    status, _, error = run(
+        capsys, "install", "--global", "--artifacts", str(first), "-a", "codex", "-y"
+    )
+    assert_that(status).described_as(error).is_zero()
+    if not (consumer / ".codex/skills/Start").exists():
+        pytest.skip("requires a case-insensitive filesystem")
+    before = _snapshot(consumer)
+    _set_skill_name(artifact_repo, "start", "Start")
+    second = artifact_repo / "second"
+    bake_fixture(root=artifact_repo, destination=second)
+    status, _, error = run(capsys, "update", "--global", "--artifacts", str(second))
+    assert_that(status).is_equal_to(1)
+    assert_that(error).contains(
+        "case-only",
+        "managed skill",
+        "not supported yet",
+        "https://github.com/lgtm-hq/ai-skills/issues/772",
+    ).does_not_contain("unowned", "aside")
+    assert_that(_snapshot(consumer)).is_equal_to(before)
+
+
+@pytest.mark.parametrize(
+    "start, peer", [("start", "Start"), (None, "Start"), ("café", "cafe\u0301")]
+)
 def test_install_rejects_case_colliding_skills(
-    golden: Path, consumer: Path, capsys: pytest.CaptureFixture[str], legacy: bool
+    golden: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    start: str | None,
+    peer: str,
 ) -> None:
     """Reject collisions with a published name or legacy ID before writing."""
     packages = index_at(golden)["packages"]
     for skill in packages[0]["capabilities"]:
         if skill["id"].endswith("/peer"):
-            skill["names"] = ["Start"]
-        elif legacy:
+            skill["names"] = [peer]
+        elif start is None:
             del skill["names"]
+        else:
+            skill["names"] = [start]
     _rewrite_embedded(golden, {"packages": packages})
     status, _, error = run(
         capsys, "install", "--global", "--artifacts", str(golden), "-a", "codex", "-y"

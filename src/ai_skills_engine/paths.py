@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ntpath
+import unicodedata
 from pathlib import Path
 
 
@@ -67,6 +68,18 @@ def safe_segment(part: str) -> bool:
         and part.casefold() != ".git"
         and not ntpath.isreserved(part)
     )
+
+
+def skill_destination_key(name: str) -> str:
+    """Compare skill destinations across case and Unicode normalization forms.
+
+    Args:
+        name: Published skill directory name.
+
+    Returns:
+        Portable comparison key, never used as the installed spelling.
+    """
+    return unicodedata.normalize("NFC", name).casefold()
 
 
 def valid_skill_names(names: object) -> bool:
