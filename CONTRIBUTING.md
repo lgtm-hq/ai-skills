@@ -299,6 +299,12 @@ receives the normal ShellCheck/shfmt checks and offline driver tests. Raw JSON
 integrity is enforced by `tests/test_parity_evidence.py` and `raw/INDEX.sha256`;
 new runs add files and digest entries without rewriting old evidence.
 
+The files matching `tests/fixtures/slice-b/expected/repin-*.md` capture the
+exact GitHub PR bodies from `repin --summary-path`. Markdownlint skips only
+these generated bodies because the headings, digest lines and revision markers
+must match the CLI output byte for byte. Run `uv run pytest tests/e2e/test_slice_b.py`
+and review the unified diff before updating a golden.
+
 When you add or move skills, also run:
 
 ```bash

@@ -1,0 +1,250 @@
+{
+  "builder": {
+    "artifactFormat": 1,
+    "engineVersion": "1.0.0"
+  },
+  "lockVersion": 1,
+  "manifest": {
+    "apiVersion": "ai-skills.dev/v1",
+    "digest": "sha256:fba064ba1af318ee26319b553b0b0162c871a34733f17b231d8152c7b0d45898",
+    "inputsDigest": "sha256:7bdc8af95afbea642248f0a8f668f25972e1d3049182439b1d64340c8096d49d"
+  },
+  "packages": [
+    {
+      "artifactDigest": "sha256:bfa3ab8a10db46a8f6e9496d6e8853a09e6aa453542f6c931dc7b3f09c6d709f",
+      "capabilities": [
+        {
+          "closure": [
+            "fx-relay/bundle:resource/helper",
+            "fx-relay/bundle:skill/fx-alpha-plus"
+          ],
+          "id": "fx-relay/bundle:skill/fx-alpha-plus",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "fx-relay/bundle:skill/fx-alpha-plus",
+              "lineage": [
+                {
+                  "id": "fx-upstream/tools:skill/fx-alpha",
+                  "origin": "github.com/fixture/fx-upstream",
+                  "path": "skills/fx-alpha",
+                  "publisher": "fx-upstream",
+                  "renamedFrom": null,
+                  "rev": "2c96205279eb3d74cc848f302880695e3c0d23b7",
+                  "transforms": [],
+                  "treeDigest": "sha256:7d2786a7ef6c2374fcb21841ebd52fe3208019ed0a983ef8b38fc3afa2c0b969"
+                },
+                {
+                  "id": "fx-relay/bundle:skill/fx-alpha-plus",
+                  "origin": "github.com/fixture/fx-relay",
+                  "path": "skills/fx-alpha-plus",
+                  "publisher": "fx-relay",
+                  "renamedFrom": "fx-upstream/tools:skill/fx-alpha",
+                  "rev": null,
+                  "transforms": [
+                    "edit",
+                    "frontmatter-name"
+                  ],
+                  "treeDigest": "sha256:0bf87d3dcf6c57b42cb9d374be7ec563e60d1e55739b816ceddc348e307c55f3"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "closure": [
+            "fx-relay/bundle:resource/helper",
+            "fx-relay/bundle:skill/fx-alpha-plus",
+            "fx-relay/bundle:skill/fx-beta"
+          ],
+          "id": "fx-relay/bundle:skill/fx-beta",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "fx-relay/bundle:skill/fx-beta",
+              "lineage": [
+                {
+                  "id": "fx-upstream/tools:skill/fx-beta",
+                  "origin": "github.com/fixture/fx-upstream",
+                  "path": "skills/fx-beta",
+                  "publisher": "fx-upstream",
+                  "renamedFrom": null,
+                  "rev": "2c96205279eb3d74cc848f302880695e3c0d23b7",
+                  "transforms": [],
+                  "treeDigest": "sha256:4f0bc278234ae8bd4692360829ead82b0611995b9c1b9df4ad44b8b95b7f011e"
+                },
+                {
+                  "id": "fx-relay/bundle:skill/fx-beta",
+                  "origin": "github.com/fixture/fx-relay",
+                  "path": "skills/fx-beta",
+                  "publisher": "fx-relay",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:4f0bc278234ae8bd4692360829ead82b0611995b9c1b9df4ad44b8b95b7f011e"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "closure": [
+            "fx-relay/bundle:skill/fx-own"
+          ],
+          "id": "fx-relay/bundle:skill/fx-own",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "fx-relay/bundle:skill/fx-own",
+              "lineage": [
+                {
+                  "id": "fx-relay/bundle:skill/fx-own",
+                  "origin": "github.com/fixture/fx-relay",
+                  "path": "skills/fx-own",
+                  "publisher": "fx-relay",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:8329f151727a0ec38022942cad8a762cf4147d3f288937f7b7292356ec843dd4"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "id": "fx-relay/bundle",
+      "resources": [
+        {
+          "id": "fx-relay/bundle:resource/helper",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "fx-relay/bundle:resource/helper",
+              "lineage": [
+                {
+                  "id": "fx-upstream/tools:resource/helper",
+                  "origin": "github.com/fixture/fx-upstream",
+                  "path": "_shared/helper",
+                  "publisher": "fx-upstream",
+                  "renamedFrom": null,
+                  "rev": "2c96205279eb3d74cc848f302880695e3c0d23b7",
+                  "transforms": [],
+                  "treeDigest": "sha256:83d447ecc1f9715cb8472a06bff45c2c53c7af7f218183fbbd3299d05a9fdf53"
+                },
+                {
+                  "id": "fx-relay/bundle:resource/helper",
+                  "origin": "github.com/fixture/fx-relay",
+                  "path": "_shared/helper",
+                  "publisher": "fx-relay",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:83d447ecc1f9715cb8472a06bff45c2c53c7af7f218183fbbd3299d05a9fdf53"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "treeDigest": "sha256:e339c679345d851cfafb2bbebdc9a1b3a85c37f4454ef66cee6446e369a5edcb",
+      "version": "0.0.0-local"
+    },
+    {
+      "artifactDigest": "sha256:1df163389638dac9261efdd6e19508cab87a6b1084319e880e4e877ad43572a1",
+      "capabilities": [
+        {
+          "closure": [
+            "fx-upstream/tools:resource/helper",
+            "fx-upstream/tools:skill/fx-alpha"
+          ],
+          "id": "fx-upstream/tools:skill/fx-alpha",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "fx-upstream/tools:skill/fx-alpha",
+              "lineage": [
+                {
+                  "id": "fx-upstream/tools:skill/fx-alpha",
+                  "origin": "github.com/fixture/fx-upstream",
+                  "path": "skills/fx-alpha",
+                  "publisher": "fx-upstream",
+                  "renamedFrom": null,
+                  "rev": "2c96205279eb3d74cc848f302880695e3c0d23b7",
+                  "transforms": [],
+                  "treeDigest": "sha256:7d2786a7ef6c2374fcb21841ebd52fe3208019ed0a983ef8b38fc3afa2c0b969"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "closure": [
+            "fx-upstream/tools:resource/helper",
+            "fx-upstream/tools:skill/fx-alpha",
+            "fx-upstream/tools:skill/fx-beta"
+          ],
+          "id": "fx-upstream/tools:skill/fx-beta",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "fx-upstream/tools:skill/fx-beta",
+              "lineage": [
+                {
+                  "id": "fx-upstream/tools:skill/fx-beta",
+                  "origin": "github.com/fixture/fx-upstream",
+                  "path": "skills/fx-beta",
+                  "publisher": "fx-upstream",
+                  "renamedFrom": null,
+                  "rev": "2c96205279eb3d74cc848f302880695e3c0d23b7",
+                  "transforms": [],
+                  "treeDigest": "sha256:4f0bc278234ae8bd4692360829ead82b0611995b9c1b9df4ad44b8b95b7f011e"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "id": "fx-upstream/tools",
+      "resources": [
+        {
+          "id": "fx-upstream/tools:resource/helper",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "fx-upstream/tools:resource/helper",
+              "lineage": [
+                {
+                  "id": "fx-upstream/tools:resource/helper",
+                  "origin": "github.com/fixture/fx-upstream",
+                  "path": "_shared/helper",
+                  "publisher": "fx-upstream",
+                  "renamedFrom": null,
+                  "rev": "2c96205279eb3d74cc848f302880695e3c0d23b7",
+                  "transforms": [],
+                  "treeDigest": "sha256:83d447ecc1f9715cb8472a06bff45c2c53c7af7f218183fbbd3299d05a9fdf53"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "treeDigest": "sha256:fa49c41416a31ec61456f1240d921fd4b3a9812585a478e535e4bfe0f18dee7f",
+      "version": "2c96205"
+    }
+  ],
+  "vendors": [
+    {
+      "filters": {
+        "exclude": [],
+        "include": [
+          "fx-upstream/tools:skill/fx-alpha",
+          "fx-upstream/tools:skill/fx-beta"
+        ]
+      },
+      "id": "fx-upstream",
+      "repo": "fixture/fx-upstream",
+      "sha": "2c96205279eb3d74cc848f302880695e3c0d23b7",
+      "sourceDigest": "sha256:7c6d02aeb476b6da823a4249ae3738de7e43e62d08ae41fe8bc1a46dcea3d959"
+    }
+  ]
+}

@@ -8,6 +8,8 @@
     },
   },
   "ignores": [
+    // Exact repin output, including the machine-readable revision marker.
+    "tests/fixtures/slice-b/expected/repin-*.md",
     // Publish-time vendor plugin bake (third-party trees; ADR-0007)
     "plugins-baked/**",
     "npm/ai-skills/data/plugins-baked/**",

@@ -9,3 +9,6 @@ research/install-plane-spike/settings.json text eol=lf
 research/install-plane-spike/ts/*.ts text eol=lf
 research/install-plane-spike/ts/package.json text eol=lf
 research/install-plane-spike/ts/bun.lock text eol=lf
+
+# Slice B commits the raw fixture bytes and compares their Git object IDs.
+tests/fixtures/slice-b/** text eol=lf

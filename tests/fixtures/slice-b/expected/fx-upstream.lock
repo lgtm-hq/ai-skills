@@ -1,0 +1,121 @@
+{
+  "builder": {
+    "artifactFormat": 1,
+    "engineVersion": "1.0.0"
+  },
+  "lockVersion": 1,
+  "manifest": {
+    "apiVersion": "ai-skills.dev/v1",
+    "digest": "sha256:06c68062747cf40cd126129ad2afb78b66cc611718c11d5f16300a44c8d1f26a",
+    "inputsDigest": "sha256:59f18ae5c76d461fb292f388cb22fc617b6facf06680e6bfbbd51c55273136b4"
+  },
+  "packages": [
+    {
+      "artifactDigest": "sha256:c44991005a4b313c6181bda7c4df9199a13b0594abf024e2a21d277346b9a401",
+      "capabilities": [
+        {
+          "closure": [
+            "fx-upstream/tools:resource/helper",
+            "fx-upstream/tools:skill/fx-alpha"
+          ],
+          "id": "fx-upstream/tools:skill/fx-alpha",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "fx-upstream/tools:skill/fx-alpha",
+              "lineage": [
+                {
+                  "id": "fx-upstream/tools:skill/fx-alpha",
+                  "origin": "github.com/fixture/fx-upstream",
+                  "path": "skills/fx-alpha",
+                  "publisher": "fx-upstream",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:7d2786a7ef6c2374fcb21841ebd52fe3208019ed0a983ef8b38fc3afa2c0b969"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "closure": [
+            "fx-upstream/tools:resource/helper",
+            "fx-upstream/tools:skill/fx-alpha",
+            "fx-upstream/tools:skill/fx-beta"
+          ],
+          "id": "fx-upstream/tools:skill/fx-beta",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "fx-upstream/tools:skill/fx-beta",
+              "lineage": [
+                {
+                  "id": "fx-upstream/tools:skill/fx-beta",
+                  "origin": "github.com/fixture/fx-upstream",
+                  "path": "skills/fx-beta",
+                  "publisher": "fx-upstream",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:4f0bc278234ae8bd4692360829ead82b0611995b9c1b9df4ad44b8b95b7f011e"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "closure": [
+            "fx-upstream/tools:skill/fx-gamma"
+          ],
+          "id": "fx-upstream/tools:skill/fx-gamma",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "fx-upstream/tools:skill/fx-gamma",
+              "lineage": [
+                {
+                  "id": "fx-upstream/tools:skill/fx-gamma",
+                  "origin": "github.com/fixture/fx-upstream",
+                  "path": "skills/fx-gamma",
+                  "publisher": "fx-upstream",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:b151a53fb8dc675f15ec3c791967b11c40cbb573e41b1310d604c0852dca077b"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "id": "fx-upstream/tools",
+      "resources": [
+        {
+          "id": "fx-upstream/tools:resource/helper",
+          "lineage": [
+            {
+              "attestations": [],
+              "id": "fx-upstream/tools:resource/helper",
+              "lineage": [
+                {
+                  "id": "fx-upstream/tools:resource/helper",
+                  "origin": "github.com/fixture/fx-upstream",
+                  "path": "_shared/helper",
+                  "publisher": "fx-upstream",
+                  "renamedFrom": null,
+                  "rev": null,
+                  "transforms": [],
+                  "treeDigest": "sha256:83d447ecc1f9715cb8472a06bff45c2c53c7af7f218183fbbd3299d05a9fdf53"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "treeDigest": "sha256:6f535f0cde0aa87ad9859b43ad94302cce9643b3dfd54875189fb4a250578659",
+      "version": "0.0.0-local"
+    }
+  ],
+  "vendors": []
+}
