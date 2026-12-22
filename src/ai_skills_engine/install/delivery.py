@@ -4,11 +4,14 @@ import base64
 import hashlib
 import json
 import os
+import stat
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from ai_skills_engine.atomic_write import atomic_write
+from ai_skills_engine.install.codex import envelope, plugin
+from ai_skills_engine.install.codex import host as codex_host
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.gateway import (
     DIRECTORIES,
@@ -28,6 +31,7 @@ from ai_skills_engine.install.profile import (
     Profile,
     dump_profile,
     load_profile,
+    parse_profile,
     profile_lock,
 )
 from ai_skills_engine.install.projection import (
@@ -50,6 +54,10 @@ class _Image:
     mode: int = 0o644
 
 
+# Native routes are managed engine adapters. The gateway only advertises
+# their capabilities and cannot authorize a legacy KeptSet.
+_NATIVE = {adapter.name: adapter for adapter in (plugin.Adapter(),)}
+
 type Changes = dict[str, tuple[_Image | None, _Image | None]]
 type Receipts = dict[str, dict[str, Any]]
 
@@ -58,7 +66,9 @@ def _path(profile: Path, name: str) -> Path:
     """Confine journal entries to host directories and the profile."""
     if name == "@profile":
         return profile
-    if not any(name.startswith(prefix + "/") for prefix in managed_prefixes()):
+    if not any(
+        name.startswith(prefix + "/") for prefix in (*managed_prefixes(), envelope.ROOT)
+    ):
         raise InstallError(f"invalid managed path: {name}")
     return unlinked(Path.home(), name)
 
@@ -66,6 +76,8 @@ def _path(profile: Path, name: str) -> Path:
 def _read(path: Path) -> _Image | None:
     """Distinguish a missing path from an existing empty file."""
     try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise InstallError(f"unsafe managed file: {path}")
         with path.open("rb") as stream:
             mode = os.fstat(stream.fileno()).st_mode & 0o777
             return _Image(stream.read(), 0o644 if os.name == "nt" else mode)
@@ -131,6 +143,9 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
     if "@profile" not in records:
         raise InstallError("rollback journal is missing its profile")
     links, directories = _link_restore(records, partial=partial)
+    native = records.pop("@native", None)
+    preserve = records.pop("@preserveMarketplace", False)
+    transition = None
     restore = {}
     for name, record in records.items():
         if (
@@ -159,6 +174,17 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
                 record.get("beforeMode", 0o644),
             )
         )
+        if name == "@profile" and native is not None:
+            if not isinstance(native, str) or _hash(native.encode()) != record["after"]:
+                raise InstallError("invalid native rollback journal")
+            transition = plugin.Transition.plan(
+                parse_profile(native, source="journal"),
+                (
+                    parse_profile(before.data.decode(), source="journal")
+                    if before
+                    else Profile()
+                ),
+            )
         actual = _read(path)
         if partial and actual == before:
             continue
@@ -167,8 +193,34 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
         ):
             raise InstallError(f"rollback refused: edited path {path}")
         restore[path] = before
+    if not transition and any(key.startswith(envelope.ROOT + "/") for key in records):
+        raise InstallError("missing native rollback receipt")
+    if transition:
+        for name, record in records.items():
+            if name.startswith(envelope.ROOT + "/"):
+                relative = name.removeprefix(envelope.ROOT + "/")
+                original = transition.after.files.get(relative)
+                installed = transition.before.files.get(relative)
+                preimage = record["before"]
+                if (
+                    (
+                        _hash(base64.b64decode(preimage, validate=True))
+                        if preimage is not None
+                        else None
+                    )
+                    != (original[0] if original else None)
+                    or record["after"] != (installed[0] if installed else None)
+                    or (original and original[1] != record.get("beforeMode"))
+                    or (installed and installed[1] != record.get("afterMode"))
+                ):
+                    raise InstallError("native journal does not match receipt")
+        if preserve:
+            transition = transition.preserve_marketplace()
+        transition.inspect(partial=partial)
     if not partial:
         journal = journal.rename(profile.with_suffix(".pending"))
+    if transition:
+        transition.detach(partial=partial)
     restore_profile = profile in restore
     previous = restore.pop(profile, None)
     for path, data in restore.items():
@@ -180,9 +232,25 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
             directory.rmdir()
     for destination, store in links.items():
         destination.symlink_to(store, target_is_directory=True)
+    if transition:
+        transition.attach(recovering=True)
     if restore_profile:
         _write(profile, previous)
     journal.unlink()
+
+
+def _check_journal(profile: Path) -> None:
+    """Check linked journal and profile components before creating the lock."""
+    home = Path.home()
+    for path in (
+        profile,
+        profile.with_suffix(".pending"),
+        profile.with_suffix(".rollback"),
+    ):
+        if path.is_relative_to(home):
+            unlinked(home, path.relative_to(home).as_posix())
+        elif path.is_symlink() or path.is_junction():
+            raise InstallError(f"refusing linked profile or journal: {path}")
 
 
 def rollback(profile: Path) -> None:
@@ -191,6 +259,7 @@ def rollback(profile: Path) -> None:
     Args:
         profile: Profile containing the managed receipts.
     """
+    _check_journal(profile)
     with profile_lock(profile):
         pending = profile.with_suffix(".pending")
         if pending.exists():
@@ -204,6 +273,7 @@ def _commit(
 ) -> None:
     """Publish the new profile last, preserving preimages across crashes."""
     pending = path.with_suffix(".pending")
+    _check_journal(path)
     if pending.exists():
         raise InstallError("interrupted transaction: run sk rollback before retrying")
     previous = _read(path)
@@ -225,23 +295,37 @@ def _commit(
         return
     if "@profile" not in records:
         raise InstallError("destination changes need a new receipt")
-    journal = {**records, "@links": links} if links else records
+    journal: dict[str, Any] = {**records, "@links": links} if links else records
+    transition = plugin.Transition.plan(load_profile(path), profile)
+    if transition:
+        transition.inspect()
+        journal["@native"] = dump_profile(profile).decode()
     atomic_write(path=pending, data=json.dumps(journal).encode(), mode=0o600)
     try:
+        if transition:
+            transition.detach()
         for name, hashes in (links or {}).items():
             dest, store = check_store(name, hashes)
             if not dest.is_symlink() or os.readlink(dest) != str(store):
                 raise InstallError(f"gateway link changed during install: {dest}")
             dest.unlink()
         for name, (before, after) in changes.items():
+            if name == "@profile" and transition:
+                transition.attach()
             target = _path(path, name)
             if _read(target) != before:
                 raise InstallError(f"destination changed during install: {target}")
             if before != after:
                 _write(target, after)
         pending.replace(path.with_suffix(".rollback"))
-    except BaseException:
-        _restore(path, pending, partial=True)
+    except BaseException as failure:
+        if isinstance(failure, codex_host.ExistingMarketplace):
+            journal["@preserveMarketplace"] = True
+            atomic_write(path=pending, data=json.dumps(journal).encode(), mode=0o600)
+        try:
+            _restore(path, pending, partial=True)
+        except (ValueError, OSError) as exc:
+            raise InstallError(f"recovery incomplete: {exc}; run sk rollback") from exc
         raise
 
 
@@ -344,6 +428,27 @@ def _carried(package: VerifiedPackage, kept: frozenset[str]) -> set[str]:
     }
 
 
+def _marketplace(
+    previous: Receipts,
+    receipts: Receipts,
+    touched: set[str],
+    payloads: dict[str, _Image],
+) -> None:
+    """Co-own a single deterministic index across targeted updates and removals."""
+    data = plugin.manifest(receipts)
+    if data or plugin.manifest(previous):
+        touched.add(envelope.MARKET)
+    if data:
+        payloads[envelope.MARKET] = _Image(data)
+        for key, record in receipts.items():
+            if "codex" in record:
+                receipts[key] = {
+                    **record,
+                    "paths": {**record["paths"], envelope.MARKET: _hash(data)},
+                    "pathModes": {**record["pathModes"], envelope.MARKET: 0o644},
+                }
+
+
 def _project(
     request: Request,
     result: Plan,
@@ -386,17 +491,33 @@ def _project(
         hosts = sorted(set(request.agents) | set(old.get("hosts", [])))
         if not hosts or not set(hosts) <= DIRECTORIES.keys():
             raise InstallError("select a supported agent with -a")
-        for host in hosts:
-            policy.require_modes(host, {"user-explode"})
-            modes[host] = "user-explode"
         if old.get("attestation") == "verified" and package.attestation != "verified":
             raise InstallError("refusing to downgrade an attested install")
         carried = _carried(package, kept)
         for host in hosts:
             delivered.setdefault(host, set()).update(carried)
         targets.append((package, hosts))
-    if policy.strict:
-        for host, ids in sorted(delivered.items()):
+    for host, ids in sorted(delivered.items()):
+        requested = (
+            request.mode if not request.agents or host in request.agents else None
+        )
+        adapter = _NATIVE.get(host)
+        if adapter and requested != "user-explode" and ids:
+            existing = any(host in previous.get(item.id, {}) for item, _ in targets)
+            if adapter.support(
+                policy,
+                [inventory.capabilities[key] for key in sorted(ids)],
+                required=requested == "native-plugin" or existing,
+            ):
+                modes[host] = "native-plugin"
+                continue
+        elif requested == "native-plugin":
+            raise InstallError(
+                f"no managed native-plugin projection for {host} selection"
+            )
+        policy.require_modes(host, {"user-explode"})
+        modes[host] = "user-explode"
+        if policy.strict:
             require_parity(
                 host=host,
                 mode="user-explode",
@@ -408,6 +529,7 @@ def _project(
         for host, ids in sorted(delivered.items())
     }
     for package, hosts in targets:
+        native = [_NATIVE[host] for host in hosts if modes[host] == "native-plugin"]
         files: dict[str, str] = {}
         path_modes: dict[str, int] = {}
         entries = [
@@ -428,11 +550,23 @@ def _project(
                 directory = role_directory(role=role, host=host)
                 if key in omitted[host] or directory is None:
                     continue
+                if modes[host] == "native-plugin":
+                    route = _NATIVE[host]
+                    route.validate_skill(name, data)
+                    directory = route.directory(package.id)
                 relative = directory + "/" + name
                 if payloads.setdefault(relative, image) != image:
                     raise InstallError(f"destination collision: {relative}")
                 files[relative] = digest
                 path_modes[relative] = mode
+        for route in native:
+            manifest, data, registration = route.plan(
+                package.id, package.digest, files, previous
+            )
+            payloads[manifest] = _Image(data)
+            files[manifest] = "sha256:" + hashlib.sha256(data).hexdigest()
+            path_modes[manifest] = 0o644
+            receipts[package.id][route.name] = registration
         transport, _, ref = source.partition(":")
         receipts[package.id] = {
             **receipts[package.id],
@@ -440,7 +574,7 @@ def _project(
             "ref": ref,
             "version": package.index["engineVersion"],
             "hosts": hosts,
-            "mode": "user-explode",
+            "mode": "native-plugin" if native else "user-explode",
             "scope": "user",
             "paths": files,
             "pathModes": path_modes,
@@ -451,6 +585,7 @@ def _project(
         }
     for name, hashes in links.items():
         check_store(name, hashes)
+    _marketplace(previous, receipts, touched, payloads)
     touched.update(payloads)
     changes = _changes(
         request.profile_path, previous, receipts, touched, payloads, links
@@ -498,14 +633,27 @@ def deliver(
     Raises:
         InstallError: For an unsupported route or concurrent profile edit.
     """
-    if request.scope != "user" or request.mode not in (None, "user-explode"):
-        raise InstallError(
-            "managed artifact delivery requires --scope user --mode user-explode"
-        )
+    if request.scope != "user" or request.mode not in (
+        None,
+        "user-explode",
+        "native-plugin",
+    ):
+        raise InstallError("managed artifact delivery requires --scope user")
     following, changes, links, omitted = _project(
         request, result, profile, policy, source, gateway, default=default
     )
+    transition = plugin.Transition.plan(profile, following)
+    if transition:
+        transition.inspect()
+        transition.after.check_duplicates(
+            {name for name, (_, after) in changes.items() if after is None}
+        )
+    else:
+        for host, adapter in _NATIVE.items():
+            if any(host in following.receipts[item.id] for item in result.packages):
+                adapter.verify(following.receipts)
     if not dry_run:
+        _check_journal(request.profile_path)
         with profile_lock(request.profile_path):
             if profile != load_profile(request.profile_path):
                 raise InstallError("profile changed during install, retry")
@@ -513,7 +661,11 @@ def deliver(
                 raise InstallError("gateway ownership changed during install, retry")
             _commit(request.profile_path, following, changes, links)
     return replace(
-        result, profile=following, changed=following != profile, omitted=omitted
+        result,
+        profile=following,
+        changed=following != profile,
+        omitted=omitted,
+        operations=tuple(transition.operations()) if transition else (),
     )
 
 
@@ -557,18 +709,19 @@ def remove(
             continue
         removed.extend((key, host) for host in sorted(selected))
         remaining = sorted(set(record["hosts"]) - selected)
+        prefixes = [prefix for host in selected for prefix in host_prefixes(host)]
+        prefixes.extend(_NATIVE[host].root for host in selected & _NATIVE.keys())
         retained = {}
         for name, expected in record["paths"].items():
-            if not any(
-                name.startswith(prefix + "/")
-                for host in selected
-                for prefix in host_prefixes(host)
-            ):
+            if not any(name.startswith(prefix + "/") for prefix in prefixes):
                 retained[name] = expected
                 continue
             touched.add(name)
         if remaining:
             receipts[key] = {**record, "hosts": remaining, "paths": retained}
+            for host in selected & _NATIVE.keys():
+                receipts[key].pop(host, None)
+                receipts[key]["mode"] = "user-explode"
             if "pathModes" in record:
                 receipts[key]["pathModes"] = {
                     name: record["pathModes"][name] for name in retained
@@ -577,12 +730,16 @@ def remove(
             del receipts[key], artifacts[key]
     if not removed:
         raise InstallError("no matching managed user installation")
-    changes = _changes(path, dict(profile.receipts), receipts, touched, {}, {})
+    payloads: dict[str, _Image] = {}
+    _marketplace(dict(profile.receipts), receipts, touched, payloads)
+    changes = _changes(path, dict(profile.receipts), receipts, touched, payloads, {})
+    following = replace(profile, receipts=receipts, artifacts=artifacts)
+    if transition := plugin.Transition.plan(profile, following):
+        transition.inspect()
     if not dry_run:
+        _check_journal(path)
         with profile_lock(path):
             if profile != load_profile(path):
                 raise InstallError("profile changed during remove, retry")
-            _commit(
-                path, replace(profile, receipts=receipts, artifacts=artifacts), changes
-            )
+            _commit(path, following, changes)
     return removed

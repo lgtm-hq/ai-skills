@@ -122,6 +122,11 @@ def _request(command: Command, args: argparse.Namespace) -> Request:
         if mode and mode != projected:
             raise InstallError("--mode contradicts --projector")
         mode = projected
+    if mode == "native-plugin" and "codex" in args.agent and scope != "user":
+        raise InstallError(
+            "Codex native-plugin requires --scope user. "
+            "Use repo-materialize for project scope"
+        )
     artifacts = args.artifacts or (
         Path(os.environ[ARTIFACTS_ENV]) if os.environ.get(ARTIFACTS_ENV) else None
     )
@@ -163,6 +168,7 @@ def _report(
     """
     return {
         "command": str(command),
+        **({"operations": result.operations} if result.operations else {}),
         "packages": [
             {"id": item.id, "digest": item.digest, "pin": str(item.source)}
             for item in result.packages
@@ -217,6 +223,8 @@ def _print_text(
     for host, items in result.omitted.items():
         for key, reason in items.items():
             print(f"omit\t{host}\t{key}\t{reason}")
+    for step in result.operations:
+        print(f"native-plugin\tcompensating\t{json.dumps(step, sort_keys=True)}")
     state = _profile_state(changed=result.changed, written=written, frozen=frozen)
     print(f"{command}: profile {state}: {path}")
 

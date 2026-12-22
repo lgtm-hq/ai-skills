@@ -81,9 +81,9 @@ The launcher runs the bundled Python engine with a matching signed catalog.
 You can install from any directory. Run `sk list` to see the available
 packages and compare installed versions with the target version.
 
-Managed delivery copies skills into user directories in `user-explode` mode.
-It requires `--scope user` or `--global`. It refuses project scope and native
-registration.
+Managed delivery requires `--scope user` or `--global`. Codex still uses
+`user-explode` because [native delivery](docs/quickstart.md#codex-plugins)
+requires a capable CLI, policy approval and verified invocation behavior.
 
 `--skill <id>` is an alias for `--bundle <id>`. Both select a package.
 Use `--exclude` to omit a capability. The engine checks its dependencies and

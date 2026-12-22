@@ -117,7 +117,7 @@ describe("adapter registration", () => {
     expect(adapterFor("claude-code", "native-plugin").id).toBe("claude-cli");
     expect(adapterFor("copilot", "native-plugin").id).toBe("copilot-cli");
     expect(adapterFor("codex", "user-explode").id).toBe("skill-explode");
-    expect(() => adapterFor("codex", "native-plugin")).toThrow("No native-plugin adapter");
+    expect(adapterFor("codex", "native-plugin").id).toBe("codex-cli");
   });
 });
 

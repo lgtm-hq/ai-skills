@@ -8,7 +8,12 @@
  */
 
 /** Adapter identifiers registered by the gateway. */
-export type AdapterId = "claude-cli" | "copilot-cli" | "cursor-drop" | "skill-explode";
+export type AdapterId =
+  | "codex-cli"
+  | "claude-cli"
+  | "copilot-cli"
+  | "cursor-drop"
+  | "skill-explode";
 
 /** Host identifier; validated against the registered host definitions. */
 export type HostId = string;
@@ -538,7 +543,9 @@ export interface HostDefinition {
   skillDir: string;
   /** Delivery mode used when neither the lock, the profile nor doctor decides. */
   defaultMode: Mode;
-  /** Native route, or null for explode-only hosts. */
+  /** Engine-only JSON probe. A capability observation cannot authorize a legacy install. */
+  engineProbe?: { binary: string; args: string[]; list: string };
+  /** Native route available to the legacy gateway. */
   native: NativeRoute | null;
 }
 

@@ -7,12 +7,12 @@ from functools import cache
 from importlib import resources
 from typing import Any
 
+from ai_skills_engine.frontmatter import PORTABLE_SKILL_FIELDS
 from ai_skills_engine.inventory.host_attribute import HostAttribute, valid_rule
 from ai_skills_engine.inventory.yaml_value import normalize_yaml_value
 from ai_skills_engine.manifest.diagnostic import Diagnostic
 from ai_skills_engine.registry.registry import load_unique_yaml_text
 
-_PORTABLE = frozenset({"name", "description", "license", "compatibility", "metadata"})
 _HOSTS = frozenset({"claude-code", "codex", "cursor"})
 
 
@@ -92,7 +92,7 @@ def inspect_attributes(
     for key, value in sorted(metadata.items()):
         definition = definitions.get(key)
         if definition is None:
-            if key in _PORTABLE:
+            if key in PORTABLE_SKILL_FIELDS:
                 continue
             diagnostics.append(
                 Diagnostic(

@@ -1,4 +1,5 @@
 import { claudeCliAdapter } from "./claude-code/cli.ts";
+import { codexPluginAdapter } from "./codex/plugin.ts";
 import { copilotCliAdapter } from "./copilot/cli.ts";
 import { cursorDropAdapter } from "./cursor/drop-adapter.ts";
 import { assertPlanConforms, createRegistry, resolveAdapter } from "./registry.ts";
@@ -12,6 +13,7 @@ import type { AdapterPlan, DestinationAdapter, Mode } from "./types.ts";
 export const ADAPTERS = createRegistry();
 for (const adapter of [
   claudeCliAdapter,
+  codexPluginAdapter,
   copilotCliAdapter,
   cursorDropAdapter,
   skillExplodeAdapter,

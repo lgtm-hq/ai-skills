@@ -10,7 +10,12 @@ import pytest
 import yaml
 from assertpy import assert_that
 
-from ai_skills_engine.parity.build import PARITY, check_raw, compile_matrix
+from ai_skills_engine.parity.build import (
+    PARITY,
+    adapter_digest,
+    check_raw,
+    compile_matrix,
+)
 from ai_skills_engine.parity.cli import main
 from ai_skills_engine.parity.contract import deadline, validate
 from ai_skills_engine.parity.runtime import effective_state
@@ -42,6 +47,9 @@ def tree(tmp_path: Path) -> Path:
     matrix = yaml.safe_load((ROOT / PARITY / "matrix.yaml").read_bytes())
     paths = [SOURCE, "evidence/cursor/ide/none/skill-project-repo-materialize.yaml"]
     matrix["cells"] = [c for c in matrix["cells"] if c["evidence"] in paths]
+    # This fixture starts current so one deliberate change isolates a single host.
+    for cell in matrix["cells"]:
+        cell["adapterDigest"] = adapter_digest(tmp_path, cell["host"])
     for path in paths:
         _write(
             tmp_path / PARITY / path,
@@ -172,14 +180,21 @@ def test_required_adapter_missing(tree: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "npm/ai-skills/lib/adapters/codex/roles.ts",
+        "src/ai_skills_engine/install/codex/plugin.py",
+    ],
+)
 def test_adapter_change_and_generation_drift(
-    tree: Path, capsys: pytest.CaptureFixture[str]
+    tree: Path, source: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A source edit affects only its host and regeneration cannot renew it."""
     args = ["--repo-root", str(tree)]
     assert_that(main(["generate", *args], today=TODAY)).is_zero()
     assert_that(main(["generate", "--check", *args], today=TODAY)).is_zero()
-    (tree / "npm/ai-skills/lib/adapters/codex/roles.ts").write_text("// changed")
+    (tree / source).write_text("changed")
     assert_that(main(["generate", "--check", *args], today=TODAY)).is_equal_to(1)
     assert_that(capsys.readouterr().err).contains(
         "npm/ai-skills/data", "src/ai_skills_engine/data"

@@ -61,6 +61,20 @@ def test_strict_refuses_before_writes(
     assert_that((consumer / ".codex").exists()).is_equal_to(command == "update")
 
 
+@pytest.fixture
+def current_cursor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulate the exact adapter under test at the time of the Cursor probe."""
+    matrix = json.loads((ENGINE / "data/parity.json").read_bytes())
+    matrix["adapterDigests"]["cursor"] = next(
+        cell["adapterDigest"] for cell in matrix["cells"] if cell["host"] == "cursor"
+    )
+    path = tmp_path / "data/parity.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(matrix))
+    monkeypatch.setattr(runtime, "ENGINE", tmp_path)
+
+
+@pytest.mark.usefixtures("current_cursor")
 def test_only_current_supported_cells_authorize(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -187,6 +201,7 @@ def test_damaged_directory_preserves_other_observations(
     )
 
 
+@pytest.mark.usefixtures("current_cursor")
 def test_os_independent_policy_can_deny_but_never_certify(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

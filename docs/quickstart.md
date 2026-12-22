@@ -74,6 +74,25 @@ or under `XDG_CONFIG_HOME`. Updates replay exclusions. If a kept capability
 requires an excluded one, the error shows the chain. Change the selection
 before retrying.
 
+## Codex plugins
+
+Run `sk doctor -a codex` to check the plugin CLI. A successful probe reports
+`plugin-capable=true`. The engine still checks policy and the current parity
+matrix for the selected skills. The [recorded probe](parity/README.md#codex-native-contract-for-384)
+found that Codex could select a user-only skill. Delivery therefore defaults to
+`user-explode` today. An explicit `--mode native-plugin` or
+`sk doctor --migrate codex` refuses an unqualified selection before writing.
+For project scope, see the `repo-materialize` mode in
+[ADR 0010](adr/0010-adapters-and-delivery-modes.md).
+
+When qualified, user installs generate a filtered local marketplace under
+`~/.ai-skills/marketplaces/codex/ai-skills`. Migration reuses the recorded
+catalog and pins, retiring managed loose copies before enabling plugins.
+Updates replace changed snapshots. Removal keeps an existing marketplace
+registration. If a host command fails, the engine attempts compensation.
+Restore any edited files or configuration and run `sk rollback` if recovery
+is incomplete. The engine never rewrites Codex configuration directly.
+
 ## Report an installed host
 
 Run `sk doctor --report --host cursor --json` to collect

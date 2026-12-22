@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ai_skills_engine.install import attestation
 from ai_skills_engine.install.artifact_index import parse_index
+from ai_skills_engine.install.codex import host as codex_host
 from ai_skills_engine.install.delivery import deliver, rollback
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.gateway import DIRECTORIES, Gateway, pending_imports
@@ -158,6 +159,8 @@ def managed(
     gateway = pending_imports(profile) if request.scope == "user" else Gateway()
     request = replace(request, legacy_ids=frozenset(gateway.plugins))
     source, default = _source(request, profile, args.source)
+    if getattr(args, "migrate", None) and not default:
+        default = all(profile.receipts[key]["defaultSource"] for key in request.skills)
     with resolve(source, policy) as (directory, version):
         path = directory / "index.json"
         raw = path.read_bytes()
@@ -225,8 +228,46 @@ def managed(
             source,
             gateway,
             default=default,
-            dry_run=args.dry_run or args.frozen,
+            dry_run=args.dry_run or request.frozen,
         )
+
+
+def _migrate(path: Path, args: argparse.Namespace) -> None:
+    """Replay the original selection and pins without turning migration into update."""
+    from ai_skills_engine.install.cli import _consumer_root
+
+    profile = load_profile(path)
+    sources = {
+        key: f"{record['transport']}:{record['ref']}"
+        for key, record in profile.receipts.items()
+        if "codex" in record.get("hosts", []) and "codex" not in record
+    }
+    legacy = [
+        key
+        for key, record in pending_imports(profile).plugins.items()
+        if "codex" in record.get("agents", {})
+    ]
+    if not sources and not legacy:
+        raise InstallError("no managed exploded Codex skills to migrate")
+    if len(set(sources.values())) > 1 or (sources and legacy):
+        raise InstallError("Codex migration requires one pinned catalog")
+    args.source = next(iter(sources.values()), None)
+    args.dry_run = False
+    result = managed(
+        Request(
+            command=Command.INSTALL,
+            agents=("codex",),
+            scope="user",
+            mode="native-plugin",
+            skills=tuple(sorted([*sources, *legacy])),
+            artifacts=Path("."),
+            profile_path=path,
+            repo_root=_consumer_root(),
+        ),
+        args,
+    )
+    if result:
+        print("migrated\tcodex")
 
 
 def maintenance(argv: list[str] | None = None, *, doctor: bool = False) -> int:
@@ -246,6 +287,7 @@ def maintenance(argv: list[str] | None = None, *, doctor: bool = False) -> int:
         parser.add_argument("-a", "--agent", action="append", default=[])
         parser.add_argument("-y", "--yes", action="store_true")
         actions = parser.add_mutually_exclusive_group()
+        actions.add_argument("--migrate", choices=["codex"])
         actions.add_argument("--repair", action="store_true")
         actions.add_argument("--report", action="store_true")
         parser.add_argument("--host", choices=sorted(DIRECTORIES))
@@ -266,9 +308,29 @@ def maintenance(argv: list[str] | None = None, *, doctor: bool = False) -> int:
                 return 0
             if args.host or args.json:
                 parser.error("--host and --json require --report")
+            if args.migrate:
+                if set(args.agent) - {"codex"}:
+                    parser.error("--migrate codex only accepts -a codex")
+                _migrate(path, args)
+                return 0
+            try:
+                profile = load_profile(path)
+            except InstallError:
+                for host in args.agent or DIRECTORIES:
+                    print(f"host\t{host}\tmode=unknown")
+                raise
             for host in args.agent or DIRECTORIES:
-                print(f"host\t{host}\tmode=user-explode")
-            for key, record in load_profile(path).receipts.items():
+                mode = "user-explode"
+                if host == "codex":
+                    capable = codex_host.probe()
+                    if any("codex" in record for record in profile.receipts.values()):
+                        mode = "native-plugin"
+                    print(
+                        f"host\t{host}\tmode={mode}\tplugin-capable={str(capable).lower()}"
+                    )
+                else:
+                    print(f"host\t{host}\tmode={mode}")
+            for key, record in profile.receipts.items():
                 print(
                     f"artifact\t{key}\t{record['digest']}\tattestation={record['attestation']}"
                 )
@@ -281,7 +343,7 @@ def maintenance(argv: list[str] | None = None, *, doctor: bool = False) -> int:
             str(error),
             file=(
                 sys.stdout
-                if doctor and not args.repair and not args.report
+                if doctor and not args.repair and not args.report and not args.migrate
                 else sys.stderr
             ),
         )

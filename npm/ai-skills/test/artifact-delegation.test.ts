@@ -659,3 +659,23 @@ test("strict parity blocks the launcher before writes and doctor emits schema-va
   ]);
   expect(existsSync(join(home, ".ai-skills/doctor.json"))).toBe(false);
 }, 30000);
+
+test("Codex can't bypass invocation policy through the launcher or migration", async () => {
+  const home = join(engine.root, "codex-user");
+  await mkdir(home);
+  const env = { ...engine.env, HOME: home, USERPROFILE: home };
+  const sk = (...args: string[]) =>
+    invoke([process.execPath, join(PACKAGE_ROOT, "bin/skill.ts"), ...args], env);
+  const install = ["install", "-a", "codex", "--artifacts", GOLDEN, "-y"];
+  const native = ["--mode", "native-plugin"];
+  expect(sk(...install, "--project", ...native).stderr).toContain("repo-materialize");
+  expect(sk(...install, "--global", ...native).status).toBe(1);
+  expect(existsSync(join(home, ".codex"))).toBe(false);
+  expect(sk(...install, "--global").status).toBe(0);
+  expect(sk("doctor", "-a", "codex").stdout).toContain("mode=user-explode\tplugin-capable=false");
+  const file = join(home, ".codex/skills/start/SKILL.md");
+  const original = readFileSync(file, "utf8");
+  expect(sk("doctor", "--migrate", "codex").status).toBe(1);
+  expect(readFileSync(file, "utf8")).toBe(original);
+  expect(existsSync(join(home, ".ai-skills/marketplaces/codex"))).toBe(false);
+}, 30000);
