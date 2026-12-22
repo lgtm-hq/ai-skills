@@ -323,10 +323,14 @@ def test_strict_repin_reruns_against_baseline(published: Path) -> None:
     revision = commit(x, "Update documentation")
     summary = published.parent / "summary.md"
     args = ("repin", "--vendor", X, "--summary-path", str(summary))
-    run(published, *args, "--revision", revision)
     index = published / "ai-skills.lineage.json"
+    index.chmod(0o600)
+    mode = index.stat().st_mode
+    run(published, *args, "--revision", revision)
+    assert_that(index.stat().st_mode).is_equal_to(mode)
     assert_that(index.read_text()).contains(revision)
     paths = (manifest, published / "ai-skills.lock", index, summary)
     before = [path.read_bytes() for path in paths]
     run(published, *args, "--keep-sha", "--baseline-ref", base)
+    assert_that(index.stat().st_mode).is_equal_to(mode)
     assert_that([path.read_bytes() for path in paths]).is_equal_to(before)

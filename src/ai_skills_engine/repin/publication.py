@@ -1,6 +1,7 @@
 """Reconcile a publisher's declared inputs against both observed snapshots."""
 
 import json
+import stat
 from pathlib import Path
 
 from ai_skills_engine.atomic_write import atomic_write
@@ -88,6 +89,7 @@ def refresh_lineage(
     if changed:
         atomic_write(
             path=path,
+            mode=stat.S_IMODE(path.stat().st_mode),
             data=(json.dumps(records, indent=2, sort_keys=True) + "\n").encode(),
         )
     return changed

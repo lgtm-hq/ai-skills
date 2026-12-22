@@ -279,7 +279,7 @@ def _repin(
         if baseline.lineage_bytes is None:
             lineage.unlink()
         else:
-            atomic_write(path=lineage, data=baseline.lineage_bytes)
+            atomic_write(path=lineage, data=baseline.lineage_bytes, mode=0o600)
     before_roots, before_vendors = catalog.materialize(
         root=root,
         scratch=scratch / "before-sources",
