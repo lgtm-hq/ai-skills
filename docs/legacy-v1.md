@@ -9,7 +9,8 @@ has a different command set.
 ## Migrate a gateway install
 
 With the v2 launcher installed, preview the conversion with
-`sk install --dry-run --global`. Run `sk update --global` to record existing
+`sk update --dry-run --global` or `sk install --dry-run --global`.
+Run `sk update --global` to record existing
 files and host registrations. Repeat with `--project` in each project.
 The plan identifies tracked project files as committed and other output as
 excluded. It does not grant permission to rewrite tracked files.
@@ -21,8 +22,9 @@ The gateway archives an untracked lock beside the original with the suffix
 and unowned files, including the old doctor cache. The gateway keeps them.
 A second `sk update --global` can replace verified user skill files from the
 signed catalog. Host registrations and project output remain separate.
-Run `sk rollback` with the same scope to undo the last generation. If you
-already applied an artifact update, roll that back before undoing migration.
+Run `sk rollback` with the same scope to undo the latest generation.
+When a removal changes both managed files and native installs, roll back
+twice to restore the native installs first and the managed files second.
 
 To convert an author repository, run
 `uv run ai-skills-engine manifest migrate --from ./my-repo --publisher my-org`.

@@ -477,7 +477,7 @@ for (const selector of [["--skill", "tools"], ["--skill=tools"], ["--bundle=tool
   }, 30000);
 }
 
-for (const refresh of ["none", "default", "custom", "separate hosts"]) {
+for (const refresh of ["none", "default", "custom", "separate hosts", "native first"]) {
   test(`mixed global removal releases the native tree and files, refresh=${refresh}`, async () => {
     const home = join(await realpath(engine.root), "mixed-" + refresh);
     const root = join(home, ".codex/skills");
@@ -499,6 +499,16 @@ for (const refresh of ["none", "default", "custom", "separate hosts"]) {
       expect(sk("update", "--global", "--artifacts", GOLDEN, ...profile).status).toBe(0);
       const updated = readFileSync(file, "utf8");
       expect(updated).not.toBe(old);
+      if (refresh === "native first") {
+        expect(remove("-a", "cursor", "--keep-generations", "2").status).toBe(0);
+        expect(existsSync(tree)).toBeFalse();
+        expect(sk("rollback", "--global").status).toBe(0);
+        expect(existsSync(tree)).toBeTrue();
+        expect(readFileSync(file, "utf8")).toBe(updated);
+        expect(sk("rollback", "--global").status).toBe(0);
+        expect(readFileSync(file, "utf8")).toBe(old);
+        return;
+      }
       await writeFile(file, "local edit");
       expect(remove().status).toBe(1);
       expect(existsSync(tree)).toBeTrue();
@@ -519,5 +529,12 @@ for (const refresh of ["none", "default", "custom", "separate hosts"]) {
     expect(existsSync(tree)).toBeFalse();
     expect(existsSync(file)).toBe(refresh === "separate hosts");
     expect((await readReceipt("global", { home }))?.plugins).toEqual({});
+    if (refresh === "default") {
+      expect(sk("rollback", "--global").status).toBe(0);
+      expect(existsSync(tree)).toBeTrue();
+      expect(existsSync(file)).toBeFalse();
+      expect(sk("rollback", "--global").status).toBe(0);
+      expect(readFileSync(file, "utf8")).not.toBe(old);
+    }
   }, 30000);
 }

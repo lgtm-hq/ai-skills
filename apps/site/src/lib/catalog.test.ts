@@ -34,6 +34,11 @@ describe("ai-skills.yaml", () => {
     ).toThrow(/listed in "a" and "b"/);
   });
 
+  it("names the required id for ungrouped skills", () => {
+    const raw = { packages: [{ id: "tools", "x-legacy-ungrouped": true, capabilities: [] }] };
+    expect(() => parseBundles(raw)).toThrow(/must use.*other/);
+  });
+
   it("rejects a group that claims the reserved id", () => {
     const raw = { packages: [{ id: "other", name: "O", description: "d", capabilities: [] }] };
     expect(() => parseBundles(raw)).toThrow(/reserved/);

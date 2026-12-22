@@ -310,6 +310,7 @@ test("the launcher gates other commands and previews without creating state", as
     expect(run(command, "--global").stderr).toContain(`run "sk update" to migrate ${lock}`);
   }
   expect(run("install", "--dry-run", "--global").stdout).toContain(orphan);
+  expect(run("update", "--dry-run", "--global").stdout).toContain(orphan);
   expect(await readdir(dirname(lock))).toEqual(["lock.json"]);
   expect(run("update", "--global").status).toBe(0);
   expect(await readReceipt("global", { home })).not.toBeNull();

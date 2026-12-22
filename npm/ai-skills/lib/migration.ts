@@ -6,7 +6,7 @@ import { nullIfAbsent } from "./adapters/fs.ts";
 import type { StateScope } from "./adapters/types.ts";
 import { JournalTxn } from "./journal/journal.ts";
 import { assertMigrationState, migrateV2, planMigration } from "./journal/migrate-v2.ts";
-import { readReceipt, stateRoot } from "./journal/receipts.ts";
+import { readReceipt, scopeStateDir, stateRoot } from "./journal/receipts.ts";
 import { recoverState } from "./journal/recover.ts";
 import { rollbackGeneration } from "./journal/rollback.ts";
 import { getLockfilePath } from "./lockfile.ts";
@@ -14,13 +14,19 @@ import { parseArguments, validateUnattendedCommandOptions } from "./options.ts";
 import { defaultProfilePath, readGatewayDeliveries } from "./profile.ts";
 import { removeSkills } from "./gateway-commands.ts";
 
-/** Prefer the artifact engine's newer rollback generation when both exist. */
-async function hasArtifactJournal(): Promise<boolean> {
+/** Recover pending engine work first, otherwise undo the newest saved generation. */
+async function artifactRollbackFirst(generation?: number): Promise<boolean> {
   const config = dirname(defaultProfilePath(process.env, homedir()));
-  for (const suffix of ["pending", "rollback"]) {
-    if (await lstat(join(config, "selection." + suffix)).catch(nullIfAbsent)) return true;
-  }
-  return false;
+  const stat = (path: string) => lstat(path, { bigint: true }).catch(nullIfAbsent);
+  if (await stat(join(config, "selection.pending"))) return true;
+  const artifact = await stat(join(config, "selection.rollback"));
+  if (!artifact) return false;
+  if (!generation) return true;
+  // Rollback rewrites the receipt. Compare the original journals so restoring
+  // a generation cannot make it newer than an intervening artifact update.
+  const { dir } = await scopeStateDir("global");
+  const gateway = await stat(join(dir, "generations", String(generation), "intent.json"));
+  return !gateway || artifact.mtimeNs >= gateway.mtimeNs;
 }
 
 type RunEngine = (args: string[]) => Promise<void>;
@@ -148,7 +154,7 @@ export async function handleMigration(argv: string[], runEngine?: RunEngine): Pr
     if (!(await lstat(path).catch(nullIfAbsent))) continue;
     const plan = await planMigration(scope);
     if (!plan) continue;
-    if (command === "install" && dry) {
+    if (dry && (command === "install" || (command === "update" && !flags.includes("--frozen")))) {
       console.log(plan.lines.join("\n"));
       return true;
     }
@@ -169,8 +175,12 @@ export async function handleMigration(argv: string[], runEngine?: RunEngine): Pr
   }
   if (command === "rollback" && !flags.some((arg) => arg.startsWith("--profile"))) {
     for (const scope of scopes) {
-      if (scope === "global" && (await hasArtifactJournal())) continue;
       const receipt = await readReceipt(scope);
+      if (
+        scope === "global" &&
+        (await artifactRollbackFirst(receipt?.legacyLockHash ? receipt.generation : undefined))
+      )
+        return false;
       if (receipt?.legacyLockHash) {
         parseArguments(argv);
         console.log((await rollbackGeneration({ scope, dryRun: dry })).text);

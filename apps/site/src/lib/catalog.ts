@@ -37,7 +37,10 @@ export function parseBundles(raw: unknown): PackageEntry[] {
   const file = bundlesFileSchema.parse(raw);
   return file.packages.map((group, order) => {
     const grouped = !group["x-legacy-ungrouped"];
-    if (grouped === (group.id === UNGROUPED_ID)) {
+    if (!grouped && group.id !== UNGROUPED_ID) {
+      throw new Error(`Ungrouped skills must use the id "${UNGROUPED_ID}"`);
+    }
+    if (grouped && group.id === UNGROUPED_ID) {
       throw new Error(`ai-skills.yaml group id "${UNGROUPED_ID}" is reserved by the site`);
     }
     if (grouped && (!group.name || !group.description)) {
