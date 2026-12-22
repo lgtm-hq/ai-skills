@@ -82,8 +82,8 @@ function dropSupport(request: SupportRequest): SupportReport {
  * touches untracked files outside `skills/`, matching the staging/`.bak` swap
  * in `installCursorPlugin`. Role entries (`rules/`, `agents/`, `commands/`)
  * are replaced or retired only when this package's receipt owns them and they
- * still hold the installed hash. An unowned, non-empty destination refuses
- * the plan.
+ * still hold the installed hash. Unowned plugin files block installation, except for
+ * shared hook and MCP configs guarded by the per-key editor.
  */
 export const cursorDropAdapter: DestinationAdapter = {
   id: "cursor-drop",
@@ -126,7 +126,13 @@ export const cursorDropAdapter: DestinationAdapter = {
       (path) => input.fs.lstat(path).catch(nullIfAbsent),
     );
     const existing = await walkTree(input.fs, pluginDir);
-    const occupied = existing.some((entry) => entry.kind !== "dir");
+    // Shared registrations can outlive an uninstall. The per-key editor
+    // guards these files. All other unowned plugin content still blocks.
+    const occupied = existing.some(
+      (entry) =>
+        entry.kind !== "dir" &&
+        !(entry.kind === "file" && ["mcp.json", "hooks/hooks.json"].includes(entry.relative)),
+    );
     const replace = input.options?.replace ?? input.owned.length > 0;
     if (occupied && !replace) {
       throw new Error(`Refusing to overwrite unowned Cursor plugin at ${pluginDir}`);

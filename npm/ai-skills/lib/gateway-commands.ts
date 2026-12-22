@@ -49,7 +49,6 @@ import {
   registeredHostScope,
 } from "./adapters/shared/cli-registrations.ts";
 import { cliUninstallOp, pinnedExecRoot } from "./adapters/shared/native-cli.ts";
-import type { PinnedRoot } from "./adapters/shared/native-cli.ts";
 import {
   defaultStoreRoot,
   destSkillIsSymlink,
@@ -61,7 +60,7 @@ import {
   unlinkDestSkillSymlink,
 } from "./adapters/shared/skill-explode.ts";
 import { envelopeTarget, mergeSharedIndexes } from "./adapters/envelope.ts";
-import { nodeReadOnlyFs } from "./adapters/fs.ts";
+import { jsonBytes, nodeReadOnlyFs, sha256 } from "./adapters/fs.ts";
 import type { AdapterPlan, CliRegistration, RepoContext } from "./adapters/types.ts";
 import {
   adapterFingerprints,
@@ -73,7 +72,7 @@ import { readInstallState, readMarketplaceAdds } from "./journal/receipts.ts";
 import type { Receipt } from "./journal/receipts.ts";
 import { releasedHostRecords } from "./journal/legacy-host.ts";
 import { withStateSession } from "./journal/recover.ts";
-import type { DynamicOps, JournalHooks } from "./journal/recover.ts";
+import type { DynamicOps, JournalHooks, PlannedOp } from "./journal/recover.ts";
 import {
   carryCreated,
   findMarkerBlock,
@@ -591,29 +590,74 @@ export async function removeSkills(
         if (remaining.length) plugins[id] = subset(remaining);
         lock.plugins[id] = subset(active.filter(chosen));
       }
-      // Project scope: the shared skill store inside the project is released
-      // with its last consumer (decided here, before any write).
-      // Project output must stay inside the project: every directory from
-      // the project down to what this removal touches has to be real.
+      const home = resolve(environment.home ?? homedir());
       const base = scope === "project" ? resolve(environment.cwd ?? process.cwd()) : null;
-      const store =
-        base !== null
-          ? await planStoreRelease(
-              selected,
-              session.receipt,
-              plugins,
-              defaultStoreRoot(scope, environment),
-              base,
-              warn,
-            )
-          : { deletions: [], root: null, transfer: {} };
-      // Role entries (rules, agents, commands) are owned through the receipt,
-      // not the lock's skill records.
-      const roleBase = resolve(
-        scope === "project" ? (environment.cwd ?? process.cwd()) : (environment.home ?? homedir()),
+      const roleBase = base ?? home;
+      // The store belongs to the last consumer in this scope. Transfer
+      // remaining links before removing any receipt-owned files.
+      const store = await planStoreRelease(
+        selected,
+        session.receipt,
+        plugins,
+        defaultStoreRoot(scope, environment),
+        roleBase,
+        warn,
       );
+      const nativeRoot = (host: string, plugin: string, root: string) =>
+        root.startsWith("cli:")
+          ? join(
+              envelopeTarget(host, scopeFromState(scope), { home }, projectRoot?.cwd).root,
+              plugin,
+            )
+          : root;
+      // Unregister first, so rollback restores the complete local plugin
+      // (including config and payloads) before asking the CLI to install it.
+      const uninstall: PlannedOp[] = [];
+      const envelopes = new Map<string, string>();
+      for (const id of selected) {
+        const entry = lock.plugins[id]!;
+        for (const agent of partitionLockedLanes(entry).cliNative) {
+          const install = entry.agents[agent]!;
+          const hostScope = registeredHostScope(agent, install);
+          const marketplace = recordedMarketplace(install);
+          if (
+            await otherScopeHoldsCliRegistration({
+              agent,
+              hostScope,
+              lockEnvironment: environment,
+              marketplace,
+              pluginId: id,
+              scope,
+              warn,
+            })
+          )
+            continue;
+          const root = hostScope === "project" ? projectRoot : undefined;
+          uninstall.push({
+            op: cliUninstallOp(agent, id, {
+              ...(root ? { cwd: root.cwd, cwdIdentity: root.identity } : {}),
+              hostScope,
+              marketplace,
+            }),
+            roots: [],
+            origin: { adapter: "gateway", host: agent, owner: id },
+          });
+          if (
+            hostScope === scopeFromState(scope) &&
+            destination({
+              host: agent,
+              mode: "native-plugin",
+              scope: hostScope,
+              role: "integration",
+            })
+          )
+            envelopes.set(id, nativeRoot(agent, id, install.root));
+        }
+      }
       const roleEntries = ownedRoleEntries(selected, lock.plugins, session.receipt, {
         base: roleBase,
+        home,
+        envelopes,
         scope: scopeFromState(scope),
       });
       const claims = Object.values(session.receipt?.configKeys ?? {}).flatMap((entry) =>
@@ -621,7 +665,6 @@ export async function removeSkills(
       );
       // Validate destinations independently of whole-file ownership. CLI plugins
       // live under the home even when registered for a project.
-      const home = resolve(environment.home ?? homedir());
       const files = new Map<string, string>();
       for (const claim of claims) {
         if (!selected.includes(claim.package)) continue;
@@ -634,12 +677,7 @@ export async function removeSkills(
         };
         if (install.projector === "native") {
           const target = destination({ ...context, mode: "native-plugin" });
-          const root = install.root.startsWith("cli:")
-            ? join(
-                envelopeTarget(claim.host, context.scope, { home }, projectRoot?.cwd).root,
-                claim.package,
-              )
-            : install.root;
+          const root = nativeRoot(claim.host, claim.package, install.root);
           if (target && join(root, target) === claim.file) files.set(claim.file, home);
         } else {
           const target = destination({
@@ -675,18 +713,15 @@ export async function removeSkills(
       // or a marker block's shared file must be real: a symlinked rules
       // directory, plugin tree or `~/.codex` would send the change outside
       // the scope. The same base confines each op and its rollback inverse.
-      for (const path of [
-        ...roleEntries.map(({ path }) => path),
-        ...markerFiles(selected, session.receipt),
-      ]) {
+      for (const entry of roleEntries) {
+        await assertRealDirectories(entry.base, dirname(entry.path), "remove");
+      }
+      for (const path of markerFiles(selected, session.receipt)) {
         await assertRealDirectories(roleBase, dirname(path), "remove");
       }
       const removalBase = migration ? roleBase : base;
       if (removalBase !== null) {
-        for (const path of [
-          ...selected.flatMap((pluginId) => installedDestinations(lock.plugins[pluginId]!)),
-          ...roleEntries.map(({ path }) => path),
-        ]) {
+        for (const path of selected.flatMap((id) => installedDestinations(lock.plugins[id]!))) {
           await assertRealDirectories(removalBase, dirname(path), "remove");
         }
       }
@@ -696,7 +731,7 @@ export async function removeSkills(
         await guardTrackedRemovals(
           [
             ...selected.flatMap((pluginId) => installedDestinations(lock.plugins[pluginId]!)),
-            ...roleEntries.map(({ path }) => path),
+            ...roleEntries.filter((entry) => entry.base === roleBase).map(({ path }) => path),
             ...store.deletions.map(({ path }) => path),
             // A marker block is owned by key (receipt `configKeys`), never as a
             // file, and its removal is hash-checked against the receipt. Under
@@ -717,18 +752,15 @@ export async function removeSkills(
           dynamic: async (ops) => {
             // Before the plugin trees: a native tree's folder is removed only
             // once its role entries are gone.
-            await removeRoleEntries(roleEntries, ops, warn, roleBase);
+            await removeRoleEntries(roleEntries, ops, warn);
             for (const pluginId of selected) {
               await removePlugin(pluginId, lock.plugins[pluginId]!, ops, {
-                environment,
                 hash,
-                ...(projectRoot ? { projectRoot } : {}),
-                scope,
                 warn,
               });
             }
             if (store.root) {
-              await releaseStore(store.deletions, store.root, ops, warn);
+              await releaseStore(store.deletions, store.root, ops, warn, roleBase);
             }
             await removeSharedEdits(selected, session.receipt, repo, ops, warn, roleBase);
           },
@@ -736,7 +768,7 @@ export async function removeSkills(
             origin: { adapter: "gateway", host: "", owner: "" },
             roots: [
               ...selected.flatMap((pluginId) => installRoots(lock.plugins[pluginId]!)),
-              ...new Set(roleEntries.map(({ path }) => dirname(path))),
+              ...new Set(roleEntries.map(({ path, pruneTo }) => pruneTo ?? dirname(path))),
               ...(store.root ? [store.root] : []),
               // Shared files the gateway generated may go once empty.
               ...files.keys(),
@@ -767,7 +799,9 @@ export async function removeSkills(
             ),
           },
           ops: [
+            ...uninstall,
             ...(await releasedHostRecords(selected, lock, environment, warn)),
+            ...(await retireMarketplace(envelopes, session.receipt, home, warn)),
             ...configEdits.filter((entry) => entry !== null),
           ],
         });
@@ -783,7 +817,7 @@ export async function removeSkills(
 }
 
 /**
- * What removing `removed` does to the project's shared skill store.
+ * What removing `removed` does to the scope's shared skill store.
  *
  * Candidates come only from the receipt: files a removed plugin owns strictly
  * inside the store root. A file a remaining plugin still links to passes to
@@ -874,12 +908,13 @@ async function releaseStore(
   root: string,
   ops: DynamicOps,
   warn: (message: string) => void,
+  base?: string,
 ): Promise<void> {
   const dirs = new Set<string>();
   for (const { hash, path } of deletions) {
     try {
       // Checked again inside the transaction: an edit made after planning is kept.
-      await ops.removeFile(path, hash);
+      await ops.removeFile(path, hash, base);
     } catch (error) {
       if (!isCode(error, "ECHANGED", "ENOENT")) {
         throw error;
@@ -894,7 +929,7 @@ async function releaseStore(
   }
   for (const dir of [...dirs].sort((left, right) => right.length - left.length)) {
     try {
-      await ops.removeDir(dir);
+      await ops.removeDir(dir, base);
     } catch (error) {
       if (!isAbsentOrOccupied(error)) {
         throw error;
@@ -946,6 +981,13 @@ function installedDestinations(entry: import("./lockfile.ts").PluginLockEntry): 
   );
 }
 
+interface RoleRemoval {
+  path: string;
+  hash: string;
+  base: string;
+  pruneTo?: string;
+}
+
 /**
  * Role entries (rules, agents, commands) the removed plugins own: receipt
  * paths in a role directory of this scope or of a removed native tree.
@@ -954,25 +996,40 @@ function ownedRoleEntries(
   removed: string[],
   plugins: Record<string, import("./lockfile.ts").PluginLockEntry>,
   receipt: Receipt | null,
-  context: { base: string; scope: "user" | "project" },
-): Array<{ path: string; hash: string }> {
-  const owners = new Set(removed);
-  const roots = removed.flatMap((pluginId) => installRoots(plugins[pluginId]!));
+  context: {
+    base: string;
+    home: string;
+    scope: "user" | "project";
+    envelopes: Map<string, string>;
+  },
+): RoleRemoval[] {
+  const roots = removed.flatMap((id) => installRoots(plugins[id]!));
   const dirs = new Set(roleEntryDirs(context.scope, context.base, roots));
+  // Loose payloads and native tree payloads use different storage roots.
+  const payloads = removed.flatMap((owner) =>
+    Object.entries(plugins[owner]!.agents).flatMap(([host, install]) => {
+      // CLI files are handled only for envelopes actually being unregistered.
+      if (install.root.startsWith("cli:")) return [];
+      const root =
+        agentProjector(plugins[owner]!, host) === PROJECTOR_NATIVE
+          ? join(install.root, "payloads")
+          : join(context.base, ".ai-skills/executables");
+      return [{ owner, root, prefix: join(root, host) + sep }];
+    }),
+  );
   return Object.entries(receipt?.paths ?? {})
-    .filter(
-      ([path, owned]) =>
-        owners.has(owned.owner) &&
-        (dirs.has(dirname(path)) ||
-          roots.some(
-            (root) =>
-              path.startsWith(join(root, "payloads") + sep) ||
-              path === join(root, "mcp.json") ||
-              path === join(root, ".mcp.json"),
-          ) ||
-          path.startsWith(join(context.base, ".ai-skills/executables") + sep)),
-    )
-    .map(([path, owned]) => ({ hash: owned.hash, path }))
+    .flatMap(([path, { owner, hash }]): RoleRemoval[] => {
+      if (!removed.includes(owner)) return [];
+      const plugin = context.envelopes.get(owner);
+      if (plugin && path.startsWith(plugin + sep))
+        return [{ path, hash, base: context.home, pruneTo: plugin }];
+      const payload = payloads.find((p) => p.owner === owner && path.startsWith(p.prefix));
+      if (payload) return [{ path, hash, base: context.base, pruneTo: payload.root }];
+      return dirs.has(dirname(path)) ||
+        roots.some((root) => path === join(root, "mcp.json") || path === join(root, ".mcp.json"))
+        ? [{ path, hash, base: context.base }]
+        : [];
+    })
     .sort((left, right) => (left.path < right.path ? -1 : 1));
 }
 
@@ -981,12 +1038,17 @@ function ownedRoleEntries(
  * Their directories go too once empty.
  */
 async function removeRoleEntries(
-  entries: Array<{ path: string; hash: string }>,
+  entries: RoleRemoval[],
   ops: DynamicOps,
   warn: (message: string) => void,
-  base: string,
 ): Promise<void> {
-  for (const { hash, path } of entries) {
+  const dirs = new Map<string, string>();
+  for (const { hash, path, base, pruneTo } of entries) {
+    dirs.set(dirname(path), base);
+    if (pruneTo) {
+      for (let dir = dirname(path); dir.startsWith(pruneTo + sep); dir = dirname(dir))
+        dirs.set(dirname(dir), base);
+    }
     try {
       await ops.removeFile(path, hash, base);
     } catch (error) {
@@ -1000,7 +1062,7 @@ async function removeRoleEntries(
       warn(`kept ${path}: it changed since it was installed`);
     }
   }
-  for (const dir of new Set(entries.map(({ path }) => dirname(path)))) {
+  for (const [dir, base] of [...dirs].sort(([a], [b]) => b.length - a.length)) {
     try {
       await ops.removeDir(dir, base);
     } catch (error) {
@@ -1101,18 +1163,14 @@ async function removeSharedEdits(
 }
 
 /**
- * Journaled removal of one plugin: hash-verified deletes, then host uninstall.
+ * Journaled removal of the hash-verified plugin tree.
  */
 async function removePlugin(
   pluginId: string,
   entry: import("./lockfile.ts").PluginLockEntry,
   ops: DynamicOps,
   context: {
-    environment: Parameters<typeof reconcileLock>[1];
     hash: typeof hashFile;
-    /** The project root the session validated (project scope). */
-    projectRoot?: PinnedRoot;
-    scope: "global" | "project";
     warn: (message: string) => void;
   },
 ): Promise<void> {
@@ -1154,41 +1212,41 @@ async function removePlugin(
       }
     }
   }
-  for (const agent of lanes.cliNative) {
-    // The record's own registration (legacy records: user, `ai-skills`) is
-    // the one removed; another scope still using it keeps it. A project
-    // registration runs in this project's real root.
-    const install = entry.agents[agent]!;
-    const hostScope = registeredHostScope(agent, install);
-    const marketplace = recordedMarketplace(install);
-    if (
-      await otherScopeHoldsCliRegistration({
-        agent,
-        hostScope,
-        lockEnvironment: context.environment,
-        marketplace,
-        pluginId,
-        scope: context.scope,
-        warn: context.warn,
-      })
-    ) {
-      continue;
-    }
-    if (hostScope === "project" && !context.projectRoot) {
-      throw new Error(
-        `Refusing to uninstall ${pluginId} from ${agent}: its project root was not validated`,
-      );
-    }
-    const root = hostScope === "project" ? context.projectRoot : undefined;
-    await ops.exec(
-      cliUninstallOp(agent, pluginId, {
-        ...(root ? { cwd: root.cwd, cwdIdentity: root.identity } : {}),
-        hostScope,
-        marketplace,
-      }),
-      { adapter: "gateway", host: agent, owner: pluginId },
-    );
+}
+
+/** Retire only our entries from an unchanged generated Claude marketplace. */
+async function retireMarketplace(
+  envelopes: Map<string, string>,
+  receipt: Receipt | null,
+  home: string,
+  warn: (line: string) => void,
+): Promise<PlannedOp[]> {
+  const plugin = envelopes.values().next().value;
+  if (!plugin || !receipt) return [];
+  const path = join(dirname(plugin), ".claude-plugin/marketplace.json");
+  const owned = receipt.paths[path];
+  if (!owned) return [];
+  const { original, expectHash } = await configImage(nodeReadOnlyFs, home, path);
+  if (!original || expectHash !== owned.hash) {
+    warn(`kept modified or missing marketplace ${path}`);
+    return [];
   }
+  const index = JSON.parse(Buffer.from(original, "base64").toString("utf8"));
+  const remaining = index.plugins.filter((entry: { name: string }) => !envelopes.has(entry.name));
+  if (remaining.length === index.plugins.length) return [];
+  const content = jsonBytes({ ...index, plugins: remaining });
+  const owner =
+    remaining.find((entry: { name: string }) => receipt.plugins[entry.name])?.name ?? owned.owner;
+  return [
+    {
+      base: home,
+      roots: [path],
+      origin: { adapter: "gateway", host: "", owner },
+      op: remaining.length
+        ? { kind: "write-file", path, content, hash: sha256(content), expectHash }
+        : { kind: "remove-owned", path, expectHash },
+    },
+  ];
 }
 
 /**

@@ -320,7 +320,20 @@ class Config:
 
     def retire(self, selected: set[tuple[str, str]]) -> None:
         """Forget only selected claims, preserving and reporting drift."""
-        for claim in self.claims.copy():
+        # Splice prepends hook entries and restore replays inverses backwards.
+        # Retire in document order so undo preserves the order of owned hooks,
+        # independent of how the receipt serialized the claims.
+        order: dict[tuple[str, ...], int] = {}
+        if any(len(claim["path"]) == 3 for claim in self.claims):
+            hooks = self.data.get("hooks")
+            if isinstance(hooks, dict):
+                for event, registrations in hooks.items():
+                    if isinstance(registrations, list):
+                        for index, value in enumerate(registrations):
+                            order[("hooks", event, fingerprint(value))] = index
+        for claim in sorted(
+            self.claims, key=lambda item: order.get(tuple(item["path"]), 0)
+        ):
             path = claim["path"]
             if (claim["package"], claim["host"]) not in selected or claim[
                 "package"

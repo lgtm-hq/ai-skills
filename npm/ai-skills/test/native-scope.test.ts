@@ -1685,3 +1685,29 @@ describe("round 8", () => {
     },
   );
 });
+
+test("Claude removal transfers the shared marketplace and rollback restores both plugins", async () => {
+  const env = { cwd: projectA, home };
+  for (const bundle of ["review", "git-pr"] as const) {
+    const skills = bundleCatalog.groups[bundle].skills;
+    const sourceSkills = await skillSources(skills, join(root, bundle));
+    await install({ ...claude, ...USER, bundle, skills }, forbidSkillsCli, undefined, env, {
+      exec,
+      sourceSkills,
+      warn: () => {},
+    });
+  }
+  const envelope = envelopeTarget("claude-code", "user", { home, realHome }).root;
+  const path = join(envelope, ".claude-plugin/marketplace.json");
+  const original = await readFile(path, "utf8");
+  const remove = (skills: string[]) =>
+    removeSkills({ ...USER, agents: [], skills, yes: true }, { exec, lockEnvironment: env });
+  await remove(["git-pr"]);
+  const remaining = JSON.parse(await readFile(path, "utf8"));
+  expect(remaining.plugins.map((entry: { name: string }) => entry.name)).toEqual(["review"]);
+  expect((await readReceipt("global", env))!.paths[path]?.owner).toBe("review");
+  await rollbackGeneration({ scope: "global", env, exec });
+  expect(await readFile(path, "utf8")).toBe(original);
+  await remove([]);
+  await expect(access(path)).rejects.toThrow("ENOENT");
+});

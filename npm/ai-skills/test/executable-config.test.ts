@@ -1,3 +1,4 @@
+import { currentHash } from "../lib/journal/journal.ts";
 import { existsSync } from "node:fs";
 import { removeSkills } from "../lib/gateway-commands.ts";
 import { removeFrom } from "./fixtures/repo-world.ts";
@@ -488,3 +489,226 @@ test("missing config engine leaves rollback available for retry", async () => {
     expect(existsSync(file)).toBe(false);
   });
 });
+
+// Each row names the expected MCP and hook destinations. Keep unsupported
+// combinations visible in the test report alongside supported routes.
+const routes = [
+  ["claude-code", "user-explode", "user", ".claude.json", ".claude/settings.json"],
+  ["claude-code", "repo-materialize", "project", ".mcp.json", ".claude/settings.json"],
+  ["claude-code", "native-plugin", "user", ".mcp.json", "hooks/hooks.json"],
+  ["claude-code", "native-plugin", "project", ".mcp.json", "hooks/hooks.json"],
+  ["cursor", "user-explode", "user", ".cursor/mcp.json", ".cursor/hooks.json"],
+  ["cursor", "repo-materialize", "project", ".cursor/mcp.json", ".cursor/hooks.json"],
+  ["cursor", "native-plugin", "user", "mcp.json", "hooks/hooks.json"],
+  ["cursor", "native-plugin", "project", null, null],
+  ["codex", "user-explode", "user", ".codex/config.toml", null],
+  ["codex", "repo-materialize", "project", null, null],
+  ["codex", "native-plugin", "user", null, null],
+  ["codex", "native-plugin", "project", null, null],
+] as const;
+
+for (const [host, mode, scope, mcpTarget, hookTarget] of routes) {
+  for (const kind of ["hook", "MCP"] as const) {
+    const title = `config lifecycle ${host} ${mode} ${scope} ${kind}`;
+    const hook = kind === "hook";
+    const target = hook ? hookTarget : mcpTarget;
+    const cursor = host === "cursor";
+    if (!target) {
+      const reason = cursor
+        ? "Cursor plugins are user-only"
+        : hook
+          ? "Codex has no hook adapter"
+          : "Codex MCP requires user-explode";
+      test.skip(title + " — " + reason, () => {});
+      continue;
+    }
+    const native = mode === "native-plugin";
+    const project = scope === "project";
+    const codex = host === "codex";
+    test(
+      title,
+      async () => {
+        await withWorld({}, async (world) => {
+          if (native) await writeCatalog(world);
+          const entries = await Promise.all(
+            ["x", "y"].map((key) => fixture(world.root, hook, false, key)),
+          );
+          await mkdir(dirname(world.profile), { recursive: true });
+          await writeFile(
+            world.profile,
+            JSON.stringify({
+              apiVersion: "ai-skills.dev/selection/v1",
+              policy: {
+                apiVersion: "ai-skills.dev/policy/v1",
+                trust: { grants: entries.map((e) => e.grant) },
+              },
+            }),
+          );
+          const env = { home: world.home, cwd: world.repo };
+          const state = project ? "project" : "global";
+          const exec = async () => ({ status: 0, stdout: "ok", stderr: "" });
+          const root = !native
+            ? project
+              ? world.repo
+              : world.home
+            : cursor
+              ? join(world.home, ".cursor/plugins/local", PLUGIN)
+              : join(
+                  world.home,
+                  ".ai-skills/native",
+                  project ? join("projects", sha256(world.repo)) : "",
+                  host,
+                  PLUGIN,
+                );
+          const file = join(root, target);
+          const payload = join(root, native ? "payloads" : ".ai-skills/executables");
+          const namespace = codex ? "mcp_servers" : "mcpServers";
+          const foreign = { account: secret, [namespace]: { mine: { command: "user-cli" } } };
+          await mkdir(dirname(file), { recursive: true });
+          await writeFile(
+            file,
+            codex
+              ? `account = "${secret}"\n[mcp_servers.mine]\ncommand = "user-cli"\n`
+              : JSON.stringify(foreign),
+          );
+          const call = (count: number) => ({
+            agents: [host],
+            mode,
+            scope,
+            items: entries.slice(0, count).map((e) => e.item),
+          });
+          const install = (count: number) => installWith(world, { ...call(count), exec });
+          const remove = () =>
+            removeSkills(
+              { agents: [], global: !project, project, skills: [], yes: true },
+              { lockEnvironment: env, exec },
+            );
+          const undo = async () =>
+            expect((await rollbackGeneration({ scope: state, env, exec })).kept).toEqual([]);
+          const installed = new Set<string>();
+          const verify = async (count: number) => {
+            const receipt = await readReceipt(state, env);
+            const paths = receipt?.paths ?? {};
+            expect(paths[file]).toBeUndefined();
+            const claims = Object.values(receipt?.configKeys ?? {}).map((e) => e.claim!);
+            expect(claims.map((c) => c.owner).sort()).toEqual(
+              entries.slice(0, count).map((e) => e.item.id),
+            );
+            const expected = structuredClone(foreign) as Record<string, unknown>;
+            const event = cursor ? "sessionStart" : "SessionStart";
+            const hooks: object[] = [];
+            const files: string[] = [];
+            for (const { item } of entries.slice(0, count)) {
+              const dir = join(payload, host, item.role, sha256(PLUGIN), sha256(item.id));
+              for (const name of hook ? ["config.json", "start.sh"] : ["config.json"]) {
+                const path = join(dir, name);
+                files.push(path);
+                expect(paths[path]?.owner).toBe(PLUGIN);
+                expect(await readFile(path)).toEqual(await readFile(join(item.source, name)));
+              }
+              const command = { command: "bash " + join(dir, "start.sh"), timeout: 10 };
+              const value = hook
+                ? cursor
+                  ? command
+                  : { hooks: [{ type: "command", ...command }] }
+                : {
+                    command: "example-cli",
+                    args: ["run"],
+                    ...(host === "claude-code" ? { type: "stdio" } : {}),
+                  };
+              if (hook) hooks.push(value);
+              else Object.assign(expected[namespace]!, { [item.name]: value });
+              const hash =
+                "sha256:" +
+                sha256(JSON.stringify(value, ["args", "command", "hooks", "timeout", "type"]));
+              expect(claims.find((c) => c.owner === item.id)).toMatchObject({
+                host,
+                file,
+                hash,
+                package: PLUGIN,
+                path: hook ? ["hooks", event, hash] : [namespace, item.name],
+              });
+            }
+            if (hooks.length) {
+              expected.hooks = { [event]: hooks.reverse() };
+              if (cursor) expected.version = 1;
+            }
+            const raw = await readFile(file, "utf8");
+            expect(codex ? Bun.TOML.parse(raw) : JSON.parse(raw)).toEqual(expected);
+            for (const [path, owned] of Object.entries(paths)) {
+              installed.add(path);
+              expect(await currentHash(path)).toBe(owned.hash);
+            }
+            if (!count) {
+              expect(paths).toEqual({});
+              for (const path of installed) expect(await currentHash(path)).toBeNull();
+              if (native) {
+                const remaining = await readdir(root, { recursive: true, withFileTypes: true });
+                expect(
+                  remaining.filter((e) => !e.isDirectory()).map((e) => join(e.parentPath, e.name)),
+                ).toEqual([file]);
+                if (!cursor)
+                  expect(existsSync(join(dirname(root), ".claude-plugin/marketplace.json"))).toBe(
+                    false,
+                  );
+              }
+              expect(existsSync(payload)).toBe(false);
+            } else {
+              const disk = await readdir(payload, { recursive: true, withFileTypes: true });
+              expect(
+                disk
+                  .filter((e) => e.isFile())
+                  .map((e) => join(e.parentPath, e.name))
+                  .sort(),
+              ).toEqual(files.sort());
+            }
+            await checkPrivate(stateRoot(env));
+          };
+          await install(1);
+          await verify(1);
+          await install(2);
+          await verify(2);
+          await remove();
+          await verify(0);
+          await install(2);
+          await verify(2);
+          await remove();
+          await verify(0);
+          await undo();
+          await verify(2);
+          await install(2);
+          await verify(2);
+          await remove();
+          await verify(0);
+          await install(1);
+          await verify(1);
+          await undo();
+          await verify(0);
+          await install(1);
+          await verify(1);
+          await install(2);
+          await verify(2);
+          await undo();
+          await verify(1);
+          await remove();
+          await verify(0);
+          const marker = hook ? "start.sh" : "example-cli";
+          const crash = Bun.spawnSync(
+            [
+              process.execPath,
+              join(import.meta.dir, "fixtures/config-child.ts"),
+              JSON.stringify({ world, file, call: call(2), marker }),
+            ],
+            { env: { ...process.env, HOME: world.home, AI_SKILLS_STATE_DIR: stateRoot(env) } },
+          );
+          expect(crash.signalCode).toBe("SIGKILL");
+          expect(await readFile(file, "utf8")).toContain(marker);
+          await checkPrivate(stateRoot(env));
+          expect((await recoverState(env, { exec })).join(" ")).toContain("compensated");
+          await verify(0);
+        });
+      },
+      60000,
+    );
+  }
+}
