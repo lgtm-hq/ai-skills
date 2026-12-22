@@ -1,9 +1,12 @@
 import { removeFrom } from "./fixtures/repo-world.ts";
 import { expect, test } from "bun:test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { recoverState } from "../lib/journal/recover.ts";
+import { rollbackGeneration } from "../lib/journal/rollback.ts";
+import { mkdir, readFile, writeFile, readdir, stat } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { sha256 } from "../lib/adapters/fs.ts";
-import { readReceipt } from "../lib/journal/receipts.ts";
+import { readReceipt, scopeStateDir, stateRoot } from "../lib/journal/receipts.ts";
 import { installWith, withWorld, removeUser, writeCatalog, PLUGIN } from "./fixtures/role-world.ts";
 import type { KeptItem } from "../lib/adapters/types.ts";
 import { classifyLaunchers } from "../lib/trust/launchers.ts";
@@ -200,3 +203,131 @@ test("a lossy hook does not block unrelated granted registrations", async () => 
     await expect(readFile(join(world.home, ".cursor/hooks.json"))).rejects.toThrow("ENOENT");
   });
 });
+
+const secret = "token-private-123456789";
+
+async function checkPrivate(dir: string) {
+  for (const name of ["", ...(await readdir(dir, { recursive: true }))]) {
+    const path = join(dir, name);
+    const info = await stat(path);
+    if (process.platform !== "win32") {
+      expect(info.mode & 0o777).toBe(info.isDirectory() ? 0o700 : 0o600);
+    }
+    if (info.isFile()) expect(await readFile(path, "utf8")).not.toContain(secret);
+  }
+}
+
+// Independently project the fixture server through the Python delivery editor.
+function engineJournal(host: string, file: string, original: string) {
+  const python = join(
+    CHECKOUT_ROOT,
+    ".venv",
+    process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
+  );
+  return JSON.parse(
+    execFileSync(
+      python,
+      [
+        "-I",
+        "-B",
+        "-c",
+        `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from ai_skills_engine.install.config_keys import Config
+from ai_skills_engine.install.executable import project
+from pathlib import Path
+key, value = project(sys.argv[2], {"server":"example","command":["example-cli","run"],"transport":"stdio"}, Path("."))
+edit = Config(sys.argv[3], sys.stdin.buffer.read(), [])
+edit.put(host=sys.argv[2], package="zeta-alpha", owner="fixture/zeta-alpha:integration/test",
+         key=key, value=value, hook=False, rules=[])
+print(json.dumps(edit.journal(0o600)))
+`,
+        join(CHECKOUT_ROOT, "src"),
+        host,
+        file,
+      ],
+      { input: original, encoding: "utf8" },
+    ),
+  );
+}
+
+test.each([
+  ["claude-code", ".claude.json", "user"],
+  ["cursor", ".cursor/mcp.json", "user"],
+  ["codex", ".codex/config.toml", "user"],
+  ["claude-code", ".mcp.json", "project"],
+] as const)(
+  "private config undo for %s %s",
+  async (host, name, scope) => {
+    await withWorld({}, async (world) => {
+      const { item, grant } = await fixture(world.root);
+      await mkdir(dirname(world.profile), { recursive: true });
+      await writeFile(
+        world.profile,
+        JSON.stringify({
+          apiVersion: "ai-skills.dev/selection/v1",
+          policy: { apiVersion: "ai-skills.dev/policy/v1", trust: { grants: [grant] } },
+        }),
+      );
+      const env = { home: world.home, cwd: world.repo };
+      const stateScope = scope === "user" ? "global" : "project";
+      const file = join(scope === "user" ? world.home : world.repo, name);
+      const original =
+        host === "codex"
+          ? `account = "${secret}"\nnumStartups = 42\n`
+          : JSON.stringify({ account: secret, numStartups: 42 });
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, original, { mode: 0o600 });
+      const call = { agents: [host], items: [item], scope };
+      const child = Bun.spawnSync(
+        [
+          process.execPath,
+          join(import.meta.dir, "fixtures/config-child.ts"),
+          JSON.stringify({ world, call, file }),
+        ],
+        { env: { ...process.env, HOME: world.home, AI_SKILLS_STATE_DIR: stateRoot(env) } },
+      );
+      expect(child.success).toBe(false);
+      const installed = await readFile(file, "utf8");
+      expect(installed).toContain("example-cli");
+      await checkPrivate(stateRoot(env));
+      await writeFile(file, installed.replace("42", "43"));
+      expect((await recoverState(env)).join(" ")).toContain("compensated");
+      const changed = original.replace("42", "43");
+      expect(await readFile(file, "utf8")).toBe(changed);
+      await installWith(world, call);
+      const { dir } = await scopeStateDir(stateScope, env);
+      const intent = JSON.parse(await readFile(join(dir, "generations/1/intent.json"), "utf8"));
+      const entry = intent.ops.find(({ op }: { op: { path: string } }) => op.path === file);
+      if (process.platform !== "win32")
+        expect(entry.op.config).toEqual(engineJournal(host, file, changed));
+      await checkPrivate(stateRoot(env));
+      await writeFile(file, (await readFile(file, "utf8")).replace("43", "44"));
+      const rollback = () => rollbackGeneration({ scope: stateScope, env });
+      expect((await rollback()).kept).toEqual([]);
+      expect(await readFile(file, "utf8")).toBe(original.replace("42", "44"));
+      await installWith(world, call);
+      await writeFile(file, (await readFile(file, "utf8")).replace("example-cli", "my-cli"));
+      const paths = Object.keys((await readReceipt(stateScope, env))!.paths);
+      const payload = paths.find(
+        (path) => path.endsWith("config.json") && path.includes("executables"),
+      );
+      expect(payload).toBeDefined();
+      expect((await rollback()).kept.join(" ")).toContain("config drift");
+      await expect(stat(payload!)).rejects.toThrow("ENOENT");
+      expect(await readFile(file, "utf8")).toContain("my-cli");
+      expect(Object.keys((await readReceipt(stateScope, env))?.configKeys ?? {})).toEqual([]);
+      await checkPrivate(stateRoot(env));
+      await writeFile(file, changed);
+      await installWith(world, call);
+      if (scope === "user") await removeUser(world);
+      else await removeFrom(world);
+      expect(await readFile(file, "utf8")).toBe(changed);
+      await checkPrivate(stateRoot(env));
+      await rollback();
+      expect(await readFile(file, "utf8")).toContain("example-cli");
+    });
+  },
+  30000,
+);

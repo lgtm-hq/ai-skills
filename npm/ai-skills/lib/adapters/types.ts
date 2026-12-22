@@ -79,6 +79,7 @@ export interface MkdirOp {
 
 /** Write a file's bytes inside a declared root, replacing any previous file. */
 export interface WriteFileOp {
+  config?: import("./config.ts").ConfigUndo;
   kind: "write-file";
   path: string;
   content: Uint8Array;
@@ -117,6 +118,7 @@ export interface SymlinkOp {
  * owned hash (see `ownedPathHash`) differs from `expectHash`.
  */
 export interface RemoveOwnedOp {
+  config?: import("./config.ts").ConfigUndo;
   kind: "remove-owned";
   path: string;
   expectHash: string;

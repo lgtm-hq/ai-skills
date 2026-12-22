@@ -1,3 +1,4 @@
+import { undoConfig } from "../adapters/config.ts";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
@@ -315,6 +316,25 @@ async function planRollback(
       ...(item.base === undefined ? {} : { base: item.base }),
     };
     const push = (next: JournalOp) => ops.push({ ...base, op: next });
+    if ((op.kind === "write-file" || op.kind === "remove-owned") && op.config) {
+      const { op: inverse, notes } = await undoConfig(
+        op.path,
+        item.base ?? dirname(op.path),
+        op.config,
+        false,
+        op.kind === "remove-owned" || !!op.shared,
+        contents.get(op.path),
+      );
+      for (const note of notes) keep(op.path, note);
+      if (inverse) {
+        push(inverse);
+        simulated.set(op.path, resultHash(inverse));
+        contents.set(op.path, inverse.kind === "write-file" ? inverse.content : null);
+        if (inverse.kind === "write-file") occupy(op.path);
+        else removeCreated(begin.missing, base);
+      }
+      continue;
+    }
     if (op.kind === "write-file" && heldEntries.has(op.path)) {
       // The index goes back to its earlier entries, except the held plugins'
       // entries, which stay as this generation wrote them.

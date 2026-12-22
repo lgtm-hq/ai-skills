@@ -152,8 +152,6 @@ def test_host_round_trip(
     assert_that(cli.main(["remove", "--global", "-a", host])).is_zero()
     assert_that(target.read_bytes()).is_equal_to(foreign)
     if hook:
-        if host == "cursor":
-            original = b'{"version":1,' + original[1:]
         assert_that((consumer / hook).read_bytes()).is_equal_to(original)
     rollback(profile)
     assert_that(target.read_text()).contains("example-cli")
@@ -570,7 +568,7 @@ def test_shared_config_recovery(
 
 @pytest.mark.parametrize("operation", ["rollback", "remove"])
 @pytest.mark.parametrize(
-    "scenario", ["edited", "foreign", "clean", "existing", "changed"]
+    "scenario", ["edited", "foreign", "clean", "existing", "changed", "versionless"]
 )
 def test_cursor_hooks_version(
     consumer: Path,
@@ -582,6 +580,10 @@ def test_cursor_hooks_version(
     """Undo only an installer-created version that no remaining hooks need."""
     profile = _grant(consumer, catalog)
     target = consumer / ".cursor/hooks.json"
+    versionless = '{"hooks":{"stop":[{"command":"stop.sh"}]}}'
+    if scenario == "versionless":
+        target.parent.mkdir(exist_ok=True)
+        target.write_text(versionless)
     if scenario == "existing":
         target.parent.mkdir(exist_ok=True)
         target.write_text('{"version":1}')
@@ -618,7 +620,9 @@ def test_cursor_hooks_version(
         rollback(profile)
     else:
         assert_that(cli.main(["remove", "--global", "-a", "cursor"])).is_zero()
-    if scenario == "clean":
+    if scenario == "versionless":
+        assert_that(target.read_text()).is_equal_to(versionless)
+    elif scenario == "clean":
         assert_that(target.exists()).is_false()
     else:
         assert_that(json.loads(target.read_text())).is_equal_to(expected)

@@ -274,6 +274,16 @@ class Config:
             }
         )
 
+    def journal(self, mode: int) -> Record:
+        """Share the exact key-level inverse with both transaction runners."""
+        return {"keys": self.undo, "created": sorted(self.created), "beforeMode": mode}
+
+    def restore(self, record: Record, *, partial: bool) -> None:
+        """Apply inverses in reverse order against the current document."""
+        self.created = set(record["created"])
+        for key in reversed(record["keys"]):
+            self.guarded_edit(key["path"], key["after"], key["before"], partial=partial)
+
     def guarded_edit(
         self,
         path: list[str],
@@ -293,8 +303,14 @@ class Config:
                 return
             if digest != expected:
                 raise InstallError("config drift")
-            # Cursor requires the sibling version even for hooks we do not own.
-            if path == ["version"] and value is None and self.data.get("hooks"):
+            # Keep version for edited hooks or additions to a hooks namespace
+            # we created. A pre-existing namespace already worked without it.
+            if (
+                path == ["version"]
+                and value is None
+                and self.data.get("hooks")
+                and ("hooks" in self.created or self.drift)
+            ):
                 return
             self._edit(path, value)
         except (ValueError, TypeError):

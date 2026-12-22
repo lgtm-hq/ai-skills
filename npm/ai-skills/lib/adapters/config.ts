@@ -7,7 +7,7 @@ import { evaluateTrust } from "../trust/evaluate.ts";
 import { assertRealDirectories } from "../journal/journal.ts";
 import { excludePattern } from "../modes/git-exclude.ts";
 import { materializeOps } from "../modes/files.ts";
-import { nullIfAbsent, sha256, walkTree } from "./fs.ts";
+import { nodeReadOnlyFs, nullIfAbsent, sha256, walkTree } from "./fs.ts";
 import type {
   KeptItem,
   Op,
@@ -33,7 +33,13 @@ export interface Claim {
   previousHash: string | null;
   created: string[];
 }
+export interface ConfigUndo {
+  keys: { path: string[]; before: unknown; after: string | null }[];
+  created: string[];
+  beforeMode: number;
+}
 export interface Edit {
+  config: ConfigUndo;
   claims: Claim[];
   notes: string[];
   text: string | null;
@@ -116,10 +122,12 @@ export function retireConfig(
   original: string | null,
   claims: Claim[],
   retire: string[],
+  mode: number,
 ): Edit {
   return engine({
     file,
     original,
+    mode,
     claims,
     retire,
     package: "",
@@ -127,6 +135,60 @@ export function retireConfig(
     rules: [],
     items: [],
   });
+}
+
+/** The engine also returns the inverse of an inverse, so rollback is journaled safely. */
+export function configMutation(file: string, expectHash: string | null, edit: Edit, shared = true) {
+  const { config, text } = edit;
+  // Native plans also inventory unchanged files as plugin-owned output.
+  if (!config.keys.length && shared) return null;
+  if (text === null) {
+    return expectHash === null
+      ? null
+      : { kind: "remove-owned" as const, path: file, expectHash, config };
+  }
+  const content = Buffer.from(text);
+  return {
+    kind: "write-file" as const,
+    path: file,
+    expectHash,
+    config,
+    content,
+    hash: sha256(content),
+    mode: config.beforeMode,
+    ...(shared ? { shared: true as const, confined: true as const } : {}),
+  };
+}
+
+export async function undoConfig(
+  file: string,
+  base: string,
+  undo: ConfigUndo,
+  partial: boolean,
+  shared: boolean,
+  simulated?: Uint8Array | null,
+) {
+  const image = await configImage(nodeReadOnlyFs, base, file);
+  const original =
+    simulated === undefined
+      ? image.original
+      : simulated === null
+        ? null
+        : Buffer.from(simulated).toString("base64");
+  const expectHash =
+    simulated === undefined ? image.expectHash : simulated === null ? null : sha256(simulated);
+  const edit = engine({
+    file,
+    original,
+    undo,
+    partial,
+    claims: [],
+    mode: original === null ? undo.beforeMode : image.mode,
+  });
+  return {
+    op: edit.config.keys.length ? configMutation(file, expectHash, edit, shared) : null,
+    notes: edit.notes,
+  };
 }
 
 async function payload(input: PlanInput, item: KeptItem, root: string) {
@@ -188,6 +250,7 @@ export async function configOps(input: PlanInput, base: string) {
   const result = engine({
     file,
     original: image.original,
+    mode: image.mode,
     claims,
     items,
     package: input.kept.pluginId,
@@ -233,30 +296,19 @@ export async function configOps(input: PlanInput, base: string) {
       ops.push({ kind: "remove-owned", path, expectHash: hash });
     }
   }
-  if (result.text !== null) {
-    const content = Buffer.from(result.text);
-    const hash = sha256(content);
-    if (hash !== image.expectHash || native) {
-      if (
-        native &&
-        image.expectHash !== null &&
-        (input.options?.ownerOf?.[file] !== input.kept.pluginId ||
-          input.options?.ownedHashes?.[file] !== image.expectHash)
-      )
-        throw new Error("unowned or edited plugin config: " + file);
-      if (dirname(file) !== base) ops.push({ kind: "mkdir", path: dirname(file) });
-      ops.push({
-        kind: "write-file",
-        path: file,
-        mode: image.mode,
-        content,
-        hash,
-        expectHash: image.expectHash,
-        ...(native ? {} : { shared: true, confined: true }),
-      });
-    }
-  } else if (image.expectHash !== null)
-    ops.push({ kind: "remove-owned", path: file, expectHash: image.expectHash });
+  const mutation = configMutation(file, image.expectHash, result, !native);
+  if (mutation) {
+    if (
+      native &&
+      image.expectHash !== null &&
+      (input.options?.ownerOf?.[file] !== input.kept.pluginId ||
+        input.options?.ownedHashes?.[file] !== image.expectHash)
+    )
+      throw new Error("unowned or edited plugin config: " + file);
+    if (mutation.kind === "write-file" && dirname(file) !== base)
+      ops.push({ kind: "mkdir", path: dirname(file) });
+    ops.push(mutation);
+  }
   const roots = [root, dirname(file) === base ? file : dirname(file)];
   const materialize = await materializeOps(input, ops, roots);
   if (materialize?.repo?.output === "excluded" && image.original === null && result.text !== null) {

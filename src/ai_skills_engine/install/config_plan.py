@@ -12,14 +12,29 @@ from ai_skills_engine.install.executable import loss, project, verified_entries
 
 def plan(request: dict[str, Any]) -> dict[str, Any]:
     """Compute one guarded file edit over caller-supplied bytes, without file IO."""
-    host = request["host"]
-    package = request["package"]
     data = request["original"]
     edit = Config(
         request["file"],
         None if data is None else base64.b64decode(data, validate=True),
         request["claims"],
     )
+    if "undo" in request:
+        edit.restore(request["undo"], partial=request["partial"])
+        notes = [f"rollback skipped edited key: {msg}" for msg in edit.drift]
+    else:
+        notes = _forward(request, edit) + edit.drift
+    result = edit.render()
+    return {
+        "text": result.decode() if result is not None else None,
+        "claims": edit.claims,
+        "notes": notes,
+        "config": edit.journal(request.get("mode", 0o600)),
+    }
+
+
+def _forward(request: dict[str, Any], edit: Config) -> list[str]:
+    host = request["host"]
+    package = request["package"]
     edit.incoming = {item["record"]["id"] for item in request["items"]}
     rules = overrides({"config": request["rules"]})
     notes = []
@@ -45,12 +60,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                 rules=rules,
             )
     edit.retire({(owner, host) for owner in request["retire"]})
-    result = edit.render()
-    return {
-        "text": result.decode() if result is not None else None,
-        "claims": edit.claims,
-        "notes": notes + edit.drift,
-    }
+    return notes
 
 
 if __name__ == "__main__":

@@ -156,9 +156,7 @@ def _restore_configs(profile: Path, records: dict[str, Any], *, partial: bool) -
         path = _path(profile, name)
         actual = _read(path)
         edit = Config(name, actual.data if actual else None, [])
-        edit.created = set(record["created"])
-        for key in reversed(record["keys"]):
-            edit.guarded_edit(key["path"], key["after"], key["before"], partial=partial)
+        edit.restore(record, partial=partial)
         for message in edit.drift:
             print(f"rollback skipped edited key: {message}", file=sys.stderr)
         if not edit.undo:
@@ -358,11 +356,7 @@ def _commit(
         raise InstallError("destination changes need a new receipt")
     journal: dict[str, Any] = {**records, "@links": links} if links else records
     configs = {
-        name: {
-            "keys": edit.undo,
-            "created": sorted(edit.created),
-            "beforeMode": before.mode if (before := changes[name][0]) else 0o600,
-        }
+        name: edit.journal(before.mode if (before := changes[name][0]) else 0o600)
         for name, edit in edits.items()
         if edit.undo
     }

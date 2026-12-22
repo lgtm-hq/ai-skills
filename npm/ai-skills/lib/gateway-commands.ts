@@ -1,4 +1,10 @@
-import { configImage, retireConfig, destination, type Claim } from "./adapters/config.ts";
+import {
+  configMutation,
+  configImage,
+  retireConfig,
+  destination,
+  type Claim,
+} from "./adapters/config.ts";
 import { lstat, readdir, readlink, rmdir, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -619,24 +625,43 @@ export async function removeSkills(
       const claims = Object.values(session.receipt?.configKeys ?? {}).flatMap((entry) =>
         entry.claim ? [entry.claim] : [],
       );
+      // Native registrations are plugin-owned. Retain the whole-file ownership
+      // check on removal, but journal their keys just like loose registrations.
+      const nativeConfigs = new Map(
+        roleEntries
+          .filter(({ path }) => claims.some((c) => c.file === path))
+          .map(({ path, hash }) => [path, hash]),
+      );
       const files = new Set(
         claims
           .filter(
             (c) =>
-              selected.includes(c.package) && isLooseConfig(c, roleBase, scopeFromState(scope)),
+              selected.includes(c.package) &&
+              (nativeConfigs.has(c.file) || isLooseConfig(c, roleBase, scopeFromState(scope))),
           )
           .map((c) => c.file),
       );
       const configEdits = await Promise.all(
         [...files].map(async (file) => {
-          const { original, expectHash } = await configImage(nodeReadOnlyFs, roleBase, file);
+          const { original, expectHash, mode } = await configImage(nodeReadOnlyFs, roleBase, file);
+          if (nativeConfigs.has(file) && nativeConfigs.get(file) !== expectHash) return null;
           const result = retireConfig(
             file,
             original,
             claims.filter((c) => c.file === file),
             selected,
+            mode,
           );
-          return { file, expectHash, ...result };
+          for (const message of result.notes) warn(message);
+          const op = configMutation(file, expectHash, result);
+          return (
+            op && {
+              op,
+              roots: [file],
+              base: roleBase,
+              origin: { adapter: "gateway", host: "", owner: "" },
+            }
+          );
         }),
       );
       // At user scope too, every directory from the home down to a role entry
@@ -685,19 +710,6 @@ export async function removeSkills(
           dynamic: async (ops) => {
             // Before the plugin trees: a native tree's folder is removed only
             // once its role entries are gone.
-            for (const edit of configEdits) {
-              for (const message of edit.notes) warn(message);
-              if (edit.expectHash === null) continue;
-              if (edit.text === null) await ops.removeFile(edit.file, edit.expectHash, roleBase);
-              else
-                await ops.writeShared(
-                  edit.file,
-                  Buffer.from(edit.text),
-                  edit.expectHash,
-                  true,
-                  roleBase,
-                );
-            }
             await removeRoleEntries(roleEntries, ops, warn, roleBase);
             for (const pluginId of selected) {
               await removePlugin(pluginId, lock.plugins[pluginId]!, ops, {
@@ -747,7 +759,10 @@ export async function removeSkills(
               ),
             ),
           },
-          ops: await releasedHostRecords(selected, lock, environment, warn),
+          ops: [
+            ...(await releasedHostRecords(selected, lock, environment, warn)),
+            ...configEdits.filter((entry) => entry !== null),
+          ],
         });
       } catch (error) {
         if (error instanceof PlanApplyError) {

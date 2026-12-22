@@ -38,6 +38,7 @@ export async function withWorld<T>(
 }
 
 export interface InstallCall {
+  journal?: import("../../lib/journal/recover.ts").JournalHooks;
   agents: string[];
   /** Omitted: no role inventory is passed (`roleItems` undefined). */
   items?: KeptItem[];
@@ -76,6 +77,7 @@ export function installWith(world: RepoWorld, call: InstallCall) {
     () => new Date("2026-12-15T00:00:00.000Z"),
     { cwd: call.cwd ?? world.repo, home: world.home },
     {
+      ...(call.journal ? { journal: call.journal } : {}),
       profilePath: world.profile,
       ...(call.items === undefined ? {} : { roleItems: call.items }),
       ...(native
