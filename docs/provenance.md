@@ -24,12 +24,22 @@ Provenance is an authenticated declaration, not a detector of copying. An import
 `ai-skills.lineage.json` index is an array of records governed by
 [`schema/lineage.v1.schema.json`](../schema/lineage.v1.schema.json). The engine checks
 its last origin and revision against the import pin and binds its last path and
-tree digest to observed bytes. Caller-supplied offline snapshots still receive a
+tree digest to observed bytes. A committed index can use `rev: null` on its final
+hop because it cannot embed its own commit SHA. The importing pin supplies that
+revision. Ancestors must still carry explicit revisions, and a conflicting final
+revision fails verification. Caller-supplied offline snapshots still receive a
 pin-unverified warning: a claimed revision does not authenticate those bytes.
 The schema ships in the engine wheel; ingestion never relies on the caller's
 working directory. `plan --json` embeds each record's ordered chains and claims;
 text plans print all hops. Multiple chains retain the union of known ancestry.
 Denies run before any subsequent content deduplication.
+
+When you run `repin`, the report includes path moves for declared skills outside
+your selected set. For re-exports, the engine can advance an ancestor in
+`ai-skills.lineage.json` when the pinned payload still has the same digest and
+its identity is unchanged or explicitly migrated. Changed bytes require a new
+declaration. Review the index alongside the manifest and lock. Managed installs
+keep the resolved skill destination name in the receipt across ID migrations.
 
 Manifest vendors resolve their own imports recursively at their declared pins.
 Only explicit package exports carry nested imports to a consumer. For offline

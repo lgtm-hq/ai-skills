@@ -3,6 +3,7 @@
 import hashlib
 import io
 import ntpath
+import re
 import tarfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -153,7 +154,14 @@ def skills(
                 if item["executionSurface"]:
                     raise InstallError(f"unsupported projection: {key}")
                 prefix = checked_path(item["path"]) + "/"
-                name = checked_path(key.rsplit("/", 1)[1])
+                # The builder resolves collision aliases before publishing.
+                # A destination must still be one safe directory segment.
+                names = item["names"]
+                if len(names) != 1 or not re.fullmatch(
+                    r"[a-z0-9]+(?:-[a-z0-9]+)*", names[0]
+                ):
+                    raise InstallError(f"invalid skill destination for {key}")
+                name = checked_path(names[0])
                 seen = set()
                 for member in members:
                     if not member.name.startswith(prefix) or member.isdir():
