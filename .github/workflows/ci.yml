@@ -324,6 +324,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Read canonical Bun version
         id: bun-version
         run: bash scripts/ci/npm/read_bun_version.sh
@@ -337,5 +338,11 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install Python test prerequisites
         run: uv sync --frozen
+      - name: Validate parity evidence and generated data
+        env:
+          PARITY_BASE: >-
+            ${{ github.event.pull_request.base.sha ||
+            github.event.merge_group.base_sha || github.event.before }}
+        run: bash scripts/ci/parity.sh
       - name: Check gateway package
         run: bash scripts/ci/npm/check_ai_skills_package.sh

@@ -1,8 +1,8 @@
 # Host evidence format
 
 This is the #563 research format, ratified by
-[ADR 0009](../adr/0009-capabilities-and-parity.md); production schema implementation
-belongs to issue #585. It changes no gateway support table. Each record describes
+[ADR 0009](../adr/0009-capabilities-and-parity.md) and encoded in the
+[parity schema](../../schemas/parity.schema.json). Each record describes
 one tested envelope and its semantics on one host version and interface, rather
 than promising support for every payload of that role.
 
@@ -77,16 +77,16 @@ decision](https://github.com/lgtm-hq/ai-skills/issues/563#issuecomment-655853054
 defines Cursor policy outcomes using public documentation and personal-Cursor
 results, as described below and in the [checklist](cursor-probe-checklist.md).
 No employer-managed machine is probed or organization policy data collected.
-Adapter tiers follow ADR 0009. This historical format has no `tier` field;
-Issue #585 implements production adapter qualification. An engine tracked-file guard
-can yield `policy-blocked` under [ADR 0010](../adr/0010-adapters-and-delivery-modes.md).
+Adapter tiers follow ADR 0009. Only the [matrix](matrix.yaml) assigns `tier`.
+An engine tracked-file guard can yield `policy-blocked` under
+[ADR 0010](../adr/0010-adapters-and-delivery-modes.md).
 That engine decision is separate from a host-policy claim, which still requires
 measured denial or an explicit sourced owner attestation.
 
 ## Cursor IDE and policy extension
 
 ADR 0009 adopts this minimal IDE/policy extension from the owner's answered
-decision. Production schema implementation remains #585.
+decision.
 Original filenames remain `evidence/<host>/<role>-<scope>-<mode>.yaml`, with
 implicit `interface: cli` and policy unassessed. New filenames are
 `evidence/cursor/ide/<policy>/<role>-<scope>-<mode>.yaml`, where policy is
@@ -160,7 +160,7 @@ new host evidence.
 
 Owner policy requires a recheck after a host major/minor version change, an
 adapter change, or the six-month maximum, whichever comes first. Re-probe only
-the affected cells; #585 implements these triggers and expiry handling. The
+the affected cells with the commands below. The
 2026-11-01 Cursor assessments use `recheckBy: 2027-05-01`. #620 adds the unattended
 `cursor-agent` probe, with a separate CLI identity; it does not replace this IDE
 evidence. ADR 0009 ratifies the minimal `interface: ide` and policy extension.
@@ -203,5 +203,59 @@ updates. These offline changes never upgrade the returned snapshot.
 `uv run pytest tests/test_parity_evidence.py` checks the complete field set,
 types, vocabulary, dates, redaction, filename identities, Cartesian coverage,
 and the invocation/cleanup requirements for supported cells. It is offline and
-never executes a host. Expiry enforcement and the production parity schema
-remain #585 work.
+never executes a host.
+
+## Report and recheck a cell
+
+Run this in the installation you want to check. Leave out `--host` to include
+every managed host. Omit `--json` for YAML.
+
+```sh
+sk doctor --report --host cursor --json > report.json
+```
+
+The report reads managed artifact receipts and checks file hashes and modes.
+Each host needs its CLI on PATH for `--version`. Cursor uses the IDE launcher
+`cursor`. Reports contain one record per installed host, role, scope and mode.
+When multiple artifacts share a cell, doctor checks all of them and identifies
+the first failing artifact or the first package in sorted order. Each record
+includes `method: doctor-report/1`, `gatewayVersion` and `artifactDigest`.
+
+Only answer yes if you personally observed the named role fire.
+With `--yes` or redirected stdin, matching files yield `discovered`. Missing or
+changed files yield `absent`. A report stays `unverified` even after confirmation
+because doctor does not remove a working installation or test field fidelity.
+Ordinary doctor output and its cache stay unchanged.
+
+From the source checkout, use the report to find cells due for a new probe.
+
+```sh
+uv run ai-skills-engine parity due --report report.json
+uv run ai-skills-engine parity validate
+uv run ai-skills-engine parity generate
+uv run ai-skills-engine parity generate --check
+```
+
+Repeat `--report` for different products. Without a report, `due` checks dates
+and adapter code. It prints each affected key and its reasons. A patch change
+alone leaves evidence current. The deadline is inclusive. CI rejects expired
+required cells, required cells with missing adapters and generated drift.
+
+After a probe, add the raw snapshot and append its digest to the host index.
+Save the record at the path above. Update the matching cell with its evidence
+path and the current host digest from `adapterDigests` in the generated data.
+Regenerate both copies and run `uv run ai-skills-engine lock`. Generating data
+alone never renews evidence. Version selectors accept `*`, exact releases or
+space-separated comparisons such as `>=3.27 <3.28`.
+
+A historical measurement can describe a host route that has no shipping
+projection. Those cells and historical partial results with unnamed losses
+remain `tier: unverified` with `evidence: docs`. Preserve the original records.
+A partial claim in the matrix must name its losses. The registry test checks
+available routes and evidence in both directions.
+
+Under `provenance.strict: true`, install and update require a current
+`supported` cell for every retained role on each destination. An unknown
+version, incompatible OS, missing record, partial result or stale assessment
+blocks the plan before any destination write. The error names the route.
+A doctor report can identify a changed version but cannot grant support.

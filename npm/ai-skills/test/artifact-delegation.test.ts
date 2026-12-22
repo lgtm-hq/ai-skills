@@ -593,3 +593,69 @@ for (const refresh of ["none", "default", "custom", "separate hosts", "native fi
     }
   }, 30000);
 }
+
+test("strict parity blocks the launcher before writes and doctor emits schema-valid evidence", async () => {
+  const home = join(engine.root, "parity-home");
+  await mkdir(home);
+  const policy = join(home, "policy.yaml");
+  await writeFile(policy, "apiVersion: ai-skills.dev/policy/v1\nprovenance: {strict: true}\n");
+  const env = { ...engine.env, HOME: home, USERPROFILE: home, PATH: home };
+  const command = [process.execPath, join(PACKAGE_ROOT, "bin/skill.ts")];
+  const install = [...command, "install", "--global", "--artifacts", GOLDEN, "-a", "codex", "-y"];
+  const denied = invoke(install, { ...env, AI_SKILLS_POLICY: policy });
+  expect(denied.status).toBe(1);
+  expect(denied.stderr).toContain("codex/cli/");
+  expect(denied.stderr).toContain("/user/user-explode/skill");
+  expect(existsSync(join(home, ".codex"))).toBe(false);
+  expect(invoke(install, env).status).toBe(0);
+  // A real executable gives an isolated, deterministic --version response.
+  await symlink(engine.python, join(home, process.platform === "win32" ? "codex.exe" : "codex"));
+  const result = invoke(
+    [...command, "doctor", "--report", "--host", "codex", "--yes", "--json"],
+    env,
+  );
+  expect(result.stderr).toBe("");
+  expect(result.status).toBe(0);
+  const records = JSON.parse(result.stdout);
+  const { Ajv2020 } = await import("ajv/dist/2020.js");
+  const schema = JSON.parse(
+    readFileSync(join(PACKAGE_ROOT, "data/schema/parity.schema.json"), "utf8"),
+  );
+  expect(new Ajv2020({ strictRequired: false, strictTypes: false }).validate(schema, records)).toBe(
+    true,
+  );
+  expect(records).toEqual([
+    {
+      host: "codex",
+      interface: "cli",
+      role: "skill",
+      mode: "user-explode",
+      scope: "user",
+      method: "doctor-report/1",
+      state: "unverified",
+      observed: "discovered",
+      artifactDigest:
+        "sha256:" +
+        createHash("sha256")
+          .update(readFileSync(join(GOLDEN, "fixture--tools.tar")))
+          .digest("hex"),
+      gatewayVersion: expect.any(String),
+      version: expect.stringMatching(/^3\./),
+      os: expect.any(String),
+      lostFields: [],
+      policyMarkers: [],
+      checkedOn: expect.any(String),
+      recheckBy: expect.any(String),
+      notes: "Reason: removal and semantic fidelity were not tested.",
+      steps: [
+        {
+          command: "sk doctor --report",
+          exitCode: 0,
+          output: "Installed files match receipt.",
+          phase: "verify",
+        },
+      ],
+    },
+  ]);
+  expect(existsSync(join(home, ".ai-skills/doctor.json"))).toBe(false);
+}, 30000);

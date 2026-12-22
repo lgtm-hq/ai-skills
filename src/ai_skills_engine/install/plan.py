@@ -256,12 +256,29 @@ def plan(request: Request, *, effective: Policy | None = None) -> Plan:
         raise InstallError("release version mismatch in embedded index")
     rules = [DenyRule(origin=item, source="profile") for item in profile.deny]
     rules += [DenyRule(origin=item, source="--deny-origin") for item in request.denies]
+    inventory = merge_indexes(item.index for item in verified)
     result = filter_inventory(
-        merge_indexes(item.index for item in verified),
+        inventory,
         excludes=(*profile.exclude, *request.excludes),
         denies=rules,
         policy=policy,
     )
+    if effective is None and policy.strict:
+        from ai_skills_engine.parity.runtime import require_parity
+
+        for host in request.agents:
+            scope = request.scope or (
+                "project" if request.mode == "repo-materialize" else "user"
+            )
+            require_parity(
+                host=host,
+                scope=scope,
+                mode=request.mode
+                or ("repo-materialize" if scope == "project" else "user-explode"),
+                roles={
+                    inventory.capabilities[key]["role"] for key in result.capabilities
+                },
+            )
     following = Profile(
         receipts={
             **profile.receipts,

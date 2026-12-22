@@ -245,11 +245,27 @@ def maintenance(argv: list[str] | None = None, *, doctor: bool = False) -> int:
     if doctor:
         parser.add_argument("-a", "--agent", action="append", default=[])
         parser.add_argument("-y", "--yes", action="store_true")
-        parser.add_argument("--repair", action="store_true")
+        actions = parser.add_mutually_exclusive_group()
+        actions.add_argument("--repair", action="store_true")
+        actions.add_argument("--report", action="store_true")
+        parser.add_argument("--host", choices=sorted(DIRECTORIES))
+        parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     path = args.profile or default_path(env=os.environ, home=Path.home())
     try:
         if doctor:
+            if args.report:
+                from ai_skills_engine.parity.report import report
+
+                report(
+                    load_profile(path),
+                    hosts=[args.host] if args.host else args.agent,
+                    yes=args.yes,
+                    as_json=args.json,
+                )
+                return 0
+            if args.host or args.json:
+                parser.error("--host and --json require --report")
             for host in args.agent or DIRECTORIES:
                 print(f"host\t{host}\tmode=user-explode")
             for key, record in load_profile(path).receipts.items():
@@ -261,6 +277,13 @@ def maintenance(argv: list[str] | None = None, *, doctor: bool = False) -> int:
         else:
             rollback(path)
     except (OSError, ValueError) as error:
-        print(str(error), file=sys.stdout if doctor and not args.repair else sys.stderr)
+        print(
+            str(error),
+            file=(
+                sys.stdout
+                if doctor and not args.repair and not args.report
+                else sys.stderr
+            ),
+        )
         return 1
     return 0

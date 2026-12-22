@@ -55,8 +55,10 @@ sources as owner attestation and definition, with no empirical policy-host
 measurement. File-policy records depend on the exact matching personal IDE
 cell, now measured by `ue-<role>` or `rm-<role>` JSON checks for defined routes. The
 [minimal IDE/policy extension](evidence-format.md#cursor-ide-and-policy-extension)
-is ratified by [ADR 0009](../adr/0009-capabilities-and-parity.md); the production
-schema remains #585 work.
+is ratified by [ADR 0009](../adr/0009-capabilities-and-parity.md).
+See the [production matrix](matrix.yaml) for delivery qualifications and
+[reporting instructions](evidence-format.md#report-and-recheck-a-cell) for
+collecting evidence.
 
 The maintainer's returned
 [raw

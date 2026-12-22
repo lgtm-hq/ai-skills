@@ -1,0 +1,2303 @@
+---
+apiVersion: ai-skills.dev/parity/v1
+cells:
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '>=2.1 <2.2'
+    os: linux-x86_64
+    scope: project
+    mode: native-plugin
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: evidence/claude-code/instruction-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '>=2.1 <2.2'
+    os: linux-x86_64
+    scope: project
+    mode: native-plugin
+    role: skill
+    tier: unverified
+    required: false
+    evidence: evidence/claude-code/skill-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '>=2.1 <2.2'
+    os: linux-x86_64
+    scope: project
+    mode: native-plugin
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: evidence/claude-code/specialist-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '>=2.1 <2.2'
+    os: linux-x86_64
+    scope: project
+    mode: native-plugin
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: evidence/claude-code/workflow-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '>=2.1 <2.2'
+    os: linux-x86_64
+    scope: project
+    mode: repo-materialize
+    role: skill
+    tier: unverified
+    required: false
+    evidence: evidence/claude-code/skill-project-repo-materialize.yaml
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '>=2.1 <2.2'
+    os: linux-x86_64
+    scope: user
+    mode: native-plugin
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: evidence/claude-code/instruction-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '>=2.1 <2.2'
+    os: linux-x86_64
+    scope: user
+    mode: native-plugin
+    role: skill
+    tier: unverified
+    required: false
+    evidence: evidence/claude-code/skill-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '>=2.1 <2.2'
+    os: linux-x86_64
+    scope: user
+    mode: native-plugin
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: evidence/claude-code/specialist-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '>=2.1 <2.2'
+    os: linux-x86_64
+    scope: user
+    mode: native-plugin
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: evidence/claude-code/workflow-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: claude-code
+    interface: cli
+    versions: '>=2.1 <2.2'
+    os: linux-x86_64
+    scope: user
+    mode: user-explode
+    role: skill
+    tier: unverified
+    required: false
+    evidence: evidence/claude-code/skill-user-user-explode.yaml
+    adapterDigest: >-
+      sha256:bc4c883ebeb6f2615ac6b32ab61d84ed61256961dd2e3f70f8b38a92aff2e9ba
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '>=0.164 <0.165'
+    os: linux-x86_64
+    scope: project
+    mode: repo-materialize
+    role: instruction
+    tier: verified
+    required: true
+    evidence: evidence/codex/instruction-project-repo-materialize.yaml
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: codex
+    interface: cli
+    versions: '>=0.164 <0.165'
+    os: linux-x86_64
+    scope: user
+    mode: user-explode
+    role: instruction
+    tier: verified
+    required: true
+    evidence: evidence/codex/instruction-user-user-explode.yaml
+    adapterDigest: >-
+      sha256:603b3d63599cd809ce72244ea745256e8fc2f74dfaa595c32af51ac052726a00
+  - host: copilot
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:63a64438975e86e5687ed2975d41f048332997122802c61c11e54242b0eab4e1
+  - host: copilot
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:63a64438975e86e5687ed2975d41f048332997122802c61c11e54242b0eab4e1
+  - host: copilot
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:63a64438975e86e5687ed2975d41f048332997122802c61c11e54242b0eab4e1
+  - host: copilot
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:63a64438975e86e5687ed2975d41f048332997122802c61c11e54242b0eab4e1
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: native-plugin
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: repo-materialize
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: project
+    mode: user-explode
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: native-plugin
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: repo-materialize
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: cli
+    versions: '*'
+    os: '*'
+    scope: user
+    mode: user-explode
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: native-plugin
+    role: instruction
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/instruction-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: native-plugin
+    role: integration
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/integration-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: native-plugin
+    role: lifecycle
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/lifecycle-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: native-plugin
+    role: skill
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/skill-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: native-plugin
+    role: specialist
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/specialist-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: native-plugin
+    role: workflow
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/workflow-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: repo-materialize
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: project
+    mode: repo-materialize
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: repo-materialize
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: project
+    mode: repo-materialize
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: user-explode
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: project
+    mode: user-explode
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: user-explode
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: project
+    mode: user-explode
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: user-explode
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: project
+    mode: user-explode
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: user-explode
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: project
+    mode: user-explode
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: user-explode
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: project
+    mode: user-explode
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: user-explode
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: project
+    mode: user-explode
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: native-plugin
+    role: instruction
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/instruction-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: native-plugin
+    role: integration
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/integration-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: user
+    mode: native-plugin
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: native-plugin
+    role: lifecycle
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/lifecycle-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: user
+    mode: native-plugin
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: native-plugin
+    role: skill
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/skill-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: native-plugin
+    role: specialist
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/specialist-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: native-plugin
+    role: workflow
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/workflow-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: repo-materialize
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: user
+    mode: repo-materialize
+    role: instruction
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: repo-materialize
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: user
+    mode: repo-materialize
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: repo-materialize
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: user
+    mode: repo-materialize
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: repo-materialize
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: user
+    mode: repo-materialize
+    role: skill
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: repo-materialize
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: user
+    mode: repo-materialize
+    role: specialist
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: repo-materialize
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: user
+    mode: repo-materialize
+    role: workflow
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: user-explode
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: user
+    mode: user-explode
+    role: integration
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: user-explode
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '*'
+    os: '*'
+    policy: none
+    scope: user
+    mode: user-explode
+    role: lifecycle
+    tier: unverified
+    required: false
+    evidence: docs
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: project
+    mode: native-plugin
+    role: instruction
+    tier: verified
+    required: false
+    evidence: evidence/cursor/ide/none/instruction-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: project
+    mode: native-plugin
+    role: integration
+    tier: verified
+    required: false
+    evidence: evidence/cursor/ide/none/integration-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: project
+    mode: native-plugin
+    role: lifecycle
+    tier: verified
+    required: false
+    evidence: evidence/cursor/ide/none/lifecycle-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: project
+    mode: native-plugin
+    role: skill
+    tier: verified
+    required: false
+    evidence: evidence/cursor/ide/none/skill-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: project
+    mode: native-plugin
+    role: specialist
+    tier: verified
+    required: false
+    evidence: evidence/cursor/ide/none/specialist-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: project
+    mode: native-plugin
+    role: workflow
+    tier: verified
+    required: false
+    evidence: evidence/cursor/ide/none/workflow-project-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: repo-materialize
+    role: instruction
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/instruction-project-repo-materialize.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: project
+    mode: repo-materialize
+    role: instruction
+    tier: verified
+    required: true
+    evidence: evidence/cursor/ide/none/instruction-project-repo-materialize.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: repo-materialize
+    role: skill
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/skill-project-repo-materialize.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: project
+    mode: repo-materialize
+    role: skill
+    tier: verified
+    required: true
+    evidence: evidence/cursor/ide/none/skill-project-repo-materialize.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: repo-materialize
+    role: specialist
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/specialist-project-repo-materialize.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: project
+    mode: repo-materialize
+    role: specialist
+    tier: verified
+    required: true
+    evidence: evidence/cursor/ide/none/specialist-project-repo-materialize.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: local-plugin-import-disabled
+    scope: project
+    mode: repo-materialize
+    role: workflow
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/workflow-project-repo-materialize.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: project
+    mode: repo-materialize
+    role: workflow
+    tier: verified
+    required: true
+    evidence: evidence/cursor/ide/none/workflow-project-repo-materialize.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: user
+    mode: native-plugin
+    role: instruction
+    tier: verified
+    required: true
+    evidence: evidence/cursor/ide/none/instruction-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: user
+    mode: native-plugin
+    role: skill
+    tier: verified
+    required: true
+    evidence: evidence/cursor/ide/none/skill-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: user
+    mode: native-plugin
+    role: specialist
+    tier: verified
+    required: true
+    evidence: evidence/cursor/ide/none/specialist-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: user
+    mode: native-plugin
+    role: workflow
+    tier: verified
+    required: true
+    evidence: evidence/cursor/ide/none/workflow-user-native-plugin.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: user-explode
+    role: instruction
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/instruction-user-user-explode.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: user
+    mode: user-explode
+    role: instruction
+    tier: verified
+    required: true
+    evidence: evidence/cursor/ide/none/instruction-user-user-explode.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: user-explode
+    role: skill
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/skill-user-user-explode.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: user
+    mode: user-explode
+    role: skill
+    tier: verified
+    required: false
+    evidence: evidence/cursor/ide/none/skill-user-user-explode.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: user-explode
+    role: specialist
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/specialist-user-user-explode.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: user
+    mode: user-explode
+    role: specialist
+    tier: verified
+    required: true
+    evidence: evidence/cursor/ide/none/specialist-user-user-explode.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: local-plugin-import-disabled
+    scope: user
+    mode: user-explode
+    role: workflow
+    tier: verified
+    required: false
+    evidence: >-
+      evidence/cursor/ide/local-plugin-import-disabled/workflow-user-user-explode.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba
+  - host: cursor
+    interface: ide
+    versions: '>=3.27 <3.28'
+    os: darwin-arm64
+    policy: none
+    scope: user
+    mode: user-explode
+    role: workflow
+    tier: verified
+    required: true
+    evidence: evidence/cursor/ide/none/workflow-user-user-explode.yaml
+    adapterDigest: >-
+      sha256:45108e42f2fdd6c5fe9601694f1a36d43967701bcb02c5935f43c32f49ab19ba

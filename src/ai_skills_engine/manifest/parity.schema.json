@@ -1,0 +1,571 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ai-skills.dev/schemas/parity.schema.json",
+  "title": "Host parity, observations and installed qualification data",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/matrix"
+    },
+    {
+      "$ref": "#/$defs/record"
+    },
+    {
+      "$ref": "#/$defs/report"
+    },
+    {
+      "$ref": "#/$defs/compiled"
+    }
+  ],
+  "$defs": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "strings": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    },
+    "route": {
+      "type": "object",
+      "required": ["host", "interface", "role", "scope", "mode", "os"],
+      "properties": {
+        "host": {
+          "enum": ["claude-code", "codex", "cursor", "copilot"]
+        },
+        "interface": {
+          "enum": ["cli", "ide"]
+        },
+        "policy": {
+          "enum": ["none", "local-plugin-import-disabled", "unassessed"]
+        },
+        "role": {
+          "enum": [
+            "skill",
+            "instruction",
+            "specialist",
+            "workflow",
+            "lifecycle",
+            "integration"
+          ]
+        },
+        "scope": {
+          "enum": ["user", "project"]
+        },
+        "mode": {
+          "enum": ["native-plugin", "repo-materialize", "user-explode"]
+        }
+      }
+    },
+    "qualification": {
+      "$ref": "#/$defs/route",
+      "type": "object",
+      "required": ["versions", "tier", "evidence", "adapterDigest"],
+      "properties": {
+        "os": {
+          "$ref": "#/$defs/text"
+        },
+        "versions": {
+          "$ref": "#/$defs/text"
+        },
+        "tier": {
+          "enum": ["verified", "community", "unverified"]
+        },
+        "required": {
+          "type": "boolean",
+          "default": false
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "const": "docs"
+            },
+            {
+              "type": "string",
+              "pattern": "^evidence/[a-z0-9/-]+\\.yaml$"
+            }
+          ]
+        },
+        "adapterDigest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "if": {
+        "properties": {
+          "evidence": {
+            "const": "docs"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tier": {
+            "const": "unverified"
+          }
+        }
+      }
+    },
+    "cell": {
+      "$ref": "#/$defs/qualification",
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "adapterDigest",
+          "evidence",
+          "host",
+          "interface",
+          "mode",
+          "os",
+          "policy",
+          "required",
+          "role",
+          "scope",
+          "tier",
+          "versions"
+        ]
+      }
+    },
+    "matrix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["apiVersion", "cells"],
+      "properties": {
+        "apiVersion": {
+          "const": "ai-skills.dev/parity/v1"
+        },
+        "cells": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/cell"
+          }
+        }
+      }
+    },
+    "assessment": {
+      "type": "object",
+      "required": ["state", "lostFields", "policyMarkers"],
+      "properties": {
+        "state": {
+          "enum": [
+            "supported",
+            "partial",
+            "unverified",
+            "platform-unavailable",
+            "policy-blocked",
+            "source-unportable",
+            "adapter-missing"
+          ]
+        },
+        "lostFields": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": ["invocation", "activation", "permissions", "scope"]
+          }
+        },
+        "policyMarkers": {
+          "$ref": "#/$defs/strings"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "checkedOn": {
+          "$ref": "#/$defs/date"
+        },
+        "recheckBy": {
+          "$ref": "#/$defs/date"
+        },
+        "observed": {
+          "enum": ["invoked", "discovered", "absent", "not-measured"]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "supported"
+              }
+            }
+          },
+          "then": {
+            "required": ["observed"],
+            "properties": {
+              "observed": {
+                "const": "invoked"
+              },
+              "lostFields": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "partial"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "observed": {
+                "enum": ["invoked", "discovered"]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "policy-blocked"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "policyMarkers": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "compiledCell": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/qualification"
+        },
+        {
+          "$ref": "#/$defs/assessment"
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "partial"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "lostFields": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ],
+      "if": {
+        "properties": {
+          "evidence": {
+            "const": "docs"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "state": {
+            "const": "unverified"
+          }
+        }
+      },
+      "else": {
+        "required": ["version", "checkedOn", "recheckBy", "observed"]
+      },
+      "propertyNames": {
+        "enum": [
+          "adapterDigest",
+          "checkedOn",
+          "evidence",
+          "host",
+          "interface",
+          "lostFields",
+          "mode",
+          "observed",
+          "os",
+          "policy",
+          "policyMarkers",
+          "recheckBy",
+          "required",
+          "role",
+          "scope",
+          "state",
+          "tier",
+          "version",
+          "versions"
+        ]
+      }
+    },
+    "compiled": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["apiVersion", "cells", "adapterDigests"],
+      "properties": {
+        "apiVersion": {
+          "const": "ai-skills.dev/parity/v1"
+        },
+        "adapterDigests": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/digest"
+          }
+        },
+        "cells": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/compiledCell"
+          }
+        }
+      }
+    },
+    "phase": {
+      "enum": ["install", "reload", "invoke", "remove", "verify"]
+    },
+    "cliStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phase", "command", "exitCode", "output"],
+      "properties": {
+        "phase": {
+          "$ref": "#/$defs/phase"
+        },
+        "command": {
+          "$ref": "#/$defs/text"
+        },
+        "exitCode": {
+          "type": ["integer", "null"]
+        },
+        "output": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "ideStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phase", "action", "outcome", "output"],
+      "properties": {
+        "phase": {
+          "$ref": "#/$defs/phase"
+        },
+        "action": {
+          "$ref": "#/$defs/text"
+        },
+        "outcome": {
+          "enum": ["pending", "observed", "not-run"]
+        },
+        "output": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "sources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "sources", "derivedFrom"],
+      "properties": {
+        "kind": {
+          "enum": ["pending", "measured", "owner-attestation", "owner-derived"]
+        },
+        "sources": {
+          "$ref": "#/$defs/strings",
+          "type": "array",
+          "minItems": 1
+        },
+        "derivedFrom": {
+          "$ref": "#/$defs/strings"
+        }
+      }
+    },
+    "record": {
+      "type": "object",
+      "required": ["version", "checkedOn", "recheckBy", "steps", "notes", "observed"],
+      "properties": {
+        "os": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "$ref": "#/$defs/text"
+        },
+        "steps": {
+          "type": "array"
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/route"
+        },
+        {
+          "$ref": "#/$defs/assessment"
+        },
+        {
+          "if": {
+            "properties": {
+              "interface": {
+                "const": "cli"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/cliStep"
+                }
+              },
+              "policy": false,
+              "observed": {
+                "enum": ["invoked", "discovered", "absent"]
+              },
+              "evidence": false
+            }
+          },
+          "else": {
+            "required": ["policy", "evidence"],
+            "properties": {
+              "evidence": {
+                "$ref": "#/$defs/sources"
+              },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/ideStep"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "observed": {
+                "const": "not-measured"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "os": {
+                "type": "null"
+              },
+              "version": {
+                "type": "null"
+              },
+              "state": {
+                "enum": ["policy-blocked", "unverified"]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "os": {
+                "$ref": "#/$defs/text"
+              },
+              "version": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              {
+                "required": ["method"]
+              },
+              {
+                "required": ["artifactDigest"]
+              },
+              {
+                "required": ["gatewayVersion"]
+              }
+            ]
+          },
+          "then": {
+            "required": ["method", "gatewayVersion", "artifactDigest"],
+            "properties": {
+              "method": {
+                "const": "doctor-report/1"
+              },
+              "gatewayVersion": {
+                "$ref": "#/$defs/text"
+              },
+              "artifactDigest": {
+                "$ref": "#/$defs/digest"
+              },
+              "state": {
+                "const": "unverified"
+              }
+            }
+          }
+        }
+      ],
+      "propertyNames": {
+        "enum": [
+          "artifactDigest",
+          "checkedOn",
+          "evidence",
+          "gatewayVersion",
+          "host",
+          "interface",
+          "lostFields",
+          "method",
+          "mode",
+          "notes",
+          "observed",
+          "os",
+          "policy",
+          "policyMarkers",
+          "recheckBy",
+          "role",
+          "scope",
+          "state",
+          "steps",
+          "version"
+        ]
+      }
+    },
+    "report": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "$ref": "#/$defs/record",
+        "required": ["method"]
+      }
+    }
+  }
+}
