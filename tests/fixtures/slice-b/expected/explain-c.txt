@@ -1,0 +1,23 @@
+fx-hub/kit:skill/fx-zeta excluded exclude: fx-hub/kit:skill/fx-zeta
+fx-relay/bundle:skill/fx-alpha-plus denied policy.deny.origins: github.com/fixture/fx-upstream (origin github.com/fixture/fx-upstream)
+fx-relay/bundle:skill/fx-beta denied policy.deny.origins: github.com/fixture/fx-upstream (origin github.com/fixture/fx-upstream)
+fx-relay/bundle:skill/fx-own selected default include vendor:fx-hub
+fx-relay/bundle:resource/helper denied policy.deny.origins: github.com/fixture/fx-upstream (origin github.com/fixture/fx-upstream)
+namespace skill/fx-own: fx-relay/bundle:skill/fx-own
+lineage fx-hub/kit:skill/fx-zeta: github.com/fixture/fx-hub@8e845bf10ddc7d2ea7f4a8405ceb5d6cfdcf9635 [fx-hub/kit:skill/fx-zeta]
+lineage fx-relay/bundle:skill/fx-alpha-plus: github.com/fixture/fx-upstream@2c96205279eb3d74cc848f302880695e3c0d23b7 [fx-upstream/tools:skill/fx-alpha] -> github.com/fixture/fx-relay@6d248764dbee55d192b135ce6d46e14ae8f4e4c3 [fx-relay/bundle:skill/fx-alpha-plus] -> github.com/fixture/fx-hub@8e845bf10ddc7d2ea7f4a8405ceb5d6cfdcf9635 [fx-relay/bundle:skill/fx-alpha-plus]
+lineage fx-relay/bundle:skill/fx-beta: github.com/fixture/fx-upstream@2c96205279eb3d74cc848f302880695e3c0d23b7 [fx-upstream/tools:skill/fx-beta] -> github.com/fixture/fx-relay@6d248764dbee55d192b135ce6d46e14ae8f4e4c3 [fx-relay/bundle:skill/fx-beta] -> github.com/fixture/fx-hub@8e845bf10ddc7d2ea7f4a8405ceb5d6cfdcf9635 [fx-relay/bundle:skill/fx-beta]
+lineage fx-relay/bundle:skill/fx-own: github.com/fixture/fx-relay@6d248764dbee55d192b135ce6d46e14ae8f4e4c3 [fx-relay/bundle:skill/fx-own] -> github.com/fixture/fx-hub@8e845bf10ddc7d2ea7f4a8405ceb5d6cfdcf9635 [fx-relay/bundle:skill/fx-own]
+lineage fx-relay/bundle:resource/helper: github.com/fixture/fx-upstream@2c96205279eb3d74cc848f302880695e3c0d23b7 [fx-upstream/tools:resource/helper] -> github.com/fixture/fx-relay@6d248764dbee55d192b135ce6d46e14ae8f4e4c3 [fx-relay/bundle:resource/helper] -> github.com/fixture/fx-hub@8e845bf10ddc7d2ea7f4a8405ceb5d6cfdcf9635 [fx-relay/bundle:resource/helper]
+warning[inventory.vendor-pin-unverified]: Caller-supplied snapshot for fixture/fx-hub@8e845bf10ddc7d2ea7f4a8405ceb5d6cfdcf9635; revision not verified by inventory
+  chain: /vendors/fx-hub
+  fix: Repair the manifest/mapping or supply the complete offline input before planning.
+warning[inventory.vendor-pin-unverified]: Caller-supplied snapshot for fixture/fx-relay@6d248764dbee55d192b135ce6d46e14ae8f4e4c3; revision not verified by inventory
+  chain: /vendors/fx-relay
+  fix: Repair the manifest/mapping or supply the complete offline input before planning.
+warning[vendor-authority-ignored]: Vendor policy and trust-related declarations are ignored by the consumer
+  chain: /vendors/fx-relay/overrides
+  fix: Repair the manifest/mapping or supply the complete offline input before planning.
+warning[inventory.vendor-pin-unverified]: Caller-supplied snapshot for fixture/fx-upstream@2c96205279eb3d74cc848f302880695e3c0d23b7; revision not verified by inventory
+  chain: /vendors/fx-upstream
+  fix: Repair the manifest/mapping or supply the complete offline input before planning.

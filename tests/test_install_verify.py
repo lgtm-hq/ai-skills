@@ -10,14 +10,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from artifact_helpers import bake_fixture, index_at
 from assertpy import assert_that
 from install_helpers import GOLDEN_DIGEST, profile_path, run
 
-from ai_skills_engine.install import verify
-from ai_skills_engine.install.profile import Profile, write_profile
+from ai_skills_engine import cli
+from ai_skills_engine.install import delivery, verify
+from ai_skills_engine.install.delivery import rollback
+from ai_skills_engine.install.profile import Profile, load_profile, write_profile
 from ai_skills_engine.install.selectors import SelectorKind, make_selector
 
-pytest_plugins = ["install_helpers"]
+pytest_plugins = ["install_helpers", "artifact_helpers"]
 TAR = "fixture--tools.tar"
 WRONG = "sha256:" + "0" * 64
 
@@ -417,7 +420,7 @@ def test_frozen_installs_only_the_pinned_digest(
     recorded = path.read_bytes()
     status, report, _ = run(capsys, "install", "--artifacts", str(golden), "--frozen")
     assert_that(status).is_zero()
-    assert_that(report["kept"]["capabilities"] if report else None).is_empty()
+    assert_that(report["kept"]["capabilities"] if report else None).is_equal_to([])
     assert_that(report["profile"]["written"] if report else None).is_false()
     _corrupt(golden, "tar-bytes")
     status, _, err = run(capsys, "update", "--artifacts", str(golden), "--frozen")
@@ -429,3 +432,331 @@ def test_frozen_installs_only_the_pinned_digest(
     assert_that(status).is_equal_to(1)
     assert_that(err).contains("--frozen restores recorded pins and selection")
     assert_that(path.read_bytes()).is_equal_to(recorded)
+
+
+@pytest.mark.parametrize("name", ["team_helper", "TeamHelper"])
+def test_install_published_skill_name(
+    artifact_repo: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+) -> None:
+    """Keep the published destination even when it differs from the ID slug."""
+    manifest = artifact_repo / "ai-skills.yaml"
+    manifest.write_text(manifest.read_text().replace("peer", "team-helper"))
+    source = artifact_repo / "skills/team-helper"
+    (artifact_repo / "skills/peer").rename(source)
+    entry = source / "SKILL.md"
+    entry.write_text(entry.read_text().replace("name: peer", f"name: {name}"))
+    directory = artifact_repo / "dist"
+    bake_fixture(root=artifact_repo, destination=directory)
+    capabilities = index_at(directory)["packages"][0]["capabilities"]
+    skill = next(
+        c for c in capabilities if c["id"] == "fixture/tools:skill/team-helper"
+    )
+    assert_that(skill["names"]).is_equal_to([name])
+    for args in (
+        ("install", "--global", "--artifacts", str(directory), "-a", "codex", "-y"),
+        ("update", "--global"),
+    ):
+        status, _, error = run(capsys, *args)
+        assert_that(status).described_as(error).is_zero()
+        assert_that(
+            (consumer / ".codex/skills" / name / "SKILL.md").is_file()
+        ).is_true()
+
+
+def _set_skill_name(root: Path, slug: str, name: str) -> None:
+    """Change only the published spelling in a fixture skill."""
+    entry = root / "skills" / slug / "SKILL.md"
+    entry.write_text(entry.read_text().replace(f"name: {slug}", f"name: {name}"))
+
+
+@pytest.mark.parametrize(
+    "start, peer, error",
+    [
+        ("start", "Start", "selection.namespace-collision skill/start"),
+        ("café", "cafe\u0301", "selection.namespace-collision skill/café"),
+        ("start", "a/b", "invalid skill destination"),
+    ],
+)
+def test_build_rejects_invalid_skill_destination(
+    artifact_repo: Path, start: str, peer: str, error: str
+) -> None:
+    """Reject collisions and unsafe names before creating the output parent."""
+    _set_skill_name(artifact_repo, "start", start)
+    _set_skill_name(artifact_repo, "peer", peer)
+    directory = artifact_repo / "dist/artifacts"
+    with pytest.raises(ValueError, match=error):
+        bake_fixture(root=artifact_repo, destination=directory)
+    assert_that(directory.parent.exists()).is_false()
+
+
+def _rename_fixture(
+    root: Path, capsys: pytest.CaptureFixture[str], old: str, new: str
+) -> Path:
+    """Install a published skill and prepare its next generation."""
+    _set_skill_name(root, "start", old)
+    first = root / "first"
+    bake_fixture(root=root, destination=first)
+    status, _, error = run(
+        capsys, "install", "--global", "--artifacts", str(first), "-a", "codex", "-y"
+    )
+    assert_that(status).described_as(error).is_zero()
+    if old == new:
+        return first
+    entry = root / "skills/start/SKILL.md"
+    entry.write_text(entry.read_text().replace(f"name: {old}", f"name: {new}"))
+    second = root / "second"
+    bake_fixture(root=root, destination=second)
+    return second
+
+
+@pytest.mark.parametrize(
+    "old,new", [("start", "Start"), ("café", "cafe\u0301"), ("cafe\u0301", "café")]
+)
+def test_managed_skill_rename(
+    artifact_repo: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    old: str,
+    new: str,
+) -> None:
+    """Update spelling and contents together and undo both on rollback."""
+    second = _rename_fixture(artifact_repo, capsys, old, new)
+    parent = consumer / ".codex/skills"
+    before = _snapshot(parent, profile_path(consumer).parent)
+    before.pop(str(profile_path(consumer).with_suffix(".rollback")))
+    status, _, error = run(capsys, "update", "--global", "--artifacts", str(second))
+    assert_that(status).described_as(error).is_zero()
+    assert_that(sorted(p.name for p in parent.iterdir())).contains_only(new, "peer")
+    assert_that((parent / new / "SKILL.md").read_text()).contains(f"name: {new}")
+    receipt = load_profile(profile_path(consumer)).receipts["fixture/tools"]
+    assert_that(receipt["paths"]).contains_key(f".codex/skills/{new}/SKILL.md")
+    rollback(profile_path(consumer))
+    assert_that(_snapshot(parent, profile_path(consumer).parent)).is_equal_to(before)
+
+
+def test_upgrade_id_based_receipt(
+    artifact_repo: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Recreate the old engine's ID-based receipt without changing the artifact."""
+    directory = _rename_fixture(artifact_repo, capsys, "Start", "Start")
+    parent = consumer / ".codex/skills"
+    (parent / "Start").rename(parent / "stage").rename(parent / "start")
+    path = profile_path(consumer)
+    path.write_text(path.read_text().replace("/Start/", "/start/"))
+    previous = path.read_bytes()
+    for _ in range(2):
+        status, _, error = run(
+            capsys, "update", "--global", "--artifacts", str(directory)
+        )
+        assert_that(status).described_as(error).is_zero()
+        assert_that([p.name for p in parent.iterdir()]).contains_only("Start", "peer")
+        assert_that(path.read_text()).contains("/Start/SKILL.md")
+    rollback(path)
+    assert_that([p.name for p in parent.iterdir()]).contains_only("start", "peer")
+    assert_that(path.read_bytes()).is_equal_to(previous)
+
+
+@pytest.mark.parametrize("step", [1, 2])
+def test_retry_after_rename_crash(
+    artifact_repo: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    step: int,
+) -> None:
+    """A pending rename blocks planning until rollback restores the old generation."""
+    second = _rename_fixture(artifact_repo, capsys, "start", "Start")
+    before = _snapshot(consumer)
+    update = ["update", "--global", "--artifacts", str(second)]
+    rename = Path.rename
+
+    def crash(source: Path, target: Path) -> Path:
+        result = rename(source, target)
+        if (step == 1 and source.name == "start") or (
+            step == 2 and target.name == "Start"
+        ):
+            raise KeyboardInterrupt
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", crash)
+        patch.setattr(delivery, "_restore", lambda *args, **kwargs: None)
+        with pytest.raises(KeyboardInterrupt):
+            cli.main(update)
+    capsys.readouterr()
+    interrupted = _snapshot(consumer)
+    for command in (
+        update,
+        ["install", "--global", "--artifacts", str(second), "-a", "codex", "-y"],
+        ["remove", "--global", "-a", "codex"],
+    ):
+        assert_that(cli.main(command)).is_equal_to(1)
+        assert_that(capsys.readouterr().err).is_equal_to(
+            f"{command[0]}: interrupted transaction: run sk rollback before retrying\n"
+        )
+        assert_that(_snapshot(consumer)).is_equal_to(interrupted)
+
+    assert_that(cli.main(["rollback", "--global"])).is_zero()
+    assert_that(_snapshot(consumer)).is_equal_to(before)
+    assert_that(cli.main(update)).is_zero()
+    assert_that([p.name for p in (consumer / ".codex/skills").iterdir()]).contains_only(
+        "Start", "peer"
+    )
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_interrupted_skill_rename(
+    artifact_repo: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    retry: bool,
+) -> None:
+    """A failure between directory moves restores the prior generation."""
+    second = _rename_fixture(artifact_repo, capsys, "start", "Start")
+    before = _snapshot(consumer)
+    rename = Path.rename
+
+    def interrupt(source: Path, target: Path) -> Path:
+        if source.name.startswith(".ai-skills-rename-") and (
+            retry or target.name == "Start"
+        ):
+            raise OSError("interrupted skill rename")
+        return rename(source, target)
+
+    monkeypatch.setattr(Path, "rename", interrupt)
+    status, _, error = run(capsys, "update", "--global", "--artifacts", str(second))
+    assert_that(status).is_equal_to(1)
+    assert_that(error).contains("interrupted skill rename")
+    if retry:
+        assert_that(error).contains("recovery incomplete")
+        monkeypatch.setattr(Path, "rename", rename)
+        rollback(profile_path(consumer))
+    else:
+        assert_that(error).does_not_contain("incomplete")
+    assert_that(_snapshot(consumer)).is_equal_to(before)
+    assert_that([p.name for p in (consumer / ".codex/skills").iterdir()]).contains_only(
+        "start", "peer"
+    )
+
+
+@pytest.mark.parametrize("file", ["SKILL.md", "personal.txt"])
+def test_skill_rename_protects_local_files(
+    artifact_repo: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    file: str,
+) -> None:
+    """Refuse both modified tracked files and extra files before moving."""
+    second = _rename_fixture(artifact_repo, capsys, "start", "Start")
+    (consumer / ".codex/skills/start" / file).write_text("personal")
+    before = _snapshot(consumer)
+    status, _, error = run(capsys, "update", "--global", "--artifacts", str(second))
+    assert_that(status).is_equal_to(1)
+    assert_that(error).contains("edited" if file == "SKILL.md" else "unowned")
+    assert_that(_snapshot(consumer)).is_equal_to(before)
+
+
+def test_unowned_skill_spelling(
+    golden: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A same-key directory with no receipt is never adopted."""
+    entry = consumer / ".codex/skills/Start/SKILL.md"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("personal")
+    before = _snapshot(consumer)
+    status, _, error = run(
+        capsys, "install", "--global", "--artifacts", str(golden), "-a", "codex", "-y"
+    )
+    assert_that(status).is_equal_to(1)
+    assert_that(error).contains("unowned destination", "aside first")
+    assert_that(_snapshot(consumer)).is_equal_to(before)
+
+
+@pytest.mark.parametrize(
+    "start, peer", [("start", "Start"), (None, "Start"), ("café", "cafe\u0301")]
+)
+def test_install_rejects_case_colliding_skills(
+    golden: Path,
+    consumer: Path,
+    capsys: pytest.CaptureFixture[str],
+    start: str | None,
+    peer: str,
+) -> None:
+    """Reject collisions with a published name or legacy ID before writing."""
+    packages = index_at(golden)["packages"]
+    for skill in packages[0]["capabilities"]:
+        if skill["id"].endswith("/peer"):
+            skill["names"] = [peer]
+        elif start is None:
+            del skill["names"]
+        else:
+            skill["names"] = [start]
+    _rewrite_embedded(golden, {"packages": packages})
+    status, _, error = run(
+        capsys, "install", "--global", "--artifacts", str(golden), "-a", "codex", "-y"
+    )
+    assert_that(status).is_equal_to(1)
+    assert_that(error).contains(
+        "skill destination collision", "skill/peer", "skill/start"
+    )
+    assert_that(list(consumer.iterdir())).is_empty()
+
+
+def test_install_legacy_skill_without_names(
+    golden: Path, consumer: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Both the catalog and embedded index may lack the legacy skill name."""
+    catalog = index_at(golden)
+    for skill in catalog["packages"][0]["capabilities"]:
+        del skill["names"]
+    (golden / "index.json").write_text(json.dumps(catalog))
+    _rewrite_embedded(golden, {"packages": catalog["packages"]})
+    status, _, error = run(
+        capsys, "install", "--global", "--artifacts", str(golden), "-a", "codex", "-y"
+    )
+    assert_that(status).described_as(error).is_zero()
+    for name in ("peer", "start"):
+        assert_that(
+            (consumer / ".codex/skills" / name / "SKILL.md").is_file()
+        ).is_true()
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        [],
+        [""],
+        ["one", "two"],
+        ["../escape"],
+        ["a/b"],
+        ["a\\b"],
+        ["."],
+        [".."],
+        [".git"],
+        [".ai-skills-rename-example"],
+        [".AI-SKILLS-RENAME-example"],
+        ["bad\nname"],
+        ["bad\x7fname"],
+    ],
+)
+def test_install_rejects_invalid_skill_names(
+    golden: Path, consumer: Path, capsys: pytest.CaptureFixture[str], names: list[str]
+) -> None:
+    """Only an absent names field permits falling back to the ID."""
+    packages = index_at(golden)["packages"]
+    packages[0]["capabilities"][0]["names"] = names
+    _rewrite_embedded(golden, {"packages": packages})
+    status, _, error = run(
+        capsys, "install", "--global", "--artifacts", str(golden), "-a", "codex", "-y"
+    )
+    assert_that(status).is_equal_to(1)
+    assert_that(error).contains("invalid skill destination")
+    assert_that(list(consumer.iterdir())).is_empty()

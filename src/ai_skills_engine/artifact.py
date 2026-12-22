@@ -37,6 +37,7 @@ from ai_skills_engine.inventory.resource_record import Resource
 from ai_skills_engine.inventory.roles import inspect_role
 from ai_skills_engine.manifest.identity import Role
 from ai_skills_engine.manifest.load import read_document
+from ai_skills_engine.paths import valid_skill_names
 from ai_skills_engine.registry.safe_tree import (
     install_directory,
 )
@@ -144,6 +145,9 @@ def write_artifacts(
         entries[key].lineage != item.lineage for key, item in observed_records.items()
     ):
         raise ValueError("Artifact inventory and selection observations disagree")
+    for key, capability in caps.items():
+        if capability.role == Role.SKILL and not valid_skill_names(entries[key].names):
+            raise ValueError(f"invalid skill destination for {key}")
     snapshots = publications(root=root, vendor_roots=vendor_roots)
     sources = {
         key: record_source(record=item, snapshots=snapshots)

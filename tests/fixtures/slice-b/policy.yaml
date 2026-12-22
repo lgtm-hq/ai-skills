@@ -1,0 +1,4 @@
+---
+apiVersion: ai-skills.dev/policy/v1
+vendors:
+  deny: [github.com/fixture/fx-upstream]

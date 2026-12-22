@@ -1,6 +1,7 @@
 """Validate artifact-index chains at the pinned publication boundary."""
 
 import json
+from dataclasses import replace
 
 # nosemgrep: python37-compatibility-importlib2 - requires Python >=3.13
 from importlib import resources
@@ -76,6 +77,11 @@ def ingest(*, root: Path, context: Context) -> tuple[Lineage, ...]:
             for hop in record["lineage"]
         )
         last = hops[-1]
+        # A committed index cannot embed the SHA of its own commit. Only the
+        # publisher's final hop may take its revision from the importing pin.
+        if context.rev is not None and last.rev is None:
+            last = replace(last, rev=context.rev)
+            hops = (*hops[:-1], last)
         if context.rev is not None and any(hop.rev is None for hop in hops):
             raise ValueError(
                 f"Unpinned ancestor in imported lineage for {record['id']}"

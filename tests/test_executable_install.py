@@ -564,3 +564,71 @@ def test_shared_config_recovery(
         assert_that(status).described_as(error).is_zero()
     assert_that(cli.main(["remove", "--global", "-a", host])).is_zero()
     assert_that(target.read_text()).is_equal_to(foreign.replace(" 42", " 43"))
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_rename_with_config_recovery(
+    consumer: Path,
+    catalog: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    crash: bool,
+) -> None:
+    """One generation must restore both the skill spelling and shared config."""
+    import yaml
+
+    from ai_skills_engine.install import delivery
+
+    profile = _grant(consumer, catalog)
+    root = catalog.parent / "source"
+    manifest = root / "ai-skills.yaml"
+    doc = yaml.safe_load(manifest.read_text())
+    skill = root / "skills/demo/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    package = doc["packages"][0]
+    server = package["capabilities"][1]
+    package["capabilities"] = [{"id": "demo", "path": "skills/demo"}]
+    first = root.parent / "first"
+    second = root.parent / "second"
+    for name, destination in (("demo", first), ("Demo", second)):
+        skill.write_text(f"---\nname: {name}\ndescription: Demo skill.\n---\n# Demo\n")
+        if name == "Demo":
+            package["capabilities"].append(server)
+        manifest.write_text(dump_document(doc))
+        bake_fixture(root=root, destination=destination)
+
+    status, _, error = run(
+        capsys, "install", "--global", "--artifacts", str(first), "-a", "codex", "-y"
+    )
+    assert_that(status).described_as(error).is_zero()
+    before = profile.read_bytes()
+    target = consumer / ".codex/config.toml"
+    skills = consumer / ".codex/skills"
+    update = ["update", "--global", "--artifacts", str(second)]
+    write = delivery._write
+
+    def interrupt(path: Path, data: Any) -> None:
+        write(path, data)
+        if path == target:
+            raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        if crash:
+            patch.setattr(delivery, "_write", interrupt)
+            patch.setattr(delivery, "_restore", lambda *_args, **_kwargs: None)
+        status, _, error = run(capsys, *update)
+        assert_that(status).described_as(error).is_equal_to(int(crash))
+    assert_that([p.name for p in skills.iterdir()]).contains_only("Demo")
+    assert_that(target.read_text()).contains("example-cli")
+    if crash:
+        monkeypatch.setattr(
+            delivery, "_configs", lambda *_: pytest.fail("planned config")
+        )
+        status, _, error = run(capsys, *update)
+        assert_that(status).is_equal_to(1)
+        assert_that(error).contains("interrupted transaction")
+    rollback(profile)
+    assert_that([p.name for p in skills.iterdir()]).contains_only("demo")
+    assert_that((skills / "demo/SKILL.md").read_text()).contains("name: demo")
+    assert_that(target.exists()).is_false()
+    assert_that(profile.read_bytes()).is_equal_to(before)

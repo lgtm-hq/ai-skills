@@ -1,0 +1,29 @@
+fx-hub/kit:skill/fx-zeta excluded exclude: fx-hub/kit:skill/fx-zeta
+fx-relay/bundle:skill/fx-alpha-plus denied policy.deny.origins: github.com/fixture/fx-upstream (origin github.com/fixture/fx-upstream)
+fx-relay/bundle:skill/fx-beta denied policy.deny.origins: github.com/fixture/fx-upstream (origin github.com/fixture/fx-upstream)
+fx-relay/bundle:skill/fx-own denied required resource denied by policy.deny.origins: github.com/fixture/fx-upstream
+fx-relay/bundle:resource/helper denied policy.deny.origins: github.com/fixture/fx-upstream (origin github.com/fixture/fx-upstream)
+namespace skill/fx-own: fx-relay/bundle:skill/fx-own
+lineage fx-hub/kit:skill/fx-zeta: github.com/fixture/fx-hub@05ed10789b9eaccdcf7cc520af21e6556ae0ecf4 [fx-hub/kit:skill/fx-zeta]
+lineage fx-relay/bundle:skill/fx-alpha-plus: github.com/fixture/fx-upstream@2c96205279eb3d74cc848f302880695e3c0d23b7 [fx-upstream/tools:skill/fx-alpha] -> github.com/fixture/fx-relay@5dbe7da21181e2e4dd01b42689942e2aa979f967 [fx-relay/bundle:skill/fx-alpha-plus] -> github.com/fixture/fx-hub@05ed10789b9eaccdcf7cc520af21e6556ae0ecf4 [fx-relay/bundle:skill/fx-alpha-plus]
+lineage fx-relay/bundle:skill/fx-beta: github.com/fixture/fx-upstream@2c96205279eb3d74cc848f302880695e3c0d23b7 [fx-upstream/tools:skill/fx-beta] -> github.com/fixture/fx-relay@5dbe7da21181e2e4dd01b42689942e2aa979f967 [fx-relay/bundle:skill/fx-beta] -> github.com/fixture/fx-hub@05ed10789b9eaccdcf7cc520af21e6556ae0ecf4 [fx-relay/bundle:skill/fx-beta]
+lineage fx-relay/bundle:skill/fx-own: github.com/fixture/fx-relay@5dbe7da21181e2e4dd01b42689942e2aa979f967 [fx-relay/bundle:skill/fx-own] -> github.com/fixture/fx-hub@05ed10789b9eaccdcf7cc520af21e6556ae0ecf4 [fx-relay/bundle:skill/fx-own]
+lineage fx-relay/bundle:resource/helper: github.com/fixture/fx-upstream@2c96205279eb3d74cc848f302880695e3c0d23b7 [fx-upstream/tools:resource/helper] -> github.com/fixture/fx-relay@5dbe7da21181e2e4dd01b42689942e2aa979f967 [fx-relay/bundle:resource/helper] -> github.com/fixture/fx-hub@05ed10789b9eaccdcf7cc520af21e6556ae0ecf4 [fx-relay/bundle:resource/helper]
+warning[inventory.vendor-pin-unverified]: Caller-supplied snapshot for fixture/fx-hub@05ed10789b9eaccdcf7cc520af21e6556ae0ecf4; revision not verified by inventory
+  chain: /vendors/fx-hub
+  fix: Repair the manifest/mapping or supply the complete offline input before planning.
+warning[inventory.vendor-pin-unverified]: Caller-supplied snapshot for fixture/fx-relay@5dbe7da21181e2e4dd01b42689942e2aa979f967; revision not verified by inventory
+  chain: /vendors/fx-relay
+  fix: Repair the manifest/mapping or supply the complete offline input before planning.
+warning[vendor-authority-ignored]: Vendor policy and trust-related declarations are ignored by the consumer
+  chain: /vendors/fx-relay/overrides
+  fix: Repair the manifest/mapping or supply the complete offline input before planning.
+warning[inventory.vendor-pin-unverified]: Caller-supplied snapshot for fixture/fx-upstream@2c96205279eb3d74cc848f302880695e3c0d23b7; revision not verified by inventory
+  chain: /vendors/fx-upstream
+  fix: Repair the manifest/mapping or supply the complete offline input before planning.
+error[selection.required-denied]: fx-relay/bundle:skill/fx-own requires fx-relay/bundle:resource/helper, policy.deny.origins: github.com/fixture/fx-upstream (origin github.com/fixture/fx-upstream)
+  chain: fx-relay/bundle:skill/fx-own -> fx-relay/bundle:resource/helper
+  fix: Also exclude fx-relay/bundle:skill/fx-own, or remove the blocking declaration for fx-relay/bundle:resource/helper.
+error[selection.required-denied]: fx-relay/bundle:skill/fx-own requires denied resource fx-relay/bundle:resource/helper (origin github.com/fixture/fx-upstream)
+  chain: fx-relay/bundle:skill/fx-own -> fx-relay/bundle:resource/helper
+  fix: Exclude fx-relay/bundle:skill/fx-own or remove its denied resource dependency.

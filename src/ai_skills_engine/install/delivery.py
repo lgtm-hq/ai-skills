@@ -7,7 +7,7 @@ import os
 import stat
 import sys
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +51,7 @@ from ai_skills_engine.install.projection import (
     project_specialist,
     role_directory,
 )
+from ai_skills_engine.install.skill_renames import Rename, plan_renames, relocate
 from ai_skills_engine.install.strict_json import load_object
 from ai_skills_engine.install.verify import VerifiedPackage
 from ai_skills_engine.parity.runtime import require_parity
@@ -174,6 +175,18 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
     records = load_object(journal.read_bytes(), source=str(journal))
     if "@profile" not in records:
         raise InstallError("rollback journal is missing its profile")
+    raw_moves = records.pop("@renames", [])
+    if not isinstance(raw_moves, list):
+        raise InstallError("invalid skill rename journal")
+    try:
+        moves = [Rename(**row) for row in raw_moves]
+        roots = {move.target: move.locate(partial=partial) for move in moves}
+    except (TypeError, AttributeError) as exc:
+        raise InstallError("invalid skill rename journal") from exc
+    for move in moves:
+        if move.target + "/SKILL.md" not in records:
+            raise InstallError("missing skill rename journal entry")
+        move.check_files(roots[move.target], records)
     links, directories = _link_restore(records, partial=partial)
     configs = records.pop("@configs", {})
     native = records.pop("@native", None)
@@ -199,7 +212,7 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
             or not isinstance(record["before"], str | None)
         ):
             raise InstallError("invalid rollback journal")
-        path = _path(profile, name)
+        path = _path(profile, relocate(name, roots))
         before = (
             None
             if record["before"] is None
@@ -260,6 +273,8 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
     previous = restore.pop(profile, None)
     for path, data in restore.items():
         _write(path, data)
+    for move in reversed(moves):
+        move.move(reverse=True)
     for directory in sorted(
         directories, key=lambda item: len(item.parts), reverse=True
     ):
@@ -274,8 +289,13 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
     journal.unlink()
 
 
-def _check_journal(profile: Path) -> None:
-    """Check linked journal and profile components before creating the lock."""
+def check_journal(profile: Path, *, recovering: bool = False) -> None:
+    """Reject linked paths and require recovery before planning or committing.
+
+    Args:
+        profile: Managed profile path.
+        recovering: Allow rollback to consume an interrupted transaction.
+    """
     home = Path.home()
     for path in (
         profile,
@@ -286,6 +306,8 @@ def _check_journal(profile: Path) -> None:
             unlinked(home, path.relative_to(home).as_posix())
         elif path.is_symlink() or path.is_junction():
             raise InstallError(f"refusing linked profile or journal: {path}")
+    if not recovering and profile.with_suffix(".pending").exists():
+        raise InstallError("interrupted transaction: run sk rollback before retrying")
 
 
 def rollback(profile: Path) -> None:
@@ -294,7 +316,7 @@ def rollback(profile: Path) -> None:
     Args:
         profile: Profile containing the managed receipts.
     """
-    _check_journal(profile)
+    check_journal(profile, recovering=True)
     with profile_lock(profile):
         pending = profile.with_suffix(".pending")
         if pending.exists():
@@ -309,12 +331,11 @@ def _commit(
     changes: Changes,
     edits: dict[str, Config],
     links: Links | None = None,
+    moves: tuple[Rename, ...] = (),
 ) -> None:
     """Publish the new profile last, preserving preimages across crashes."""
     pending = path.with_suffix(".pending")
-    _check_journal(path)
-    if pending.exists():
-        raise InstallError("interrupted transaction: run sk rollback before retrying")
+    check_journal(path)
     previous = _read(path)
     changes["@profile"] = (
         previous,
@@ -328,7 +349,8 @@ def _commit(
             "afterMode": after.mode if after else 0o644,
         }
         for name, (before, after) in changes.items()
-        if name not in FILES and before != after
+        if name not in FILES
+        and (before != after or any(name.startswith(m.target + "/") for m in moves))
     }
     if not records and not any(edit.undo for edit in edits.values()):
         return
@@ -346,6 +368,8 @@ def _commit(
     }
     if configs:
         journal["@configs"] = configs
+    if moves:
+        journal["@renames"] = [asdict(move) for move in moves]
     transition = plugin.Transition.plan(load_profile(path), profile)
     if transition:
         transition.inspect()
@@ -359,6 +383,9 @@ def _commit(
             if not dest.is_symlink() or os.readlink(dest) != str(store):
                 raise InstallError(f"gateway link changed during install: {dest}")
             dest.unlink()
+        for move in moves:
+            move.check_files(move.source, changes)
+            move.move(reverse=False)
         for name, (before, after) in changes.items():
             if name == "@profile" and transition:
                 transition.attach()
@@ -403,17 +430,20 @@ def _changes(
     touched: set[str],
     payloads: dict[str, _Image],
     links: Links,
+    moves: tuple[Rename, ...] = (),
 ) -> Changes:
     """Validate old ownership and plan one write per path after all claims settle."""
-    old = _claims(previous)
+    forward = {move.source: move.target for move in moves}
+    reverse = {move.target: move.source for move in moves}
+    old = {relocate(name, forward): claim for name, claim in _claims(previous).items()}
     new = _claims(following)
     changes: Changes = {}
-    for name in sorted(touched):
+    for name in sorted({relocate(item, forward) for item in touched}):
         # A checked legacy link is detached once, before writing any child.
         detached = any(name.startswith(link + "/") for link in links)
-        before = None if detached else _read(_path(path, name))
         if name in FILES:
             raise InstallError("config files require key ownership")
+        before = None if detached else _read(_path(path, relocate(name, reverse)))
         if name in old:
             digest, mode = old[name]
             if (
@@ -574,7 +604,14 @@ def _project(
     gateway: Gateway,
     *,
     default: bool,
-) -> tuple[Profile, Changes, dict[str, Config], Links, dict[str, dict[str, str]]]:
+) -> tuple[
+    Profile,
+    Changes,
+    dict[str, Config],
+    Links,
+    tuple[Rename, ...],
+    dict[str, dict[str, str]],
+]:
     """Build the complete operation set without mutating destinations.
 
     A kept capability a host cannot receive is omitted on that host with
@@ -791,8 +828,16 @@ def _project(
         check_store(name, hashes)
     _marketplace(previous, receipts, touched, payloads)
     touched.update(payloads)
+    moves = tuple(plan_renames(_claims(previous), _claims(receipts), touched))
+    for move in moves:
+        if not any(
+            move.source + "/SKILL.md" in record.get("paths", {})
+            and move.target + "/SKILL.md" in receipts.get(owner, {}).get("paths", {})
+            for owner, record in previous.items()
+        ):
+            raise InstallError(f"skill ownership changed: {move.target}")
     changes = _changes(
-        request.profile_path, previous, receipts, touched, payloads, links
+        request.profile_path, previous, receipts, touched, payloads, links, moves
     )
     _finish_configs(edits, config_changes, selected, receipts)
     changes.update(config_changes)
@@ -807,6 +852,7 @@ def _project(
         changes,
         edits,
         links,
+        moves,
         {key: item for key, item in omitted.items() if item},
     )
 
@@ -840,13 +886,14 @@ def deliver(
     Raises:
         InstallError: For an unsupported route or concurrent profile edit.
     """
+    check_journal(request.profile_path)
     if request.scope != "user" or request.mode not in (
         None,
         "user-explode",
         "native-plugin",
     ):
         raise InstallError("managed artifact delivery requires --scope user")
-    following, changes, edits, links, omitted = _project(
+    following, changes, edits, links, moves, omitted = _project(
         request, result, profile, policy, source, gateway, default=default
     )
     transition = plugin.Transition.plan(profile, following)
@@ -860,13 +907,12 @@ def deliver(
             if any(host in following.receipts[item.id] for item in result.packages):
                 adapter.verify(following.receipts)
     if not dry_run:
-        _check_journal(request.profile_path)
         with profile_lock(request.profile_path):
             if profile != load_profile(request.profile_path):
                 raise InstallError("profile changed during install, retry")
             if gateway != pending_imports(profile):
                 raise InstallError("gateway ownership changed during install, retry")
-            _commit(request.profile_path, following, changes, edits, links)
+            _commit(request.profile_path, following, changes, edits, links, moves)
     return replace(
         result,
         profile=following,
@@ -896,6 +942,7 @@ def remove(
     Returns:
         Removed package and host pairs.
     """
+    check_journal(path)
     profile = load_profile(path)
     receipts = deepcopy(dict(profile.receipts))
     artifacts = dict(profile.artifacts)
@@ -953,7 +1000,6 @@ def remove(
     if transition := plugin.Transition.plan(profile, following):
         transition.inspect()
     if not dry_run:
-        _check_journal(path)
         with profile_lock(path):
             if profile != load_profile(path):
                 raise InstallError("profile changed during remove, retry")

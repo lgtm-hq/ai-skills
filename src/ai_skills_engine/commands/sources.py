@@ -133,18 +133,7 @@ def materialize_sources(
             check_retired(retired=retired, repo=repo, alias=alias)
             if protected.get(repo, entry["sha"]) != entry["sha"]:
                 raise ValueError(f"Vendor policy forbids importing {repo} as {alias}")
-            excludes = tuple(entry.get("exclude", ()))
-            filters = Filters(
-                include=tuple(entry.get("include", ())),
-                exclude=tuple(item for item in excludes if not isinstance(item, dict)),
-                # A path exclusion locks its path, apart from selectors; its
-                # reason never reaches the lock.
-                exclude_paths=tuple(
-                    item["path"]
-                    for item in excludes
-                    if isinstance(item, dict) and isinstance(item.get("path"), str)
-                ),
-            )
+            filters = Filters.from_entry(entry)
             previous = locked.get(alias)
             unchanged = previous is not None and (
                 previous.repo,

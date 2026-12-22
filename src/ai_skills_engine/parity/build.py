@@ -38,7 +38,8 @@ def adapter_digest(root: Path, host: str) -> str:
     engine = root / "src/ai_skills_engine/install"
     files.update((engine / host).rglob("*.py"))
     files.update(
-        engine / name for name in ("projection.py", "delivery.py", "gateway.py")
+        engine / name
+        for name in ("projection.py", "delivery.py", "gateway.py", "skill_renames.py")
     )
     files.update(engine.glob("config_*.py"))
     files.update(engine.glob("executable.py"))

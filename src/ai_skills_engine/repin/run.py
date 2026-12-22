@@ -19,17 +19,20 @@ from typing import Any
 
 import ai_skills_engine.bake.vendor_indexes as bake_vendor_indexes
 import ai_skills_engine.vendors.manage as manage_vendors
+from ai_skills_engine.atomic_write import atomic_write
 from ai_skills_engine.commands.mapping_scaffold import require_accepted
 from ai_skills_engine.inventory.excluded_item import ExcludedItem
 from ai_skills_engine.lockfile import LOCK_FILENAME, loads, write_lock
+from ai_skills_engine.lockmodel.filters import Filters
 from ai_skills_engine.lockmodel.locked_vendor import LockedVendor
 from ai_skills_engine.manifest import legacy
 from ai_skills_engine.manifest.edit import patch_document
 from ai_skills_engine.manifest.load import load_manifest, read_document
 from ai_skills_engine.manifest.transaction import restore_files, snapshot_files
+from ai_skills_engine.provenance.ingest import INDEX
 from ai_skills_engine.registry.ingest_checks import safe_diagnostic
 from ai_skills_engine.registry.vendor import Vendor
-from ai_skills_engine.repin import catalog
+from ai_skills_engine.repin import catalog, publication
 from ai_skills_engine.repin.baseline import Baseline
 from ai_skills_engine.repin.catalog_side import CatalogSide
 from ai_skills_engine.repin.compare import compare
@@ -234,7 +237,8 @@ def _repin(
     document: dict[str, Any],
     working_text: str,
     working_lock: bytes | None,
-    baseline: Baseline,
+    working_lineage: tuple[bytes, int] | None,
+    baseline: Baseline | None,
     supplied: Mapping[str, Path] | None,
     fetcher: Fetcher | None,
     rewrite_manifest: bool,
@@ -248,6 +252,7 @@ def _repin(
         document: Working manifest.
         working_text: Working manifest text.
         working_lock: Working lock bytes.
+        working_lineage: Original lineage bytes and mode, or None when absent.
         baseline: Baseline declarations.
         supplied: Explicit offline snapshots for the new revision.
         fetcher: Acquisition override.
@@ -262,8 +267,19 @@ def _repin(
         ValueError: If the baseline catalog itself does not build.
     """
     manifest = root / MANIFEST
+    lineage = root / INDEX
+    original = working_lineage[0] if working_lineage is not None else None
+    if baseline is None:
+        baseline = Baseline(
+            manifest_text=working_text, lock_bytes=working_lock, lineage_bytes=original
+        )
     if baseline.manifest_text != working_text:
         manifest.write_text(baseline.manifest_text, encoding="utf-8")
+    if baseline.lineage_bytes != original:
+        if baseline.lineage_bytes is None:
+            lineage.unlink()
+        else:
+            atomic_write(path=lineage, data=baseline.lineage_bytes, mode=0o600)
     before_roots, before_vendors = catalog.materialize(
         root=root,
         scratch=scratch / "before-sources",
@@ -282,6 +298,11 @@ def _repin(
         destination=scratch / "before",
     )
     manifest.write_text(working_text, encoding="utf-8")
+    if baseline.lineage_bytes != original:
+        if working_lineage is None:
+            lineage.unlink()
+        else:
+            atomic_write(path=lineage, data=working_lineage[0], mode=working_lineage[1])
     data = deepcopy(document)
     entry = find_vendor(data, pin.id)
     if entry is None:
@@ -342,12 +363,30 @@ def _repin(
                 if item.status == "dead"
             ]
             failures.extend(dead)
+            if upstream.is_file():
+                plan = replace(
+                    plan, drifts=publication.moves(before_inputs[0], inventory, pin)
+                )
+            refreshed = not failures and publication.refresh_lineage(
+                root, pin, inventory, migrations
+            )
+            if refreshed and not rewrite_manifest:
+                failures.append(f"Publication edit required: {INDEX}")
             if filtered != plan.entry:
                 data["vendors"] = [
                     filtered if item["id"] == pin.id else item
                     for item in data["vendors"]
                 ]
                 _publish_manifest(path=manifest, original=working_text, data=data)
+                after_vendors = tuple(
+                    (
+                        replace(vendor, filters=Filters.from_entry(filtered))
+                        if vendor.id == pin.id
+                        else vendor
+                    )
+                    for vendor in after_vendors
+                )
+            if refreshed or filtered != plan.entry:
                 inventory, selection = catalog.observe(root=root, roots=after_roots)
             excluded = tuple(
                 item for item in inventory.excluded if item.vendor == pin.id
@@ -473,12 +512,15 @@ def repin_vendor(
         raise ValueError(f"Unknown vendor id: {vendor_id}")
     lock_path = root / LOCK_FILENAME
     working_lock = lock_path.read_bytes() if lock_path.is_file() else None
-    base = baseline or Baseline(manifest_text=working_text, lock_bytes=working_lock)
     with TemporaryDirectory(prefix="ai-skills-repin-") as temporary:
         # Resolve a symlinked TMPDIR (macOS /var) before artifact output checks.
         scratch = Path(temporary).resolve()
-        old_entry = find_vendor(
-            _document(text=base.manifest_text, scratch=scratch), vendor_id
+        old_entry = (
+            find_vendor(
+                _document(text=baseline.manifest_text, scratch=scratch), vendor_id
+            )
+            if baseline is not None
+            else entry
         )
         new_sha = _target(
             entry=entry, revision=revision, keep_sha=keep_sha, resolve=resolve
@@ -502,9 +544,12 @@ def repin_vendor(
                 return RepinReport(pin=pin, status="declined")
         if old_entry == entry and new_sha == entry["sha"]:
             return RepinReport(pin=pin, status="unchanged")
+        if (root / INDEX).is_symlink():
+            raise ValueError(f"Symlink rejected: {INDEX}")
         paths = (
             manifest,
             lock_path,
+            root / INDEX,
             root / "vendors.yaml",
             root / "bundles.yaml",
         )
@@ -519,7 +564,8 @@ def repin_vendor(
                 document=document,
                 working_text=working_text,
                 working_lock=working_lock,
-                baseline=base,
+                working_lineage=originals[root / INDEX],
+                baseline=baseline,
                 supplied=supplied,
                 fetcher=fetcher,
                 rewrite_manifest=rewrite_manifest,

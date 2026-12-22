@@ -1,0 +1,9 @@
+---
+apiVersion: ai-skills.dev/v1
+publisher: {id: fx-relay, repo: fixture/fx-relay}
+packages:
+  - id: bundle
+    capabilities:
+      - id: fx-own
+        path: skills/fx-own
+exports: [bundle]

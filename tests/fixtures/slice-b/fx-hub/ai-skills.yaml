@@ -1,0 +1,9 @@
+---
+apiVersion: ai-skills.dev/v1
+publisher: {id: fx-hub, repo: fixture/fx-hub}
+packages:
+  - id: kit
+    capabilities:
+      - id: fx-zeta
+        path: skills/fx-zeta
+exports: [kit, fx-relay/bundle]
