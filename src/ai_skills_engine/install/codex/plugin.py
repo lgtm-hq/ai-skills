@@ -81,10 +81,17 @@ class Adapter:
         if not name.casefold().endswith("/skill.md"):
             return
         if name.count("/") != 1 or not name.endswith("/SKILL.md"):
-            raise InstallError(f"unlisted Codex skill document: {name}")
+            raise InstallError(f"unlisted {self.name} skill document: {name}")
         fields = parse_frontmatter(text=data.decode(), required=True)
+        # Claude defines this boolean control and receives the original bytes.
+        if (
+            self.name == "claude-code"
+            and fields
+            and isinstance(fields.get("disable-model-invocation"), bool)
+        ):
+            fields.pop("disable-model-invocation")
         if not fields or not fields.keys() <= PORTABLE_SKILL_FIELDS:
-            raise InstallError(f"unverified Codex skill attributes: {name}")
+            raise InstallError(f"unverified {self.name} skill attributes: {name}")
 
     def directory(self, package: str) -> str:
         """Project skill trees under the local plugin, never the upstream source."""

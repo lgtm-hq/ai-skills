@@ -14,6 +14,7 @@ from ai_skills_engine.install.codex import host as codex_host
 from ai_skills_engine.install.delivery import check_journal, deliver, rollback
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.gateway import DIRECTORIES, Gateway, pending_imports
+from ai_skills_engine.install.native import scoped_path
 from ai_skills_engine.install.plan import Command, Plan, Request, plan
 from ai_skills_engine.install.policy import Policy, load_policy
 from ai_skills_engine.install.profile import Profile, default_path, load_profile
@@ -158,6 +159,19 @@ def managed(
         profile=profile.policy,
         env=os.environ,
     )
+    if request.scope == "project":
+        user_path = args.profile or default_path(env=os.environ, home=Path.home())
+        user = load_profile(user_path)
+        if user.policy:
+            policy = Policy((*policy.sources, (str(user_path), user.policy)))
+        request = replace(
+            request,
+            denies=(*request.denies, *user.deny),
+            excludes=(*request.excludes, *user.exclude),
+        )
+    if request.mode:
+        for host in request.agents:
+            policy.require_modes(host, {request.mode})
     gateway = pending_imports(profile) if request.scope == "user" else Gateway()
     request = replace(request, legacy_ids=frozenset(gateway.plugins))
     source, default = _source(request, profile, args.source)
@@ -284,7 +298,9 @@ def maintenance(argv: list[str] | None = None, *, doctor: bool = False) -> int:
     """
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", type=Path)
-    parser.add_argument("--global", action="store_true")
+    parser.add_argument("--global", dest="user", action="store_true")
+    parser.add_argument("--project", action="store_true")
+    parser.add_argument("--scope", choices=["user", "project"])
     if doctor:
         parser.add_argument("-a", "--agent", action="append", default=[])
         parser.add_argument("-y", "--yes", action="store_true")
@@ -296,6 +312,10 @@ def maintenance(argv: list[str] | None = None, *, doctor: bool = False) -> int:
         parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     path = args.profile or default_path(env=os.environ, home=Path.home())
+    if args.project or args.scope == "project":
+        if args.user or args.scope == "user" or (doctor and args.migrate):
+            parser.error("conflicting maintenance scopes")
+        path = scoped_path(path, "project")
     try:
         if doctor:
             if args.report:
@@ -322,11 +342,13 @@ def maintenance(argv: list[str] | None = None, *, doctor: bool = False) -> int:
                     print(f"host\t{host}\tmode=unknown")
                 raise
             for host in args.agent or DIRECTORIES:
-                mode = "user-explode"
+                mode = (
+                    "native-plugin"
+                    if any(host in record for record in profile.receipts.values())
+                    else "user-explode"
+                )
                 if host == "codex":
                     capable = codex_host.probe()
-                    if any("codex" in record for record in profile.receipts.values()):
-                        mode = "native-plugin"
                     print(
                         f"host\t{host}\tmode={mode}\tplugin-capable={str(capable).lower()}"
                     )

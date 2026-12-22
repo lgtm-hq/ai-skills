@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ai_skills_engine.install.errors import InstallError
 from ai_skills_engine.install.managed import managed
+from ai_skills_engine.install.native import scoped_path
 from ai_skills_engine.install.plan import Command, Plan, Request, plan
 from ai_skills_engine.install.profile import MODES, default_path, write_profile
 from ai_skills_engine.install.selectors import parse_origin, parse_selector
@@ -127,21 +128,44 @@ def _request(command: Command, args: argparse.Namespace) -> Request:
             "Codex native-plugin requires --scope user. "
             "Use repo-materialize for project scope"
         )
+    if (
+        mode == "native-plugin"
+        and args.agent
+        and set(args.agent) <= {"cursor", "claude-code"}
+    ):
+        scope = scope or "user"
+    if scope == "project" and mode == "native-plugin" and "cursor" in args.agent:
+        raise InstallError(
+            "adapter-missing: Cursor does not load project native plugins"
+        )
     artifacts = args.artifacts or (
         Path(os.environ[ARTIFACTS_ENV]) if os.environ.get(ARTIFACTS_ENV) else None
     )
     if args.source and args.artifacts:
         raise InstallError("choose --from or --artifacts")
-    args.managed = bool(args.source or artifacts is None or scope == "user")
+    args.managed = bool(
+        args.source
+        or artifacts is None
+        or scope == "user"
+        or (
+            scope == "project"
+            and (mode == "native-plugin" or command == Command.UPDATE)
+        )
+    )
     if artifacts and not args.source:
         args.source = "file:" + str(artifacts)
+    path = args.profile or default_path(env=os.environ, home=Path.home())
+    if args.managed and scope == "project":
+        if args.repo_root and args.repo_root.resolve() != _consumer_root():
+            raise InstallError("run native install in the selected project")
+        path = scoped_path(path, scope)
     return Request(
         command=command,
         agents=tuple(args.agent),
         scope=scope,
         mode=mode,
         artifacts=artifacts or Path("."),
-        profile_path=args.profile or default_path(env=os.environ, home=Path.home()),
+        profile_path=path,
         repo_root=args.repo_root or _consumer_root(),
         excludes=tuple(parse_selector(item) for item in getattr(args, "exclude", [])),
         denies=tuple(parse_origin(item) for item in getattr(args, "deny_origin", [])),
@@ -316,7 +340,8 @@ def remove_main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sk remove")
     parser.add_argument("--profile", type=Path)
     parser.add_argument("-g", "--global", dest="user", action="store_true")
-    parser.add_argument("--scope", choices=["user"])
+    parser.add_argument("--scope", choices=["user", "project"])
+    parser.add_argument("--project", action="store_true")
     parser.add_argument(
         "-a", "--agent", action="append", choices=sorted(DIRECTORIES), default=[]
     )
@@ -326,11 +351,16 @@ def remove_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
     try:
-        if not (args.user or args.scope):
+        if (args.project or args.scope == "project") and (
+            args.user or args.scope == "user"
+        ):
+            raise InstallError("conflicting removal scopes")
+        if not (args.user or args.scope or args.project):
             raise InstallError("managed remove requires --global or --scope user")
         if not (args.agent or args.bundle or args.vendor):
             raise InstallError("select --agent, --bundle or --vendor to remove")
         path = args.profile or default_path(env=os.environ, home=Path.home())
+        path = scoped_path(path, "project" if args.project else args.scope)
         removed = remove(
             path,
             hosts=set(args.agent),

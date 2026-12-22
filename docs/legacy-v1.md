@@ -126,9 +126,13 @@ shasum -a 256 ~/.cursor/skills/lint/SKILL.md
 
 ## Changes since v0.33.0
 
-The TypeScript adapter code on main supports explicit modes and scopes.
-These changes postdate v0.33.0. The Python launcher does not dispatch to
-those adapters. Do not rely on the older gateway to enforce newer scope checks.
+The packaged launcher and checkout on main share the Python engine for
+[Claude Code and Cursor native skills](quickstart.md#claude-code-and-cursor-plugins).
+Claude Code supports user and project registration. Cursor supports user
+plugins only. Both routes enforce skill restrictions and strict parity checks.
+
+The following table describes the later TypeScript gateway retained for legacy
+installs. Do not rely on v0.33.0 to enforce the newer scope checks.
 
 | TypeScript adapter | Native user scope                   | Native project scope               |
 | ------------------ | ----------------------------------- | ---------------------------------- |
@@ -153,6 +157,6 @@ After [migration](#migrate-a-gateway-install), use
 `sk remove --global --bundle tools -y` for user installs. Replace `tools` with
 the package ID. You can also use `--skill` in place of `--bundle`.
 The launcher removes [managed files](artifacts.md#installing-a-pinned-distribution)
-through the engine and uses the original adapters for native and project
-installs. If a host command fails after file removal, retry the same command
+through the engine and uses the original adapters for migrated native and
+project installs. If a host command fails after file removal, retry the same command
 to finish removing the plugin.

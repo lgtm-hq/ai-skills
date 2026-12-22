@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ai_skills_engine.atomic_write import atomic_write
+from ai_skills_engine.install import native as local
 from ai_skills_engine.install.codex import envelope, plugin
 from ai_skills_engine.install.codex import host as codex_host
 from ai_skills_engine.install.config_keys import Config, decisions
@@ -35,7 +36,7 @@ from ai_skills_engine.install.gateway import (
 from ai_skills_engine.install.inventory import merge_indexes
 from ai_skills_engine.install.legacy import select_packages
 from ai_skills_engine.install.payload import executable_files, role_documents, skills
-from ai_skills_engine.install.plan import Plan, Request
+from ai_skills_engine.install.plan import Command, Plan, Request
 from ai_skills_engine.install.policy import Policy
 from ai_skills_engine.install.profile import (
     Profile,
@@ -67,7 +68,10 @@ class _Image:
 
 # Native routes are managed engine adapters. The gateway only advertises
 # their capabilities and cannot authorize a legacy KeptSet.
-_NATIVE = {adapter.name: adapter for adapter in (plugin.Adapter(),)}
+_NATIVE: dict[str, plugin.Adapter | local.Adapter] = {
+    "codex": plugin.Adapter(),
+    **{host: local.Adapter(host, "user") for host in local.ROOTS},
+}
 
 type Changes = dict[str, tuple[_Image | None, _Image | None]]
 type Receipts = dict[str, dict[str, Any]]
@@ -78,7 +82,8 @@ def _path(profile: Path, name: str) -> Path:
     if name == "@profile":
         return profile
     if name not in FILES and not any(
-        name.startswith(prefix + "/") for prefix in (*managed_prefixes(), envelope.ROOT)
+        name.startswith(prefix + "/")
+        for prefix in (*managed_prefixes(), envelope.ROOT, *local.ROOTS.values())
     ):
         raise InstallError(f"invalid managed path: {name}")
     return unlinked(Path.home(), name)
@@ -190,6 +195,7 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
     native = records.pop("@native", None)
     preserve = records.pop("@preserveMarketplace", False)
     transition = None
+    extra = local.Transition({}, {})
     restore = {}
     for name, record in records.items():
         if (
@@ -222,14 +228,14 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
         if name == "@profile" and native is not None:
             if not isinstance(native, str) or _hash(native.encode()) != record["after"]:
                 raise InstallError("invalid native rollback journal")
-            transition = plugin.Transition.plan(
-                parse_profile(native, source="journal"),
-                (
-                    parse_profile(before.data.decode(), source="journal")
-                    if before
-                    else Profile()
-                ),
+            current = parse_profile(native, source="journal")
+            prior = (
+                parse_profile(before.data.decode(), source="journal")
+                if before
+                else Profile()
             )
+            transition = plugin.Transition.plan(current, prior)
+            extra = local.Transition(current.receipts, prior.receipts)
         actual = _read(path)
         if partial and actual == before:
             continue
@@ -238,6 +244,8 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
         ):
             raise InstallError(f"rollback refused: edited path {path}")
         restore[path] = before
+    extra.check_journal(records)
+    extra.inspect(partial=partial)
     if not transition and any(key.startswith(envelope.ROOT + "/") for key in records):
         raise InstallError("missing native rollback receipt")
     if transition:
@@ -266,6 +274,7 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
         journal = journal.rename(profile.with_suffix(".pending"))
     if transition:
         transition.detach(partial=partial)
+    extra.detach(partial=partial)
     _restore_configs(profile, configs, partial=partial)
     restore_profile = profile in restore
     previous = restore.pop(profile, None)
@@ -282,6 +291,7 @@ def _restore(profile: Path, journal: Path, *, partial: bool) -> None:
         destination.symlink_to(store, target_is_directory=True)
     if transition:
         transition.attach(recovering=True)
+    extra.attach()
     if restore_profile:
         _write(profile, previous)
     journal.unlink()
@@ -364,14 +374,19 @@ def _commit(
         journal["@configs"] = configs
     if moves:
         journal["@renames"] = [asdict(move) for move in moves]
-    transition = plugin.Transition.plan(load_profile(path), profile)
+    old = load_profile(path)
+    transition = plugin.Transition.plan(old, profile)
+    extra = local.Transition(old.receipts, profile.receipts)
+    extra.inspect()
     if transition:
         transition.inspect()
+    if transition or extra.before != extra.after:
         journal["@native"] = dump_profile(profile).decode()
     atomic_write(path=pending, data=json.dumps(journal).encode(), mode=0o600)
     try:
         if transition:
             transition.detach()
+        extra.detach()
         for name, hashes in (links or {}).items():
             dest, store = check_store(name, hashes)
             if not dest.is_symlink() or os.readlink(dest) != str(store):
@@ -381,8 +396,10 @@ def _commit(
             move.check_files(move.source, changes)
             move.move(reverse=False)
         for name, (before, after) in changes.items():
-            if name == "@profile" and transition:
-                transition.attach()
+            if name == "@profile":
+                if transition:
+                    transition.attach()
+                extra.attach()
             target = _path(path, name)
             if _read(target) != before:
                 raise InstallError(f"destination changed during install: {target}")
@@ -611,6 +628,9 @@ def _project(
     A kept capability a host cannot receive is omitted on that host with
     everything that requires it, and reported, instead of failing the run.
     """
+    adapters = dict(_NATIVE)
+    if request.scope == "project":
+        adapters = {"claude-code": local.Adapter("claude-code", "project")}
     inventory = merge_indexes(item.index for item in result.packages)
     kept = frozenset(result.result.capabilities)
     specialists = _specialists(request, result)
@@ -634,6 +654,8 @@ def _project(
         if package.id in legacy:
             old = {**old, **legacy[package.id]}
             previous[package.id] = old
+        if old.get("scope", request.scope) != request.scope:
+            raise InstallError("managed scope mismatch")
         touched.update(old.get("paths", {}))
         hosts = sorted(set(request.agents) | set(old.get("hosts", [])))
         if not hosts or not set(hosts) <= DIRECTORIES.keys():
@@ -648,9 +670,13 @@ def _project(
         requested = (
             request.mode if not request.agents or host in request.agents else None
         )
-        adapter = _NATIVE.get(host)
+        if request.scope == "project" and host not in adapters:
+            raise InstallError(f"unsupported project native-plugin: {host}")
+        adapter = adapters.get(host)
+        if request.scope == "project":
+            requested = "native-plugin"
+        existing = any(host in previous.get(item.id, {}) for item, _ in targets)
         if adapter and requested != "user-explode" and ids:
-            existing = any(host in previous.get(item.id, {}) for item, _ in targets)
             if adapter.support(
                 policy,
                 [inventory.capabilities[key] for key in sorted(ids)],
@@ -658,7 +684,7 @@ def _project(
             ):
                 modes[host] = "native-plugin"
                 continue
-        elif requested == "native-plugin":
+        elif requested == "native-plugin" or (existing and requested is None):
             raise InstallError(
                 f"no managed native-plugin projection for {host} selection"
             )
@@ -687,6 +713,17 @@ def _project(
         }
         for host, ids in delivered.items()
     }
+    for host in delivered.keys() & local.ROOTS.keys():
+        if modes[host] == "native-plugin":
+            for key in delivered[host]:
+                attributes = inventory.capabilities[key]["hostAttributes"]
+                if attributes and not (
+                    host == "claude-code"
+                    and all(
+                        attr["key"] == "disable-model-invocation" for attr in attributes
+                    )
+                ):
+                    losses[host][key] = "native plugin cannot verify skill restrictions"
     if policy.strict and any(losses.values()):
         raise InstallError(f"strict projection rejected: {losses}")
     omitted = {
@@ -716,7 +753,7 @@ def _project(
             if identity not in omitted[host] and modes[host] != "native-plugin":
                 edits[TARGETS[host][kind]].incoming.add(identity)
     for package, hosts in targets:
-        native = [_NATIVE[host] for host in hosts if modes[host] == "native-plugin"]
+        native = [adapters[host] for host in hosts if modes[host] == "native-plugin"]
         files: dict[str, str] = {}
         path_modes: dict[str, int] = {}
         entries = [
@@ -732,7 +769,7 @@ def _project(
         ]
         native_config = (
             Config(envelope.directory(package.id) + "/.mcp.json", None, [])
-            if native
+            if "codex" in hosts and modes["codex"] == "native-plugin"
             else None
         )
         for identity, (kind, registrations, tree) in executables[package.id].items():
@@ -779,8 +816,8 @@ def _project(
                 if key in omitted[host] or directory is None:
                     continue
                 if modes[host] == "native-plugin":
-                    route = _NATIVE[host]
-                    route.validate_skill(name, data)
+                    route = adapters[host]
+                    plugin.Adapter(host).validate_skill(name, data)
                     directory = route.directory(package.id)
                 relative = directory + "/" + name
                 if payloads.setdefault(relative, image) != image:
@@ -795,13 +832,19 @@ def _project(
             payloads[native_config.name] = _Image(content)
             receipts[package.id]["configKeys"] = native_config.claims
         for route in native:
-            manifest, data, registration = route.plan(
-                package.id, package.digest, files, previous
-            )
-            payloads[manifest] = _Image(data)
-            files[manifest] = "sha256:" + hashlib.sha256(data).hexdigest()
-            path_modes[manifest] = 0o644
-            receipts[package.id][route.name] = registration
+            if isinstance(route, local.Adapter):
+                generated, version = route.plan(package.id, package.digest, files)
+                receipts[package.id][route.name] = version
+            else:
+                manifest, data, registration = route.plan(
+                    package.id, package.digest, files, previous
+                )
+                generated = {manifest: data}
+                receipts[package.id][route.name] = registration
+            for manifest, data in generated.items():
+                payloads[manifest] = _Image(data)
+                files[manifest] = "sha256:" + hashlib.sha256(data).hexdigest()
+                path_modes[manifest] = 0o644
         transport, _, ref = source.partition(":")
         receipts[package.id] = {
             **receipts[package.id],
@@ -810,7 +853,7 @@ def _project(
             "version": package.index["engineVersion"],
             "hosts": hosts,
             "mode": "native-plugin" if native else "user-explode",
-            "scope": "user",
+            "scope": request.scope,
             "paths": files,
             "pathModes": path_modes,
             "defaultSource": default,
@@ -881,15 +924,24 @@ def deliver(
         InstallError: For an unsupported route or concurrent profile edit.
     """
     check_journal(request.profile_path)
-    if request.scope != "user" or request.mode not in (
+    project = request.scope == "project" and (
+        request.mode == "native-plugin"
+        or (request.command == Command.UPDATE and request.mode is None)
+    )
+    user = request.scope == "user" and request.mode in (
         None,
         "user-explode",
         "native-plugin",
-    ):
+    )
+    if project and request.profile_path.parent.name != local.project_id():
+        raise InstallError("project changed during planning")
+    if not (project or user):
         raise InstallError("managed artifact delivery requires --scope user")
     following, changes, edits, links, moves, omitted = _project(
         request, result, profile, policy, source, gateway, default=default
     )
+    extra = local.Transition(profile.receipts, following.receipts)
+    extra.inspect()
     transition = plugin.Transition.plan(profile, following)
     if transition:
         transition.inspect()
@@ -898,13 +950,15 @@ def deliver(
         )
     else:
         for host, adapter in _NATIVE.items():
-            if any(host in following.receipts[item.id] for item in result.packages):
+            if isinstance(adapter, plugin.Adapter) and any(
+                host in following.receipts[item.id] for item in result.packages
+            ):
                 adapter.verify(following.receipts)
     if not dry_run:
         with profile_lock(request.profile_path):
             if profile != load_profile(request.profile_path):
                 raise InstallError("profile changed during install, retry")
-            if gateway != pending_imports(profile):
+            if not project and gateway != pending_imports(profile):
                 raise InstallError("gateway ownership changed during install, retry")
             _commit(request.profile_path, following, changes, edits, links, moves)
     return replace(
@@ -912,7 +966,8 @@ def deliver(
         profile=following,
         changed=following != profile,
         omitted=omitted,
-        operations=tuple(transition.operations()) if transition else (),
+        operations=tuple(transition.operations() if transition else [])
+        + tuple(extra.operations()),
     )
 
 
@@ -958,7 +1013,9 @@ def remove(
         removed.extend((key, host) for host in sorted(selected))
         remaining = sorted(set(record["hosts"]) - selected)
         prefixes = [prefix for host in selected for prefix in host_prefixes(host)]
-        prefixes.extend(_NATIVE[host].root for host in selected & _NATIVE.keys())
+        prefixes.extend(
+            local.ROOTS.get(host, envelope.ROOT) for host in selected & _NATIVE.keys()
+        )
         retained = {}
         for name, expected in record["paths"].items():
             if not any(name.startswith(prefix + "/") for prefix in prefixes):
@@ -975,7 +1032,11 @@ def remove(
                 ]
             for host in selected & _NATIVE.keys():
                 receipts[key].pop(host, None)
-                receipts[key]["mode"] = "user-explode"
+            receipts[key]["mode"] = (
+                "native-plugin"
+                if _NATIVE.keys() & receipts[key].keys()
+                else "user-explode"
+            )
             if "pathModes" in record:
                 receipts[key]["pathModes"] = {
                     name: record["pathModes"][name] for name in retained
@@ -991,6 +1052,7 @@ def remove(
     _finish_configs(edits, config_changes, set(removed), receipts)
     changes.update(config_changes)
     following = replace(profile, receipts=receipts, artifacts=artifacts)
+    local.Transition(profile.receipts, following.receipts).inspect()
     if transition := plugin.Transition.plan(profile, following):
         transition.inspect()
     if not dry_run:

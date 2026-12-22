@@ -74,6 +74,34 @@ or under `XDG_CONFIG_HOME`. Updates replay exclusions. If a kept capability
 requires an excluded one, the error shows the chain. Change the selection
 before retrying.
 
+## Claude Code and Cursor plugins
+
+On main, the packaged launcher and source checkout use the same engine for
+native skills. Preview one of these routes. For a checkout, replace
+`sk install` with `uv run ai-skills-engine install --from file:dist/artifacts`.
+
+```sh
+sk install -a claude-code --scope user --mode native-plugin --bundle review --dry-run
+sk install -a claude-code --scope project --mode native-plugin --bundle review --dry-run
+sk install -a cursor --scope user --mode native-plugin --bundle review --dry-run
+```
+
+Omit `--dry-run` to install. Claude Code needs the `claude` CLI and its default
+config directory. Run project commands inside the repository. The CLI writes
+`.claude/settings.json` there and the engine refuses tracked settings. Cursor
+needs local plugin imports enabled. Reload the IDE to pick up the plugin in
+`~/.cursor/plugins/local`. Cursor does not load a project plugin from that
+directory under a repository, so the engine refuses that scope.
+
+Use `sk doctor --scope project -a claude-code` to check for `mode=native-plugin`.
+Use the same scope with `update`, `remove` and `rollback`. Each project has its
+own receipts and journal under the configuration directory. Claude Code can
+retain a cache after uninstall. The engine checks its contents before reuse.
+Claude Code keeps `disable-model-invocation`. Cursor reports and omits such
+skills and their dependents because enforcement is unverified. An empty plugin
+is refused. Strict provenance requires verified evidence for the host, scope
+and mode.
+
 ## Codex plugins
 
 Run `sk doctor -a codex` to check the plugin CLI. A successful probe reports

@@ -41,6 +41,9 @@ def adapter_digest(root: Path, host: str) -> str:
         engine / name
         for name in ("projection.py", "delivery.py", "gateway.py", "skill_renames.py")
     )
+    if host in {"cursor", "claude-code"}:
+        files.update(engine.glob("native.py"))
+        files.update((engine / "codex").glob("*.py"))
     files.update(engine.glob("config_*.py"))
     files.update(engine.glob("executable.py"))
     files.update(engine.parent.glob("executables.py"))

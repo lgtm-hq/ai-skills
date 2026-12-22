@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 
+from ai_skills_engine.install import native as local
 from ai_skills_engine.install.codex import envelope, plugin
 from ai_skills_engine.install.codex import host as codex_host
 from ai_skills_engine.install.config_keys import Config
@@ -129,13 +130,17 @@ def report(profile: Profile, *, hosts: list[str], yes: bool, as_json: bool) -> N
                 directory = role_directory(role=role, host=host)
                 if not directory:
                     continue
-                native = host == "codex" and "codex" in record
+                native = host in record
                 claims = [
                     claim
                     for claim in record.get("configKeys", [])
                     if claim["host"] == host and f":{role}/" in claim["owner"]
                 ]
-                if native and role == "skill":
+                if native and host in local.ROOTS:
+                    if role != "skill":
+                        continue
+                    directory = local.Adapter(host, record["scope"]).directory(package)
+                elif native and role == "skill":
                     directory = envelope.directory(package) + "/skills"
                 elif native and role == "integration":
                     directory = envelope.directory(package) + "/payloads"
@@ -159,9 +164,13 @@ def report(profile: Profile, *, hosts: list[str], yes: bool, as_json: bool) -> N
                             passed = False
                     if native:
                         try:
-                            state = plugin.State.read(profile.receipts)
-                            plugin.Transition(state, state).inspect()
-                            codex_host.verify(state.versions)
+                            if host in local.ROOTS:
+                                receipts = {package: record}
+                                local.Transition(receipts, receipts).inspect()
+                            else:
+                                state = plugin.State.read(profile.receipts)
+                                plugin.Transition(state, state).inspect()
+                                codex_host.verify(state.versions)
                         except (OSError, ValueError):
                             passed = False
                     # Prefer the first failing artifact to a passing representative.

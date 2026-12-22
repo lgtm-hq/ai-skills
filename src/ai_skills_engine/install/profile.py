@@ -171,7 +171,7 @@ def _artifacts(value: object) -> dict[str, str]:
 def _managed(record: dict[str, Any]) -> bool:
     """Require the complete managed receipt before trusting any owned paths."""
     return (
-        set(record) - {"pathModes", "codex", "configKeys"}
+        set(record) - {"pathModes", "codex", "configKeys", "cursor", "claude-code"}
         == {
             "digest",
             "attestation",
@@ -186,7 +186,7 @@ def _managed(record: dict[str, Any]) -> bool:
             "defaultSource",
         }
         and record["transport"] in ("npm", "git", "file", "release-asset")
-        and record["scope"] == "user"
+        and record["scope"] in ("user", "project")
         and isinstance(record["defaultSource"], bool)
         and all(
             isinstance(record[key], str) and record[key]
@@ -217,9 +217,32 @@ def _managed(record: dict[str, Any]) -> bool:
 
 
 def _route(record: dict[str, Any]) -> bool:
-    """Native metadata can only authorize the Codex portion of a user receipt."""
+    """Bind native metadata to a host and scope before trusting any paths."""
+    from ai_skills_engine.install.native import ROOTS
+
+    if record["scope"] == "project" and (
+        record["hosts"] != ["claude-code"]
+        or "claude-code" not in record
+        or "configKeys" in record
+        or any(
+            not path.startswith(ROOTS["claude-code"] + "/") for path in record["paths"]
+        )
+    ):
+        return False
+    for host, root in ROOTS.items():
+        if host in record:
+            if (
+                host not in record["hosts"]
+                or "pathModes" not in record
+                or not isinstance(record[host], str)
+                or not envelope.VERSION.fullmatch(record[host])
+            ):
+                return False
+        elif any(path.startswith(root + "/") for path in record["paths"]):
+            return False
     if "codex" not in record:
-        return record["mode"] == "user-explode" and not any(
+        mode = "native-plugin" if ROOTS.keys() & record.keys() else "user-explode"
+        return record["mode"] == mode and not any(
             path.startswith(envelope.ROOT + "/") for path in record["paths"]
         )
     meta = record["codex"]
