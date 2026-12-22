@@ -22,6 +22,8 @@ LEGACY_PACKAGE_FIELDS = frozenset(
         "skillsRoot",
         "skills",
         "extraSkills",
+        "lifecycle",
+        "integration",
         "extraFiles",
         "renameSkills",
         "agents",

@@ -44,6 +44,8 @@ _PLUGIN_REQUIRED_FIELDS = frozenset(
 _PLUGIN_OPTIONAL_FIELDS = frozenset(
     {
         "extraSkills",
+        "lifecycle",
+        "integration",
         "extraFiles",
         "renameSkills",
         "agents",
@@ -779,6 +781,28 @@ def _parse_plugin(
         extra_files=extra_files,
         rename_skills=rename_skills,
         agents=agents,
+        lifecycle=(
+            _parse_relative_posix_path(
+                value=raw_plugin["lifecycle"],
+                field="lifecycle",
+                position=position,
+                plugin_id=plugin_id,
+                allow_glob=False,
+            )
+            if "lifecycle" in raw_plugin
+            else None
+        ),
+        integration=(
+            _parse_relative_posix_path(
+                value=raw_plugin["integration"],
+                field="integration",
+                position=position,
+                plugin_id=plugin_id,
+                allow_glob=False,
+            )
+            if "integration" in raw_plugin
+            else None
+        ),
     )
 
 

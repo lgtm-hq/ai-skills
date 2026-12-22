@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 import tarfile
-from collections.abc import Mapping
 
 # nosemgrep: python37-compatibility-importlib2 - runtime requires Python >=3.13
 from importlib import resources
@@ -14,8 +13,6 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
-from ai_skills_engine.inventory.payload import tree_digest
-from ai_skills_engine.inventory.payload_file import PayloadFile
 from ai_skills_engine.provenance.ingest import schema as lineage_schema
 
 ARTIFACT_FORMAT = 1
@@ -47,23 +44,6 @@ def digest(data: bytes) -> str:
         Qualified SHA-256 digest.
     """
     return "sha256:" + hashlib.sha256(data).hexdigest()
-
-
-def files_digest(files: Mapping[str, tuple[bytes, int]]) -> str:
-    """Use inventory's path/hash/canonical-mode identity for an output tree.
-
-    Args:
-        files: Relative output paths and their bytes/modes.
-
-    Returns:
-        Qualified deterministic tree digest.
-    """
-    return "sha256:" + tree_digest(
-        tuple(
-            PayloadFile(path=PurePosixPath(path), sha256=digest(data)[7:], mode=mode)
-            for path, (data, mode) in sorted(files.items())
-        )
-    )
 
 
 def schema() -> dict[str, Any]:

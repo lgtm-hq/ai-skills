@@ -3814,3 +3814,36 @@ def test_bake_fails_on_extra_skill_with_invalid_frontmatter(
             repo_root=tmp_path,
             vendor_trees={"example-vendor": vendor_root},
         )
+
+
+def test_declared_executable_bake_is_inert(tmp_path: Path) -> None:
+    """Compatibility bake retains declared sources outside auto-discovery paths."""
+    root = tmp_path / "vendor-src"
+    _write_skill(directory=root / "skills" / "alpha", name="alpha")
+    (root / "hooks").mkdir()
+    (root / "hooks" / "start.sh").write_text("exit 99\n")
+    (root / "hooks" / "hooks.json").write_text(
+        '{"hooks":{"SessionStart":[{"hooks":[{"type":"command",'
+        '"command":"bash ${CLAUDE_PLUGIN_ROOT}/hooks/start.sh"}]}]}}'
+    )
+    (root / ".mcp.json").write_text('{"mcpServers":{"local":{"command":"test"}}}')
+    _write_registry(
+        repo_root=tmp_path,
+        plugins_yaml=(
+            "plugins:\n"
+            "      - id: example-plugin\n"
+            "        description: Example vendor plugin.\n"
+            "        skillsRoot: skills\n"
+            '        skills: "*"\n'
+            "        lifecycle: hooks/hooks.json\n"
+            "        integration: .mcp.json\n"
+        ),
+    )
+    bake_vendor_plugins.bake(repo_root=tmp_path, vendor_trees={"example-vendor": root})
+    output = tmp_path / "plugins-baked" / "example-plugin"
+    assert_that((output / "hooks").exists()).is_false()
+    assert_that((output / "capabilities/lifecycle/start.sh").read_text()).contains(
+        "exit"
+    )
+    assert_that((output / "capabilities/integration/.mcp.json").is_file()).is_true()
+    assert_that(bake_vendor_plugins.check(repo_root=tmp_path)).is_zero()

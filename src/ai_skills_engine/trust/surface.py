@@ -241,7 +241,17 @@ def extract_surface(*, role: str, data: dict[str, Any]) -> dict[str, Any]:
     commands: set[tuple[str, ...]] = set()
     endpoints: set[str] = set()
     events: set[str] = set()
-    if role == "lifecycle":
+    if (role == "lifecycle" and "event" in data) or (
+        role == "integration" and "server" in data
+    ):
+        _secrets(value=data, names=names)
+        if "command" in data:
+            commands.add(tuple(data["command"]))
+        if "url" in data:
+            endpoints.add(data["url"])
+        if "event" in data:
+            events.add(data["event"])
+    elif role == "lifecycle":
         for event, registrations in data["hooks"].items():
             events.add(event)
             for registration in registrations:

@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from ai_skills_engine.artifacts.format import Files, digest, files_digest
+from ai_skills_engine.artifacts.format import Files, digest
 from ai_skills_engine.artifacts.references import (
     markdown_body,
     opaque_references,
@@ -30,6 +30,7 @@ from ai_skills_engine.registry.safe_tree import (
     _local_markdown_path,
     iter_markdown_destinations,
 )
+from ai_skills_engine.tree import files_digest
 
 _MARKDOWN = frozenset({".md", ".markdown", ".mdc"})
 

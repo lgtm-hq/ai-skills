@@ -122,6 +122,15 @@ def _mapped_package(
                 extensions=declaration.extensions if declaration else {},
             )
         )
+    for role, relative in (
+        (Role.LIFECYCLE, package.lifecycle),
+        (Role.INTEGRATION, package.integration),
+    ):
+        if relative:
+            # Bundle the hook directory so commands and scripts share one digest.
+            if role == Role.LIFECYCLE and relative.endswith("/hooks.json"):
+                relative = str(PurePosixPath(relative).parent)
+            declarations.append(Capability(id=str(role), role=role, path=relative))
     unused = (set(package.capabilities) - names) | (
         set(package.rename_skills or {}) - skill_names
     )

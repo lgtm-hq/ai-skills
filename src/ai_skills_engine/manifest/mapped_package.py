@@ -20,6 +20,8 @@ class MappedPackage(Record):
     extra_skills: tuple[str, ...] | None = None
     extra_files: tuple[str, ...] | None = None
     rename_skills: Mapping[str, str] | None = None
+    lifecycle: str | None = None
+    integration: str | None = None
     agents: tuple[str, ...] | None = None
     capabilities: Mapping[str, MappedCapability] = field(default_factory=dict)
     artifact_resources: ArtifactResources | None = None

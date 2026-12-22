@@ -1,5 +1,6 @@
 """Consumer-owned persisted decisions."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from ai_skills_engine.manifest.attestation import Attestation
@@ -18,4 +19,5 @@ class Overrides(Record):
     attestations: tuple[Attestation, ...] = ()
     collisions: tuple[Collision, ...] = ()
     projection: tuple[ProjectionAcceptance, ...] = ()
+    config: tuple[Mapping[str, object], ...] = ()
     ingest_allow: tuple[IngestAllow, ...] = ()
