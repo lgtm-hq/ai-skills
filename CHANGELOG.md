@@ -21,6 +21,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.37.0] - 2026-12-26
+
+### Added
+
+- **adapters**: deliver trusted hooks and MCP servers by config key (#773) (3565eb0)
+- **adapters**: deliver verified Codex plugins from filtered artifacts (#770) (3d2d001)
+- **parity**: validate host evidence and enforce strict delivery (#769) (af554c2)
+- **gateway**: migrate legacy installs and registries to engine v2 (#768) (6650452)
+- **vendors**: exclude unsafe items and their transitive dependents (#766) (4cac34d)
+- **vendors**: deliver caveman's cavecrew agents as specialists (#756) (cf69720)
+- **trust**: gate executable skill and agent frontmatter under ADR 0011 (#764) (42204e8)
+- **manifest**: exclude vendor paths by file, directory or glob with a reason (#754)
+  (bd2215a)
+
+### Changed
+
+- **deps**: update lgtm-ci to v0.130.1 and lintro to 0.194.0 (#796) (f409be7)
+- **deps**: update dependency lgtm-hq/lgtm-ci to v0.129.0 (minor) (#753) (b076681)
+- **deps**: override css-select to 7 to clear domutils advisories (#793) (c625de4)
+- **e2e**: verify two-hop vendor denial and safe repins offline (#771) (5a9a5fe)
+- **release**: trim bundled Python and enforce native payload budgets (#767) (f020296)
+
 ## [0.36.0] - 2026-12-21
 
 ### Added
@@ -1321,7 +1343,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI with py-lintro image, `scripts/validate.sh`, and pytest coverage ([#3])
 - Pin `lgtm-hq/lgtm-ci` reusable release workflows to commits present on GitHub ([#7])
 
-[Unreleased]: https://github.com/lgtm-hq/ai-skills/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/ai-skills/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.35.1...v0.36.0
 [0.35.1]: https://github.com/lgtm-hq/ai-skills/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.34.1...v0.35.0
