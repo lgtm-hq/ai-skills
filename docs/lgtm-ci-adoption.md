@@ -26,7 +26,7 @@ uv run python scripts/audit_lgtm_ci_adoption.py
 
 The script exits non-zero on mixed pins, so re-running it after any repin
 catches partial updates. Every caller shares one SHA (currently
-`8d6dc31553fa69547ebc264fcf3def11d83ab334`, v0.129.0). The audit excludes
+`0264c52ec2482138b16cc3238d5f42d280cb3b65`, v0.130.1). The audit excludes
 three names from repo-wide uniqueness (`INDEPENDENT_PIN_WORKFLOWS`); each
 excluded name must still use exactly one SHA across its own callers, and the
 audit prints a `<name> pinned ref:` line for any excluded name that differs
@@ -139,7 +139,7 @@ SHA-pinned callers. This repo now adopts them per-repo as well:
   (adopted via `validate-lintro-version.yml`) fails the build on any future
   drift. See [lintro version alignment](#lintro-version-alignment).
 - **Single-SHA pin discipline:** quality/release callers share one SHA
-  (currently `8d6dc31553fa69547ebc264fcf3def11d83ab334`, v0.129.0).
+  (currently `0264c52ec2482138b16cc3238d5f42d280cb3b65`, v0.130.1).
   `scripts/audit_lgtm_ci_adoption.py` excludes `reusable-ai-review.yml`,
   `reusable-scorecards.yml` and `reusable-all-checks-gate.yml` from repo-wide
   uniqueness; all three currently use the shared SHA. Each
