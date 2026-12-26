@@ -105,6 +105,7 @@ import {
 } from "./ui.ts";
 import { checkGatewayUpdate, checkSkillDrift, checkVendorDrift } from "./update-check.ts";
 import { resolvePackagedRuntime, runPackagedRuntime } from "./runtime.ts";
+import type { BakedPlugin } from "./catalog.ts";
 
 /**
  * Hand an artifact install/update to the bundled Python engine unchanged.
@@ -542,8 +543,8 @@ export async function batchesFromCliOptions(options: {
  */
 async function loadInstallCatalog(): Promise<{
   bundles: Awaited<ReturnType<typeof loadBundles>>;
-  bakedById: Map<string, import("./catalog.ts").BakedPlugin>;
-  bakedByVendor: Map<string, import("./catalog.ts").BakedPlugin[]>;
+  bakedById: Map<string, BakedPlugin>;
+  bakedByVendor: Map<string, BakedPlugin[]>;
   vendorIds: Set<string>;
   vendors: VendorRecord[];
 }> {
@@ -553,9 +554,9 @@ async function loadInstallCatalog(): Promise<{
     loadVendors(),
   ]);
 
-  const bakedById: Map<string, import("./catalog.ts").BakedPlugin> = new Map();
+  const bakedById: Map<string, BakedPlugin> = new Map();
 
-  const bakedByVendor: Map<string, import("./catalog.ts").BakedPlugin[]> = new Map();
+  const bakedByVendor: Map<string, BakedPlugin[]> = new Map();
   for (const plugin of baked.plugins) {
     bakedById.set(plugin.id, plugin);
     const existing = bakedByVendor.get(plugin.vendor) ?? [];
@@ -924,7 +925,7 @@ export async function install(
   let selectedOptions = options;
   let vendor: Awaited<ReturnType<typeof loadVendors>>["vendors"][number] | undefined;
 
-  let bakedPlugin: import("./catalog.ts").BakedPlugin | null = null;
+  let bakedPlugin: BakedPlugin | null = null;
   if (options.vendor) {
     const vendors = await loadVendors();
     vendor = vendors.vendors.find((item) => item.id === options.vendor);
@@ -1539,7 +1540,7 @@ function createLockEntries(
   existing: import("./lockfile.ts").PluginLockEntry | undefined,
   explodeLockAgents: Set<string>,
   owned: Record<string, { root: string; files: Record<string, string> }>,
-  bakedPlugin: import("./catalog.ts").BakedPlugin | null = null,
+  bakedPlugin: BakedPlugin | null = null,
   roleHosts: ReadonlySet<string> = new Set(),
   registrations: Record<string, CliRegistration> = {},
 ): Record<string, import("./lockfile.ts").PluginLockEntry> {
@@ -1854,7 +1855,7 @@ function projectorForAgent(
 async function pluginDescription(
   pluginId: string,
   vendor: { id: string } | undefined,
-  bakedPlugin: import("./catalog.ts").BakedPlugin | null = null,
+  bakedPlugin: BakedPlugin | null = null,
 ): Promise<string> {
   if (bakedPlugin?.description) {
     return bakedPlugin.description;
