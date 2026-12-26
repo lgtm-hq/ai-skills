@@ -14,7 +14,7 @@ import {
   retiredPluginMessage,
   unknownBundleMessage,
 } from "./catalog.ts";
-import type { VendorRecord } from "./catalog.ts";
+import type { BakedPlugin, VendorRecord } from "./catalog.ts";
 import {
   agentProjector,
   agentSkillsRoot,
@@ -105,7 +105,6 @@ import {
 } from "./ui.ts";
 import { checkGatewayUpdate, checkSkillDrift, checkVendorDrift } from "./update-check.ts";
 import { resolvePackagedRuntime, runPackagedRuntime } from "./runtime.ts";
-import type { BakedPlugin } from "./catalog.ts";
 
 /**
  * Hand an artifact install/update to the bundled Python engine unchanged.
