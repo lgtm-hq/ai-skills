@@ -54,7 +54,7 @@ jobs:
       contents: read
       pull-requests: write
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-site-quality.yml@8d6dc31553fa69547ebc264fcf3def11d83ab334 # v0.129.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-site-quality.yml@0264c52ec2482138b16cc3238d5f42d280cb3b65 # v0.130.1
     with:
       job-name: Build and check documentation site
       test-job-name: Test documentation site
@@ -155,7 +155,7 @@ jobs:
         # Audits every URL in apps/site/lighthouserc.json; its error-level
         # assertions fail the step for any page below threshold.
         # yamllint disable-line rule:line-length
-        uses: lgtm-hq/lgtm-ci/.github/actions/run-lighthouse@8d6dc31553fa69547ebc264fcf3def11d83ab334 # v0.129.0
+        uses: lgtm-hq/lgtm-ci/.github/actions/run-lighthouse@0264c52ec2482138b16cc3238d5f42d280cb3b65 # v0.130.1
         with:
           url: http://127.0.0.1:4321/
           package-manager: bun

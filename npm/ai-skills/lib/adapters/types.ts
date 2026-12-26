@@ -7,6 +7,9 @@
  * `lib/adapters/<host>/`.
  */
 
+import type { Claim, ConfigUndo } from "./config.ts";
+import type { Policy } from "../policy/merge.ts";
+
 /** Adapter identifiers registered by the gateway. */
 export type AdapterId =
   | "codex-cli"
@@ -79,7 +82,7 @@ export interface MkdirOp {
 
 /** Write a file's bytes inside a declared root, replacing any previous file. */
 export interface WriteFileOp {
-  config?: import("./config.ts").ConfigUndo;
+  config?: ConfigUndo;
   kind: "write-file";
   path: string;
   content: Uint8Array;
@@ -118,7 +121,7 @@ export interface SymlinkOp {
  * owned hash (see `ownedPathHash`) differs from `expectHash`.
  */
 export interface RemoveOwnedOp {
-  config?: import("./config.ts").ConfigUndo;
+  config?: ConfigUndo;
   kind: "remove-owned";
   path: string;
   expectHash: string;
@@ -401,8 +404,8 @@ export interface PlanInput {
   owned: string[];
   /** Adapter-specific knobs that do not change the interface. */
   options?: {
-    policy?: import("../policy/merge.ts").Policy;
-    claims?: import("./config.ts").Claim[];
+    policy?: Policy;
+    claims?: Claim[];
     configRules?: unknown[];
     copy?: boolean;
     destRoots?: string[];
@@ -466,7 +469,7 @@ export interface PlanInput {
 
 /** A composed, inspectable plan. */
 export interface AdapterPlan {
-  configs?: { file: string; claims: import("./config.ts").Claim[] }[];
+  configs?: { file: string; claims: Claim[] }[];
   adapter: AdapterId;
   host: HostId;
   role: Role;

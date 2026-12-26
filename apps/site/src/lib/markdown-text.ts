@@ -2,17 +2,20 @@
 
 /** Strip inline Markdown and HTML so text can go in a title or meta tag. */
 export function stripInlineMarkdown(text: string): string {
-  return text
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<[^>]+>/g, "")
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/(\*\*|__)(.+?)\1/g, "$2")
-    .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?=$|[^\w*])/g, "$1$2")
-    .replace(/\s+/g, " ")
-    .trim();
+  return (
+    text
+      // `-{2}`: Semgrep reads a literal `<!--` here as an HTML comment and skips code.
+      .replace(/<!-{2}[\s\S]*?-->/g, "")
+      .replace(/<[^>]+>/g, "")
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
+      .replace(/`([^`]*)`/g, "$1")
+      .replace(/(\*\*|__)(.+?)\1/g, "$2")
+      .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?=$|[^\w*])/g, "$1$2")
+      .replace(/\s+/g, " ")
+      .trim()
+  );
 }
 
 /** First level-one ATX heading of a Markdown body, as plain text. */
@@ -30,7 +33,8 @@ const NON_PROSE = /^(#|\||```|~~~|<|>|-{3,}|\*{3,}|[-*+] |\d+[.)] )/;
 export function markdownSummary(body: string, limit = 158): string {
   const withoutFences = body.replace(/^(```|~~~)[\s\S]*?^\1[^\n]*$/gm, "");
   const paragraphs = withoutFences
-    .replace(/<!--[\s\S]*?-->/g, "")
+    // `-{2}`: Semgrep reads a literal `<!--` here as an HTML comment and skips code.
+    .replace(/<!-{2}[\s\S]*?-->/g, "")
     .split(/\n\s*\n/)
     .map((block) => block.trim())
     .filter((block) => block && !NON_PROSE.test(block));

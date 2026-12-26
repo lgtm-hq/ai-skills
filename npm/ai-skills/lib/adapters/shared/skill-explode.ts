@@ -17,6 +17,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { hashFile, hashLockEntryPath, hashTree, isSafePluginId } from "../../lockfile.ts";
 import { nodeReadOnlyFs } from "../fs.ts";
 import type { ReadOnlyFs } from "../types.ts";
+import type { Dirent } from "node:fs";
 
 /** Recursive copy that keeps relative symlink targets as written. */
 const EXPLODE_COPY_OPTIONS = { recursive: true, verbatimSymlinks: true };
@@ -432,7 +433,7 @@ export async function removeExplodedFiles(args: {
   hash?: (path: string) => Promise<string>;
   removeFile?: typeof unlink;
   removeDir?: typeof rmdir;
-  readDir?: (dir: string) => Promise<import("node:fs").Dirent[]>;
+  readDir?: (dir: string) => Promise<Dirent[]>;
   warn?: (message: string) => void;
 }): Promise<{ modified: string[]; removed: string[] }> {
   const hash = args.hash ?? hashFile;
@@ -613,7 +614,7 @@ export async function pruneEmptyDirTrees(
   start: string,
   stopAt: string,
   io: {
-    readDir: (dir: string) => Promise<import("node:fs").Dirent[]>;
+    readDir: (dir: string) => Promise<Dirent[]>;
     removeDir: typeof rmdir;
   },
 ): Promise<boolean> {
