@@ -1,8 +1,8 @@
 <!-- markdownlint-disable MD033 MD041 MD013 -->
 <!--
-Keep these headings, also for a small change. Everything above Details is for a person
-who arrives cold: short and plain. Everything technical goes in Details, which may be
-left out when there is nothing technical to add.
+Keep these headings, also for a small change. Only Details may be left out, when there
+is nothing technical to add. Everything above Details is for a person who arrives cold:
+short and plain. Everything technical goes in Details.
 
 The title decides the version bump (squash merge): feat = minor, fix or perf = patch,
 an exclamation mark after the type = major. A breaking change footer also gives a major
