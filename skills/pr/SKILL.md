@@ -67,17 +67,19 @@ and apply the same split.
   unverified step, departure from the issue, or something a maintainer must decide.
   At most about four short bullets. Never fold these away.
 - **Type and breaking**: one line, such as
-  `**Type:** feat (minor) · **Breaking:** no`.
+  `**Type:** feat (minor) · **Breaking:** no`. This only informs readers. A breaking
+  change also needs `!` after the type in the title, or a breaking change footer.
 - **Checklist**: tick honestly. When an item is not ticked, say why in a few words
   in brackets.
 - **Closes**: the issue link format above.
 - **Details**: one `<details>` block with everything technical: files, reasoning,
   acceptance criteria, test evidence, migration notes and review history. Leave a
-  blank line after `<summary>` so the Markdown inside renders. Skip the section when
-  there is nothing to add.
+  blank line after `<summary>` so the Markdown inside renders. This is the
+  one standard section to leave out when there is nothing to add.
 
 Leave out the template's own instructions and comments, such as release trigger
-rules, and any section that does not apply.
+rules. Remove another section only when the template says it is optional. Otherwise
+keep its heading and write "Not applicable".
 
 ## Usage
 
