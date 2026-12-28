@@ -21,14 +21,14 @@ jobs:
   auto-tag:
     # lgtm-ci owns tag/release creation; this repo only supplies trigger policy.
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-release-auto-tag.yml@0264c52ec2482138b16cc3238d5f42d280cb3b65 # v0.130.1
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-release-auto-tag.yml@78ec905389d93b8f0140e724b392b1362bf1f535 # v0.131.0
     with:
       egress-policy: block
       version: >-
         ${{ github.event_name == 'workflow_dispatch'
             && inputs.version
             || '' }}
-      tooling-ref: '0264c52ec2482138b16cc3238d5f42d280cb3b65' # v0.130.1
+      tooling-ref: '78ec905389d93b8f0140e724b392b1362bf1f535' # v0.131.0
     secrets:
       RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}

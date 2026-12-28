@@ -54,7 +54,7 @@ jobs:
       contents: read
       pull-requests: write
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-site-quality.yml@0264c52ec2482138b16cc3238d5f42d280cb3b65 # v0.130.1
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-site-quality.yml@78ec905389d93b8f0140e724b392b1362bf1f535 # v0.131.0
     with:
       job-name: Build and check documentation site
       test-job-name: Test documentation site
@@ -109,7 +109,7 @@ jobs:
     steps:
       - name: Harden runner
         # yamllint disable-line rule:line-length
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >-
@@ -155,7 +155,7 @@ jobs:
         # Audits every URL in apps/site/lighthouserc.json; its error-level
         # assertions fail the step for any page below threshold.
         # yamllint disable-line rule:line-length
-        uses: lgtm-hq/lgtm-ci/.github/actions/run-lighthouse@0264c52ec2482138b16cc3238d5f42d280cb3b65 # v0.130.1
+        uses: lgtm-hq/lgtm-ci/.github/actions/run-lighthouse@78ec905389d93b8f0140e724b392b1362bf1f535 # v0.131.0
         with:
           url: http://127.0.0.1:4321/
           package-manager: bun
