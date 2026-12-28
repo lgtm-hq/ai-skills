@@ -89,7 +89,7 @@ When asked to create a PR:
 2. **Push the branch to remote**
 3. **Detect associated issue** from branch name (see above)
 4. **Read the repo's PR template**: look for `.github/PULL_REQUEST_TEMPLATE.md`
-5. **Fill in the PR template**, following "Description shape" below
+5. **Fill in the PR template**, following "Description shape" above
 6. **Create the PR**:
 
    ```bash
