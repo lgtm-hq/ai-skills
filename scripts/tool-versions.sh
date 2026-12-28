@@ -12,7 +12,7 @@ UV_INSTALLER_SHA256="1cf969be5fcc047c827961e3d01261692caa370a456a3c422cdb1e8baed
 UV_INSTALLER_URL="https://astral.sh/uv/${UV_VERSION}/install.sh"
 
 # renovate: datasource=github-releases depName=oven-sh/bun extractVersion=^bun-v(?<version>.+)$
-BUN_VERSION="1.5.0"
+BUN_VERSION="1.4.5"
 # Checksum consumed by scripts sourcing this file.
 # shellcheck disable=SC2034
 BUN_INSTALLER_SHA256="04882bf41679d49d9af108657a1e5515bf04fdf2940d12c0d0b1e5d79dc53be8"
