@@ -161,6 +161,10 @@
       "path": "skills/openrouter"
     },
     {
+      "name": "opus-review",
+      "path": "skills/opus-review"
+    },
+    {
       "name": "persistent-localhost",
       "path": "skills/persistent-localhost"
     },
@@ -224,7 +228,7 @@
   "vendor": {
     "id": "davidondrej",
     "repo": "davidondrej/skills",
-    "sha": "7500f699084b33f9964b23e596034891bbc1db7d",
+    "sha": "ba3a9db3bc239eda1f86602ef9e105777e63dec2",
     "skillRoots": [
       "skills"
     ]
