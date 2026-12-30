@@ -30,15 +30,15 @@ concurrency:
 jobs:
   validate:
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-validate-lintro-version.yml@78ec905389d93b8f0140e724b392b1362bf1f535 # v0.131.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-validate-lintro-version.yml@cb1e72832766e57d03440b666c40aba5cb6d3111 # v0.132.0
     with:
-      tooling-ref: '78ec905389d93b8f0140e724b392b1362bf1f535' # v0.131.0
+      tooling-ref: 'cb1e72832766e57d03440b666c40aba5cb6d3111' # v0.132.0
       # Consumer repos must pass lintro-image: resolve-lintro-image.sh
       # defaults to lgtm-ci-owned paths that do not exist here. Keep this
       # digest in lockstep with pyproject.toml's lintro== pin and the
       # lintro-image override on ci.yml's quality job.
       # yamllint disable-line rule:line-length
-      lintro-image: ghcr.io/lgtm-hq/py-lintro@sha256:ba3f12983fe6cf3da890076476aad9bacb41b3840675aaab5303d84c1c3787d0
+      lintro-image: ghcr.io/lgtm-hq/py-lintro@sha256:013193827d5882aadaf29b4622acef26bbe70ecdaec35bb165606e0115997f18
       egress-policy: block
       egress-preset: quality
     permissions:
