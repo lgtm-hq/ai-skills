@@ -7,7 +7,7 @@
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
     "digest": "sha256:b960abb2b02dab8cb828e0772827016baf33640da54126587c8c7f2c7a0d29e7",
-    "inputsDigest": "sha256:a9bd7597ff5d5162b8c84d51d84742674a39bf67497695df9ab64cfeff4d53c8"
+    "inputsDigest": "sha256:fe854ca8408438398664c46d805ee524b5eee4fbe145d06e98f0152f70a3ddd5"
   },
   "packages": [
     {
@@ -5076,7 +5076,7 @@
       "version": "0.36.0"
     },
     {
-      "artifactDigest": "sha256:5cd2e6cf72306d93fbc87eeaabe67d8844a792dfdb9af366845737dc7001161f",
+      "artifactDigest": "sha256:b140752a3b47bbbbe584fa39f951ea18512cacbd2dc683d8145829558944f62c",
       "capabilities": [
         {
           "closure": [
@@ -5168,7 +5168,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:e12077dc6ba0b707e94ac6eed44068aceef50c6fb1e7036c43d248d691d5f2bf"
+                  "treeDigest": "sha256:f4b4ff73213b5a33fa8055e1f6745756dedf6ad32f22e56fcc82a6ed4a61367f"
                 }
               ]
             }
@@ -5201,7 +5201,7 @@
       ],
       "id": "lgtm-hq/review",
       "resources": [],
-      "treeDigest": "sha256:957c28ce4d716f711163220cf39602ab346488df4b03836df9c0945fb9955602",
+      "treeDigest": "sha256:b3fefe28b681334995898cdf337d2e91a18cb52be725043a2fa6fa5fab7a7f89",
       "version": "0.36.0"
     },
     {
