@@ -21,6 +21,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+## [0.37.0] - 2026-12-31
+
+### Added
+
+- **adapters**: deliver trusted hooks and MCP servers by config key (#773) (3565eb0)
+- **adapters**: deliver verified Codex plugins from filtered artifacts (#770) (3d2d001)
+- **parity**: validate host evidence and enforce strict delivery (#769) (af554c2)
+- **gateway**: migrate legacy installs and registries to engine v2 (#768) (6650452)
+- **vendors**: exclude unsafe items and their transitive dependents (#766) (4cac34d)
+- **vendors**: deliver caveman's cavecrew agents as specialists (#756) (cf69720)
+- **trust**: gate executable skill and agent frontmatter under ADR 0011 (#764) (42204e8)
+- **manifest**: exclude vendor paths by file, directory or glob with a reason (#754)
+  (bd2215a)
+
+### Changed
+
+- **lintro-add**: point plugin authors to current tool packages (#810) (cc37a77)
+- **skills**: describe one short shape for pull request descriptions (#802) (0fad59d)
+- bring the workflows in line with lgtm-ci 0.135.1 (#812) (49795dc)
+- let the collecting jobs read the run's artifacts (#811) (a0f536d)
+- **deps**: catch up on Renovate updates (#804) (1d8a879)
+- **deps**: catch up on Renovate updates (#803) (8341259)
+- **renovate**: use the shared dependency groups (#800) (a6842a4)
+- **deps**: catch up on all Renovate updates (#799) (e74044e)
+- **deps**: lock file maintenance (#797) (c3a3679)
+- **deps**: update lgtm-ci to v0.130.1 and lintro to 0.194.0 (#796) (f409be7)
+- **deps**: update dependency lgtm-hq/lgtm-ci to v0.129.0 (minor) (#753) (b076681)
+- **deps**: override css-select to 7 to clear domutils advisories (#793) (c625de4)
+- **e2e**: verify two-hop vendor denial and safe repins offline (#771) (5a9a5fe)
+- **release**: trim bundled Python and enforce native payload budgets (#767) (f020296)
+
+### Fixed
+
+- **lintro-review**: preserve local edits during API reviews (#809) (cfdcf05)
+
 ## [0.36.0] - 2026-12-21
 
 ### Added
@@ -1321,7 +1356,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI with py-lintro image, `scripts/validate.sh`, and pytest coverage ([#3])
 - Pin `lgtm-hq/lgtm-ci` reusable release workflows to commits present on GitHub ([#7])
 
-[Unreleased]: https://github.com/lgtm-hq/ai-skills/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/lgtm-hq/ai-skills/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.35.1...v0.36.0
 [0.35.1]: https://github.com/lgtm-hq/ai-skills/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/lgtm-hq/ai-skills/compare/v0.34.1...v0.35.0
