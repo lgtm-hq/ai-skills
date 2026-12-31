@@ -51,6 +51,8 @@ jobs:
     # publish-test-summary job declaration even when publishing is off
     # (GitHub validates callee permissions at call time).
     permissions:
+      # Collecting jobs list the run's artifacts (lgtm-hq/lgtm-ci#2188).
+      actions: read
       contents: read
       pull-requests: write
     # yamllint disable-line rule:line-length
