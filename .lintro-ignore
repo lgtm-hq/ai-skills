@@ -30,6 +30,7 @@ apps/site/node_modules/
 apps/site/coverage/
 apps/site/playwright-report/
 apps/site/test-results/
+apps/site/vitest-results.json
 apps/site/lighthouse-reports/
 apps/site/.lighthouseci/
 apps/site/src/styles/generated/

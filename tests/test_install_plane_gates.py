@@ -33,10 +33,10 @@ def test_aggregate_gate_uses_released_source_without_candidate_override() -> Non
     workflow = yaml.safe_load((workflows / "all-checks-gate.yml").read_text())
     assert_that(workflow["jobs"]).contains_only("gate")
     job = workflow["jobs"]["gate"]
-    # Fixed external acceptance contract: v0.132.0 keeps the reviewed helper
+    # Fixed external acceptance contract: v0.135.1 keeps the reviewed helper
     # first released in v0.83.13.
     assert_that(job["uses"]).is_equal_to(
-        f"{reusable}cb1e72832766e57d03440b666c40aba5cb6d3111"
+        f"{reusable}c57d2b3e89483b3ea617036ee715c4c7e7a874af"
     )
     # No source/head/ignore overrides: the reusable selects its own workflow SHA.
     assert_that(job["with"]).is_equal_to(

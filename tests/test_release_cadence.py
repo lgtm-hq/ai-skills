@@ -46,7 +46,7 @@ def test_version_pr_preparation_stays_enabled(
         r"^lgtm-hq/lgtm-ci/\.github/workflows/"
         r"reusable-release-version-pr\.yml@[0-9a-f]{40}$",
     )
-    assert_that(job["with"]["tooling-ref"]).is_equal_to(job["uses"].rsplit("@", 1)[1])
+    assert_that(job["with"]).does_not_contain_key("tooling-ref")
     assert_that(job["with"]["egress-policy"]).is_equal_to("block")
     assert_that(job["with"]).contains_entry(
         {"max-bump": "minor"},
@@ -83,7 +83,7 @@ def test_release_tagging_stays_enabled(release_workflows: dict[str, Any]) -> Non
         r"^lgtm-hq/lgtm-ci/\.github/workflows/"
         r"reusable-release-auto-tag\.yml@[0-9a-f]{40}$",
     )
-    assert_that(job["with"]["tooling-ref"]).is_equal_to(job["uses"].rsplit("@", 1)[1])
+    assert_that(job["with"]).does_not_contain_key("tooling-ref")
     assert_that(job["with"]["egress-policy"]).is_equal_to("block")
 
 
