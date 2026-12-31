@@ -148,7 +148,7 @@ vendors:
             pr: pr-mattpocock
   - id: anthropics
     repo: anthropics/skills
-    sha: c82f95bc9d46711013adb11f692bcd915f559ce0
+    sha: 719bc4d770751e89b8937629f83a2f87bcdef070
     branch: main
     displayRef: latest
     license: Apache-2.0
