@@ -157,14 +157,17 @@ def assert_uses_tooling_ref_lockstep(
 ) -> None:
     """Raise if a caller file pins ``uses`` and ``tooling-ref`` differently.
 
+    lgtm-ci's workflows follow their own pin and deprecate ``tooling-ref``,
+    so a caller without it is right. The local ``quality.yml`` still needs
+    the version as an input, and its caller must keep both on one SHA.
+
     Args:
         workflows_dir: Directory containing this repository's workflow
             YAML files.
 
     Raises:
-        ValueError: If a ``reusable-ai-review.yml`` caller has ``uses``
-            but no ``tooling-ref``, or if any file has both pins and
-            they are not the same set of SHAs.
+        ValueError: If any file has both pins and they are not the same
+            set of SHAs.
     """
     workflow_paths = sorted(
         {
@@ -174,16 +177,8 @@ def assert_uses_tooling_ref_lockstep(
     )
     for path in workflow_paths:
         text = path.read_text(encoding="utf-8")
-        uses_matches = list(_USES_RE.finditer(string=text))
-        uses = {match.group("ref") for match in uses_matches}
-        names = {match.group("name") for match in uses_matches}
+        uses = {match.group("ref") for match in _USES_RE.finditer(string=text)}
         tooling = set(_TOOLING_REF_RE.findall(string=text))
-        if AI_REVIEW_WORKFLOW in names and not tooling:
-            msg = (
-                f"{path.name}: {AI_REVIEW_WORKFLOW} requires tooling-ref "
-                "in lockstep with uses"
-            )
-            raise ValueError(msg)
         if not tooling:
             continue
         if uses != tooling:

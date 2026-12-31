@@ -12,6 +12,7 @@ from pathlib import Path
 
 import audit_lgtm_ci_adoption as audit
 import pytest
+import yaml
 from assertpy import assert_that
 
 SHA_A = "fc73b3ab8342a24597c12d137d6ff7fca84b9fe2"
@@ -692,42 +693,35 @@ def test_assert_uses_tooling_ref_lockstep_rejects_single_quoted_mismatch(
         audit.assert_uses_tooling_ref_lockstep(workflows_dir=tmp_path)
 
 
-def test_assert_uses_tooling_ref_lockstep_requires_ai_review_tooling_ref(
+@pytest.mark.parametrize("called", [audit.AI_REVIEW_WORKFLOW, "reusable-codeql.yml"])
+def test_assert_uses_tooling_ref_lockstep_accepts_callers_without_tooling_ref(
     tmp_path: Path,
+    called: str,
 ) -> None:
-    """AI-review callers cannot omit tooling-ref."""
+    """A caller without tooling-ref follows the pin of the workflow it calls."""
     _write_workflow(
         workflows_dir=tmp_path,
-        name="ai-review.yml",
-        called=audit.AI_REVIEW_WORKFLOW,
-        sha=SHA_B,
-    )
-    with pytest.raises(ValueError, match="tooling-ref"):
-        audit.assert_uses_tooling_ref_lockstep(workflows_dir=tmp_path)
-
-
-def test_assert_uses_tooling_ref_lockstep_skips_other_callers_without_tooling_ref(
-    tmp_path: Path,
-) -> None:
-    """Non-AI callers may still omit tooling-ref."""
-    _write_workflow(
-        workflows_dir=tmp_path,
-        name="codeql.yml",
-        called="reusable-codeql.yml",
+        name="caller.yml",
+        called=called,
         sha=SHA_A,
     )
     audit.assert_uses_tooling_ref_lockstep(workflows_dir=tmp_path)
 
 
-def test_production_workflows_uses_tooling_ref_lockstep() -> None:
-    """Committed callers keep uses and tooling-ref on the same SHA."""
+def test_production_workflows_leave_the_deprecated_tooling_ref_out() -> None:
+    """Only the local quality workflow gets the version, on the shared SHA."""
     workflows_dir = Path(__file__).resolve().parents[1] / ".github" / "workflows"
-    pins = audit.find_lgtm_ci_pins(workflows_dir=workflows_dir)
-    assert_that(pins).contains_key(audit.AI_REVIEW_WORKFLOW)
-    ai_shas = pins[audit.AI_REVIEW_WORKFLOW]
-    assert_that(ai_shas).is_length(1)
-    caller = (workflows_dir / "ai-review.yml").read_text(encoding="utf-8")
-    assert_that(caller).contains("tooling-ref:")
-    for sha in ai_shas:
-        assert_that(caller).contains(sha)
+    with_tooling_ref: dict[str, str] = {}
+    for path in sorted(workflows_dir.glob("*.y*ml")):
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        for job in jobs.values():
+            if "tooling-ref" in job.get("with", {}):
+                with_tooling_ref[job["uses"]] = job["with"]["tooling-ref"]
+    shared = audit.resolve_pinned_ref(
+        pins=audit.find_lgtm_ci_pins(workflows_dir=workflows_dir),
+        exclude=audit.INDEPENDENT_PIN_WORKFLOWS,
+    )
+    assert_that(with_tooling_ref).is_equal_to(
+        {"./.github/workflows/quality.yml": shared},
+    )
     audit.assert_uses_tooling_ref_lockstep(workflows_dir=workflows_dir)

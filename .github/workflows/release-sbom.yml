@@ -26,7 +26,7 @@ jobs:
     # Complements the release-manifest attestation with a signed CycloneDX
     # SBOM (plus vulnerability scan) for every published release.
     # yamllint disable-line rule:line-length
-    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@cb1e72832766e57d03440b666c40aba5cb6d3111 # v0.132.0
+    uses: lgtm-hq/lgtm-ci/.github/workflows/reusable-sbom.yml@c57d2b3e89483b3ea617036ee715c4c7e7a874af # v0.135.1
     with:
       target: '.'
       target-type: dir
@@ -34,7 +34,6 @@ jobs:
       scan-vulnerabilities: true
       create-attestation: true
       artifact-name: sbom
-      tooling-ref: 'cb1e72832766e57d03440b666c40aba5cb6d3111' # v0.132.0
       egress-policy: block
       egress-preset: sbom
       # Harden-runner pre reads inputs only. Include uploads.github.com and
@@ -64,11 +63,11 @@ jobs:
       # read: the reusable's jobs read workflow run metadata (required at
       # lgtm-ci >= v0.119; a caller without it fails with startup_failure)
       actions: read
-      # contents:write — attach the CycloneDX SBOM to the GitHub Release
-      # (anchore/sbom-action upload-release-assets). Read alone fails with
-      # "Resource not accessible by integration". security-events / id-token /
-      # attestations cover SARIF + OIDC attestation signing.
-      contents: write
+      # contents: read — the reusable writes nothing to the release: its upload
+      # moved to reusable-sbom-release-upload.yml, which this repo does not
+      # call. security-events / id-token / attestations cover SARIF + OIDC
+      # attestation signing.
+      contents: read
       security-events: write
       id-token: write
       attestations: write

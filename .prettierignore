@@ -29,6 +29,7 @@ apps/site/.astro
 apps/site/src/styles/generated
 apps/site/playwright-report
 apps/site/test-results
+apps/site/vitest-results.json
 # Prettier needs prettier-plugin-astro for .astro files, and the repository root
 # has no node_modules to load it from; astro check covers these files.
 apps/site/**/*.astro

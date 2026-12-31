@@ -14,6 +14,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "${ROOT}/apps/site"
 bun install --frozen-lockfile
 bun run theme
-bun run test
+# The JSON file is what CI counts and reports; Playwright empties test-results/.
+bun run test --reporter=default --reporter=json --outputFile.json=vitest-results.json
 
 "${ROOT}/scripts/ci/site/test-a11y.sh"

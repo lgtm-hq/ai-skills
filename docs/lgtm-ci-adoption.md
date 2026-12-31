@@ -26,15 +26,14 @@ uv run python scripts/audit_lgtm_ci_adoption.py
 
 The script exits non-zero on mixed pins, so re-running it after any repin
 catches partial updates. Every caller shares one SHA (currently
-`cb1e72832766e57d03440b666c40aba5cb6d3111`, v0.132.0). The audit excludes
+`c57d2b3e89483b3ea617036ee715c4c7e7a874af`, v0.135.1). The audit excludes
 three names from repo-wide uniqueness (`INDEPENDENT_PIN_WORKFLOWS`); each
 excluded name must still use exactly one SHA across its own callers, and the
 audit prints a `<name> pinned ref:` line for any excluded name that differs
 from the shared SHA.
 
 - `reusable-ai-review.yml` may pin a newer published contract; it is
-  currently on the shared SHA. Its local callers must include a `tooling-ref`
-  and keep `uses` / `tooling-ref` in lockstep.
+  currently on the shared SHA.
 - `reusable-scorecards.yml` is back on the shared SHA now that
   [lgtm-hq/lgtm-ci#1173](https://github.com/lgtm-hq/lgtm-ci/issues/1173)
   is fixed (v0.77.6+); its exception remains until #534 removes it.
@@ -139,12 +138,12 @@ SHA-pinned callers. This repo now adopts them per-repo as well:
   (adopted via `validate-lintro-version.yml`) fails the build on any future
   drift. See [lintro version alignment](#lintro-version-alignment).
 - **Single-SHA pin discipline:** quality/release callers share one SHA
-  (currently `cb1e72832766e57d03440b666c40aba5cb6d3111`, v0.132.0).
+  (currently `c57d2b3e89483b3ea617036ee715c4c7e7a874af`, v0.135.1).
   `scripts/audit_lgtm_ci_adoption.py` excludes `reusable-ai-review.yml`,
   `reusable-scorecards.yml` and `reusable-all-checks-gate.yml` from repo-wide
   uniqueness; all three currently use the shared SHA. Each
-  excluded name must still share one SHA across its callers, and local callers
-  of `reusable-ai-review.yml` keep `uses` / `tooling-ref` in lockstep. Always
-  pin to a SHA
-  that is reachable from a tag or `main` — never to a PR-branch or
+  excluded name must still share one SHA across its callers. No caller of an
+  lgtm-ci workflow sets the deprecated `tooling-ref`: the scripts follow the
+  pin in `uses`. Only the local `quality.yml` takes it, on the shared SHA.
+  Always pin to a SHA that is reachable from a tag or `main` — never to a PR-branch or
   squash-orphaned commit.
