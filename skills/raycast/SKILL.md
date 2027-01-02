@@ -25,17 +25,20 @@ Overrides global lint/commit defaults in extension directories.
 **Order:** lintro first → Raycast last. Raycast wins on conflicts.
 
 ```bash
-# 1. Repo root (when lintro is configured)
-uv run lintro fmt && uv run lintro chk
+# 1. Scope lintro to changed files in sparse raycast/extensions checkouts
+#    (root `lintro chk .` stalls on the monorepo and prompts without CI=true)
+CI=true lintro chk <changed-files> --no-log </dev/null
 
 # 2. extensions/<name>/ — required before commit
 npm run lint
 npm run fix-lint && npm run lint   # only if lint failed
-npm run build                      # distribution build; CI uses npm
+npm run build                      # distribution build (generates raycast-env.d.ts)
 bun run dev                        # local dev only
 ```
 
-Prettier: `printWidth: 120`, `singleQuote: false`. ESLint: `@raycast/eslint-config`.
+Run `npm run build` before `tsc --noEmit` on a fresh checkout so `raycast-env.d.ts`
+is generated first. Prettier: `printWidth: 120`, `singleQuote: false`. ESLint:
+`@raycast/eslint-config`.
 
 ## Package Management
 
@@ -61,6 +64,10 @@ Vitest optional; manual test via `bun run dev`.
 - `getPreferenceValues<Preferences.<Command>>()` — never manual `Preferences` interfaces
 - `trash()` for user file deletion; `fs/promises` only (no sync fs, no AppleScript)
 - `execFile` with arg arrays — no shell string interpolation for paths
+- **API 2.x & Widgets (`@raycast/api >= 2.16`):** Only add widgets (`Widget.Status`,
+  `Widget.Stats`, `Widget.List`) when the extension has genuinely glanceable, actionable
+  state; avoid occupying a 4-slot widget row with static counts or permanent "All clear"
+  cards. Check whether an extension still targets API 1.x before adopting 2.x APIs.
 
 ## Constraints
 
@@ -89,8 +96,13 @@ Verify before asking to open a PR (full workflow in **`pr-raycast`**).
 
 **Screenshots** ([specs](https://developers.raycast.com/basics/prepare-an-extension-for-store#screenshots))
 
-- `metadata/{extension-name}-{N}.png`, 2000×1250 PNG, max 6 (≥3 recommended)
-- Window Capture + **Save to Metadata** in dev mode; one theme; no sensitive data
+- **Store `metadata/`:** `metadata/{extension-name}-{N}.png`, 2000×1250 PNG, max 6 (≥3
+  recommended). Capture via Raycast Window Capture + **Save to Metadata** in dev mode;
+  one theme; no sensitive data. Only retake when extension UI layout/appearance changes.
+- **PR-description visuals:** Keep separate from `metadata/`. Use a Markdown
+  before/after table for diagnostic or list-output changes, or tightly cropped Raycast
+  window captures (zero IDE, desktop, or personal data) reviewed by the owner before
+  public upload.
 
 ### Docs
 
