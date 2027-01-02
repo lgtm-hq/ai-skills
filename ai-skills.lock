@@ -7,7 +7,7 @@
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
     "digest": "sha256:b960abb2b02dab8cb828e0772827016baf33640da54126587c8c7f2c7a0d29e7",
-    "inputsDigest": "sha256:6facb8456ad4f77a9b4c1991646bf63f7137e232aabc5a603d6b63550b0e94d0"
+    "inputsDigest": "sha256:a17f775d0e9762d50ceac0807916789a29bfad53c301eb3913bd1324ad17b847"
   },
   "packages": [
     {
@@ -5019,7 +5019,7 @@
       "version": "0.36.0"
     },
     {
-      "artifactDigest": "sha256:5e09d5d6671c1ed4e63fab16afd7a62f2c1b595a31a0fc7b905307b5b5bd5a2a",
+      "artifactDigest": "sha256:c79186b005cdd211a58c99a64636518a452a467c41e9f473a5a779b8d7e80da5",
       "capabilities": [
         {
           "closure": [
@@ -5039,7 +5039,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:c9554da003ef7af5bd00ea38270261475fc3ace64c59a6be9849517429bf668e"
+                  "treeDigest": "sha256:551edcefff9de5f7cdf451512e484feb982eda78c259440d91303d1b34e24dee"
                 }
               ]
             }
@@ -5063,7 +5063,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:c76cbd1e94c165c6c45156a3451997c46b3e55abf775152b167b843e2126dbb0"
+                  "treeDigest": "sha256:cdb9c89150fec8bb8dfb875c3e05d071b07e063310c35f4dfac5127fd418141a"
                 }
               ]
             }
@@ -5072,7 +5072,7 @@
       ],
       "id": "lgtm-hq/raycast",
       "resources": [],
-      "treeDigest": "sha256:31b9a1657b16a56a9139c52c53db30ed29c5c3d636cf5d48e34126a60f5719de",
+      "treeDigest": "sha256:a4ba0769a47227a92c35c2e9a53cca53ec2b2159d9c69c3832a3b3ff7ab70cd4",
       "version": "0.36.0"
     },
     {
