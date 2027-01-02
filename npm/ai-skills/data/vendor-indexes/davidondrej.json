@@ -121,6 +121,10 @@
       "path": "skills/gpt-review"
     },
     {
+      "name": "grok-review",
+      "path": "skills/grok-review"
+    },
+    {
       "name": "handoff",
       "path": "skills/handoff"
     },
@@ -159,6 +163,10 @@
     {
       "name": "openrouter",
       "path": "skills/openrouter"
+    },
+    {
+      "name": "opus-review",
+      "path": "skills/opus-review"
     },
     {
       "name": "persistent-localhost",
@@ -224,7 +232,7 @@
   "vendor": {
     "id": "davidondrej",
     "repo": "davidondrej/skills",
-    "sha": "7500f699084b33f9964b23e596034891bbc1db7d",
+    "sha": "6e010143c3aae385066a1a1fa5be59fd8d83ab52",
     "skillRoots": [
       "skills"
     ]
