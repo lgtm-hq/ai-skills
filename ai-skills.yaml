@@ -432,7 +432,7 @@ vendors:
                 - readme-src-rules-caveman-activate-md
   - id: davidondrej
     repo: davidondrej/skills
-    sha: 7500f699084b33f9964b23e596034891bbc1db7d
+    sha: 6e010143c3aae385066a1a1fa5be59fd8d83ab52
     branch: main
     displayRef: latest
     license: MIT
