@@ -7,7 +7,7 @@
   "manifest": {
     "apiVersion": "ai-skills.dev/v1",
     "digest": "sha256:b960abb2b02dab8cb828e0772827016baf33640da54126587c8c7f2c7a0d29e7",
-    "inputsDigest": "sha256:fc219652c3deb6e9b39e9953181289442ce804dfff9df1cff075e732690154b8"
+    "inputsDigest": "sha256:a17f775d0e9762d50ceac0807916789a29bfad53c301eb3913bd1324ad17b847"
   },
   "packages": [
     {
@@ -5019,7 +5019,7 @@
       "version": "0.36.0"
     },
     {
-      "artifactDigest": "sha256:927ee970906a4ee60a175aa6cf770eea66d5df403bc774df93b2049a9396ab0a",
+      "artifactDigest": "sha256:c79186b005cdd211a58c99a64636518a452a467c41e9f473a5a779b8d7e80da5",
       "capabilities": [
         {
           "closure": [
@@ -5039,7 +5039,7 @@
                   "renamedFrom": null,
                   "rev": null,
                   "transforms": [],
-                  "treeDigest": "sha256:ba95f1c86cc64358cd36b6037e4e74e8016e0c4c1879b90f71fa2fcedb7c3a12"
+                  "treeDigest": "sha256:551edcefff9de5f7cdf451512e484feb982eda78c259440d91303d1b34e24dee"
                 }
               ]
             }
@@ -5072,7 +5072,7 @@
       ],
       "id": "lgtm-hq/raycast",
       "resources": [],
-      "treeDigest": "sha256:cd131b746c4cdc83a49b5613e57c9471d025e6fe1aa97c9a927c6546965a3e4c",
+      "treeDigest": "sha256:a4ba0769a47227a92c35c2e9a53cca53ec2b2159d9c69c3832a3b3ff7ab70cd4",
       "version": "0.36.0"
     },
     {

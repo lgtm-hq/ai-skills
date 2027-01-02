@@ -107,11 +107,12 @@ gh pr create \
   --base main \
   --title "<type>(<extension>): concise summary" \
   --body "$(cat <<'EOF'
-### 🤖 Disclosure
+> [!NOTE]
+> **AI disclosure:** This change was developed with AI assistance (<exact model names and review tools used, e.g. Gemini 4 Neon, GPT-6.3 Astra, Claude Opus 5.6, CodeRabbit CLI, Lintro review>), with my guidance on the design, scope and testing. All code was reviewed and validated by me, including manual testing in Raycast.
 
-This change was developed with AI assistance (<exact model names and review tools used, e.g. Gemini 4 Neon, GPT-6.3 Astra, Claude Opus 5.6, CodeRabbit CLI, Lintro review>), with my guidance on the design, scope and testing. All code was reviewed and validated by me, including manual testing in Raycast.
+## Description
 
-## What's Changing
+### What's Changing
 
 [One or two plain sentences on what changed and why, plus up to four short bullets without file, class, or test names.]
 
@@ -119,11 +120,11 @@ This change was developed with AI assistance (<exact model names and review tool
 
 [Include only when there is a caveat, limit, risk, or unverified step.]
 
-### Visuals
+**Type:** fix (patch) · **Breaking:** no
+
+## Screencast
 
 [Before/after Markdown table for diagnostic/list output, or tightly cropped Raycast screenshots when the UI look changed. Skip if nothing visible changed.]
-
-**Type:** fix (patch) · **Breaking:** no
 
 ## Checklist
 
@@ -143,8 +144,10 @@ EOF
 )"
 ```
 
-Do **not** use `gh pr create --fill`. In `### 🤖 Disclosure`, name the exact models used
-rather than generic family names. Tick checklist items honestly.
+Do **not** use `gh pr create --fill`. In the `> [!NOTE]` **AI disclosure** callout, name
+the exact models used rather than generic family names. Keep `raycast/extensions`'s
+`## Description`, `## Screencast`, and `## Checklist` headings visible and tick items
+honestly.
 
 ## 5. Post-PR comments
 
