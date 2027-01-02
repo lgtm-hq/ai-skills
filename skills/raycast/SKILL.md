@@ -26,7 +26,8 @@ Overrides global lint/commit defaults in extension directories.
 
 ```bash
 # 1. Scope lintro to changed files in sparse raycast/extensions checkouts
-#    (root `lintro chk .` stalls on the monorepo and prompts without CI=true)
+#    (root `lintro fmt`/`chk .` stalls on the monorepo and prompts without CI=true)
+CI=true lintro fmt <changed-files> --no-log </dev/null
 CI=true lintro chk <changed-files> --no-log </dev/null
 
 # 2. extensions/<name>/ — required before commit

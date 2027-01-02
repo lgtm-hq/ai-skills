@@ -44,7 +44,8 @@ git fetch upstream && git rebase upstream/main
 git rev-list --left-right --count upstream/main...HEAD   # 0 N
 
 # Scope lintro to changed files in sparse raycast/extensions checkouts;
-# root `lintro chk .` stalls on the monorepo and prompts without CI=true.
+# root `lintro fmt`/`chk .` stalls on the monorepo and prompts without CI=true.
+CI=true lintro fmt <changed-files> --no-log </dev/null
 CI=true lintro chk <changed-files> --no-log </dev/null
 
 cd extensions/<name>
